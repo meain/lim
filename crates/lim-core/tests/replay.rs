@@ -1,0 +1,271 @@
+//! A snapshot plus the events after it equals replaying everything.
+
+use lim_core::Replica;
+use lim_proto::*;
+
+/// xorshift, so that runs are repeatable without a dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
+    let kind = match kind {
+        0 => NodeKind::Note,
+        1 => NodeKind::Task { done: false },
+        2 => NodeKind::Widget(Widget::default()),
+        _ => NodeKind::Agent(Box::new(AgentInfo {
+            harness: HarnessRef {
+                id: "fake".into(),
+                label: "Fake".into(),
+            },
+            cwd: "/tmp".into(),
+            status: AgentStatus::Idle,
+            capabilities: Capabilities::default(),
+            model: None,
+            mode: None,
+            usage: Usage::default(),
+        })),
+    };
+    Node {
+        id,
+        parent,
+        title: "node".into(),
+        kind,
+        created_at: Timestamp(0),
+        pinned: false,
+    }
+}
+
+/// Any event about a small pool of ids, so that they often hit something.
+fn event(rng: &mut Rng) -> Event {
+    let n = NodeId::new(format!("n{}", rng.below(8)));
+    let other = (rng.below(3) > 0).then(|| NodeId::new(format!("n{}", rng.below(8))));
+    let index = (rng.below(2) == 0).then(|| rng.below(3));
+    let item = ItemId::new(format!("i{}", rng.below(5)));
+    let ask = AskId::new(format!("q{}", rng.below(4)));
+    let comment = CommentId::new(format!("c{}", rng.below(3)));
+    let turn = TurnId::new(format!("t{}", rng.below(3)));
+    let schedule = ScheduleId::new(format!("s{}", rng.below(2)));
+    let text = format!("x{}", rng.below(100));
+    let message = |id| Item {
+        id,
+        turn: None,
+        at: Timestamp(1),
+        body: ItemBody::Message {
+            role: Role::Agent,
+            text: text.clone(),
+        },
+    };
+    match rng.below(24) {
+        0..=3 => Event::NodeAdded {
+            node: node(n, other, rng.below(5)),
+            index,
+        },
+        4 => Event::NodeMoved {
+            node: n,
+            parent: other,
+            index,
+        },
+        5 if rng.below(3) == 0 => Event::NodeRemoved { node: n },
+        5 => Event::NodeRenamed {
+            node: n,
+            title: text,
+        },
+        6 => Event::NodePinned {
+            node: n,
+            pinned: true,
+        },
+        7 => Event::TaskChecked {
+            node: n,
+            done: true,
+        },
+        8 => Event::AgentStatusChanged {
+            node: n,
+            status: AgentStatus::Running,
+        },
+        9 => Event::UsageUpdated {
+            node: n,
+            usage: Usage {
+                cost_usd: Some(1.5),
+                ..Usage::default()
+            },
+        },
+        10 => Event::AskOpened {
+            ask: Ask {
+                id: ask,
+                agent: n,
+                at: Timestamp(1),
+                kind: AskKind::Review { summary: text },
+            },
+        },
+        11 => Event::AskResolved {
+            ask,
+            answer: None,
+            by: Actor::User,
+        },
+        12 => Event::ItemAdded {
+            node: n,
+            item: message(item),
+        },
+        13 => Event::ItemUpdated {
+            node: n,
+            item: message(item),
+        },
+        14 => Event::TextAppended {
+            node: n,
+            item,
+            text,
+        },
+        15 => Event::NoteRevised {
+            node: n,
+            note: NoteDoc {
+                revision: 1,
+                markdown: text,
+            },
+            by: Actor::User,
+        },
+        16 => Event::CommentAdded {
+            comment: Comment {
+                id: comment,
+                node: n,
+                anchor: Anchor::Line {
+                    path: "a".into(),
+                    line: 1,
+                    quote: text.clone(),
+                },
+                author: Actor::User,
+                text,
+                at: Timestamp(1),
+                replies: vec![],
+                resolved: false,
+            },
+        },
+        17 => Event::CommentReplied {
+            node: n,
+            comment,
+            reply: Reply {
+                author: Actor::System,
+                text,
+                at: Timestamp(2),
+            },
+        },
+        18 => Event::CommentResolved { node: n, comment },
+        19 => Event::TurnStarted {
+            node: n,
+            turn: Turn {
+                id: turn,
+                prompt: text,
+                summary: None,
+                started_at: Timestamp(1),
+                ended_at: None,
+                files: vec![],
+                shared_with: vec![],
+            },
+        },
+        20 => Event::TurnFinished {
+            node: n,
+            turn,
+            summary: Some(text),
+            files: vec![],
+        },
+        21 => Event::ReviewChanged {
+            node: n,
+            progress: ReviewProgress::Failed { error: text },
+        },
+        22 => Event::ReviewDecided {
+            node: n,
+            verdict: Verdict::Accepted,
+        },
+        _ if rng.below(2) == 0 => Event::ScheduleRemoved { schedule },
+        _ => Event::ScheduleSaved {
+            schedule: Schedule {
+                id: schedule,
+                parent: None,
+                title: text,
+                cron: "0 9 * * *".into(),
+                agent: StartAgent {
+                    harness: "fake".into(),
+                    cwd: "/tmp".into(),
+                    prompt: None,
+                    model: None,
+                    mode: None,
+                },
+                enabled: true,
+                last_run: None,
+                next_run: None,
+            },
+        },
+    }
+}
+
+fn log(seed: u64, len: usize) -> Vec<Envelope> {
+    let mut rng = Rng(seed);
+    let mut seq = 0;
+    (0..len)
+        .map(|i| {
+            let event = event(&mut rng);
+            let stored = !matches!(event, Event::TextAppended { .. });
+            let seq = stored.then(|| {
+                seq += 1;
+                Seq(seq)
+            });
+            Envelope::new(seq, Timestamp(i as i64), event)
+        })
+        .collect()
+}
+
+fn replay(mut replica: Replica, log: &[Envelope]) -> Replica {
+    for envelope in log {
+        replica.apply(envelope);
+    }
+    replica
+}
+
+#[test]
+fn snapshot_plus_tail_equals_full_replay() {
+    let subscribed: Vec<NodeId> = (0..8).map(|i| NodeId::new(format!("n{i}"))).collect();
+    for seed in 1..=200 {
+        let log = log(seed, 250);
+        let full = replay(Replica::new(), &log);
+        for cut in (0..=log.len()).step_by(7) {
+            let snapshot = replay(Replica::new(), &log[..cut]).snapshot(&subscribed);
+            let json = serde_json::to_string(&snapshot).unwrap();
+            let start = Replica::from_snapshot(serde_json::from_str(&json).unwrap());
+            assert_eq!(
+                replay(start, &log[cut..]),
+                full,
+                "seed {seed}, cut at {cut}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_event_survives_json() {
+    for envelope in log(7, 2000) {
+        let json = serde_json::to_string(&envelope).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Envelope>(&json).unwrap(),
+            envelope,
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn stored_events_apply_once_and_unknown_ones_are_ignored() {
+    let log = log(3, 300);
+    let once = replay(Replica::new(), &log);
+    let stored: Vec<_> = log.iter().filter(|e| e.seq.is_some()).cloned().collect();
+    let again = replay(once.clone(), &stored);
+    assert_eq!(again, once);
+    let newer: Event = serde_json::from_str(r#"{"type":"invented_later","x":1}"#).unwrap();
+    assert_eq!(newer, Event::Unknown);
+}

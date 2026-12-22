@@ -1,0 +1,7 @@
+target/
+result
+# the global ignore list hides these
+!flake.nix
+!flake.lock
+!android/flake.nix
+!android/flake.lock

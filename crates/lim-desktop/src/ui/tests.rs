@@ -1,0 +1,413 @@
+//! The view in a headless window: keys, fields, selection across messages and IME.
+
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, Entity, EntityInputHandler as _, ListOffset,
+    Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    VisualTestContext, point, px, size,
+};
+
+use lim_proto::{AgentStatus, NodeKind};
+
+use super::{App, Source};
+use crate::config::Config;
+use crate::fixture::LONG_CHAT;
+use crate::view_state::{Col, View};
+
+fn open(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(false, &Config::default(), cx);
+    });
+    let mut view = None;
+    let window = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+        let app = cx.new(|cx| {
+            App::new(
+                Source::Demo,
+                Config::default(),
+                None,
+                std::time::Instant::now(),
+                window,
+                cx,
+            )
+        });
+        view = Some(app.clone());
+        Root::new(app, window, cx)
+    });
+    let window: AnyWindowHandle = window.into();
+    let cx = VisualTestContext::from_window(window, cx).into_mut();
+    frame(cx);
+    (view.unwrap(), cx)
+}
+
+/// With the chat, the plan and the review open, and the tree focused.
+fn open_three(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("a1".into());
+            app.view.show("plan".into());
+            app.view.show_view("a7".into(), View::Review);
+            app.view.act = None;
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    frame(cx);
+    (view, cx)
+}
+
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+}
+
+fn keys(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    frame(cx);
+}
+
+fn item(view: &Entity<App>, ix: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    view.read_with(cx, |app, _| app.lists["a1"].list.bounds_for_item(ix))
+}
+
+fn status(view: &Entity<App>, node: &str, cx: &mut VisualTestContext) -> AgentStatus {
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        replica
+            .node(&node.into())
+            .unwrap()
+            .agent()
+            .unwrap()
+            .status
+            .clone()
+    })
+}
+
+fn cols(view: &Entity<App>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |app, _| {
+        app.view.cols.iter().map(|c| c.node.to_string()).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn keys_drive_the_window(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "enter y");
+    view.read_with(cx, |app, _| assert_eq!(app.view.act, Some(0)));
+    assert_eq!(status(&view, "a1", cx), AgentStatus::Running);
+}
+
+#[gpui_kit::test]
+fn typing_does_not_navigate_and_ime_text_is_marked(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l l c");
+    cx.simulate_input("jk ");
+    let input = view.read_with(cx, |app, _| app.comment.clone());
+    view.read_with(cx, |app, _| {
+        assert!(app.view.writing.is_some() && app.view.pending.is_empty())
+    });
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
+            assert!(input.marked_text_range(window, cx).is_some());
+            input.replace_text_in_range(None, "日本", window, cx);
+            assert!(input.marked_text_range(window, cx).is_none());
+            assert_eq!(input.value().as_ref(), "jk 日本");
+        })
+    });
+    keys(cx, "escape");
+    view.read_with(cx, |app, _| {
+        assert_eq!((app.view.writing.clone(), app.view.act), (None, Some(1)))
+    });
+    keys(cx, "j");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.view.state(&app.view.cols[1]).cursor, 1)
+    });
+}
+
+#[gpui_kit::test]
+fn a_task_is_made_and_an_agent_started_from_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "space h space c t");
+    cx.simulate_input("Ship the thing");
+    keys(cx, "enter");
+    assert_eq!(cols(&view, cx).len(), 1);
+    // Harness, directory, message.
+    keys(cx, "space c a");
+    keys(cx, "down enter");
+    cx.simulate_input("/tmp");
+    keys(cx, "enter");
+    cx.simulate_input("Build it");
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        assert!(app.view.overlay.is_none());
+        let replica = app.backend.replica().unwrap();
+        let task = replica
+            .walk()
+            .find(|(_, n)| n.title == "Ship the thing")
+            .unwrap()
+            .1;
+        assert!(matches!(task.kind, NodeKind::Task { .. }));
+        let agent = replica.node(&replica.children(Some(&task.id))[0]).unwrap();
+        assert_eq!(agent.agent().unwrap().cwd, "/tmp");
+        assert_eq!(app.view.cols.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn a_message_is_typed_and_answered(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l y i");
+    cx.simulate_input("go on");
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        let items = app.backend.replica().unwrap().items(&"a1".into());
+        assert!(items.iter().any(|i| i.body.text() == "go on"));
+        assert_eq!(app.view.act, Some(0));
+    });
+    // Keys navigate again once it is sent.
+    keys(cx, "q");
+    assert_eq!(cols(&view, cx), ["plan", "a7"]);
+}
+
+#[gpui_kit::test]
+fn the_editor_saves_on_escape(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l l e");
+    cx.simulate_input("hello ");
+    keys(cx, "escape");
+    view.read_with(cx, |app, _| {
+        let note = app.backend.replica().unwrap().note(&"plan".into()).unwrap();
+        assert!(note.markdown.contains("hello"), "{}", note.markdown);
+        assert_eq!(note.revision, 2);
+        assert!(app.view.editing.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn long_chat_opens_at_the_end(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    assert!(item(&view, LONG_CHAT - 1, cx).is_some());
+    assert!(item(&view, 0, cx).is_none(), "the list is virtualized");
+}
+
+/// Drags from the start of message `from` to the end of message `to`.
+fn drag(view: &Entity<App>, from: usize, to: usize, cx: &mut VisualTestContext) {
+    let a = item(view, from, cx).expect("first message is laid out");
+    let b = item(view, to, cx).expect("last message is laid out");
+    let start = point(a.left() + px(26.), a.top() + px(4.));
+    let end = point(b.right() - px(30.), b.bottom() - px(12.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    frame(cx);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    frame(cx);
+}
+
+fn selected(view: &Entity<App>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |app, _| app.selected_text().unwrap_or_default())
+}
+
+#[gpui_kit::test]
+fn selection_spans_messages_survives_scrolling_and_copies(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    drag(&view, LONG_CHAT - 3, LONG_CHAT - 1, cx);
+    let text = selected(&view, cx);
+    assert!(text.contains("token bucket"), "{text}");
+    assert!(text.contains("invite_buckets"), "{text}");
+    keys(cx, "cmd-c");
+    let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(clipboard, Some(text.clone()));
+    view.update(cx, |app, cx| {
+        app.lists["a1"].list.scroll_to(ListOffset {
+            item_ix: LONG_CHAT - 100,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    frame(cx);
+    assert_eq!(selected(&view, cx), text);
+    // Shift-click far above extends over everything in between.
+    let target = item(&view, LONG_CHAT - 99, cx).expect("laid out");
+    cx.simulate_click(
+        point(target.left() + px(26.), target.top() + px(4.)),
+        Modifiers::shift(),
+    );
+    frame(cx);
+    let long = selected(&view, cx);
+    assert!(
+        long.contains("#4901") && long.contains("#4990"),
+        "{}",
+        long.len()
+    );
+    // And the keys still work with the clicked row gone.
+    keys(cx, "l =");
+    view.read_with(cx, |app, _| assert!(app.view.wide.is_some()));
+}
+
+/// Sends one trackpad step over the note and returns (strip x, note y).
+fn swipe(
+    view: &Entity<App>,
+    (x, y): (f32, f32),
+    touch_phase: TouchPhase,
+    cx: &mut VisualTestContext,
+) -> (Pixels, Pixels) {
+    let plan = Col {
+        node: "plan".into(),
+        view: View::Main,
+    };
+    let position = view.read_with(cx, |app, _| app.scrolls[&plan].bounds().center());
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(x), px(y))),
+        touch_phase,
+        ..Default::default()
+    });
+    frame(cx);
+    view.read_with(cx, |app, _| {
+        (app.strip.offset().x, app.scrolls[&plan].offset().y)
+    })
+}
+
+#[gpui_kit::test]
+fn a_swipe_moves_only_the_strip_or_only_the_column(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    // Short, so that the note can scroll; three columns overflow the strip.
+    cx.simulate_resize(size(px(1300.), px(300.)));
+    frame(cx);
+    let start = view.read_with(cx, |app, _| app.strip.offset().x);
+    let (x, y) = swipe(&view, (-3., -20.), TouchPhase::Started, cx);
+    assert_eq!(x, start, "a vertical swipe leaves the strip");
+    assert!(y < px(0.));
+    let (x, y2) = swipe(&view, (-40., -5.), TouchPhase::Moved, cx);
+    assert_eq!((x, y2), (start, y - px(5.)), "drift stays locked");
+    swipe(&view, (0., 0.), TouchPhase::Ended, cx);
+    let (x, y3) = swipe(&view, (-20., -3.), TouchPhase::Started, cx);
+    assert_eq!(
+        (x, y3),
+        (start - px(20.), y2),
+        "the next swipe goes sideways"
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_column_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "space a");
+    cx.simulate_input("burst");
+    keys(cx, "enter");
+    frame(cx);
+    assert_eq!(cols(&view, cx), ["a1", "plan", "a7", "a2"]);
+    view.read_with(cx, |app, _| {
+        let column = app.strip.bounds_for_item(3).unwrap();
+        let right = column.right() + app.strip.offset().x;
+        assert!(right <= app.strip.bounds().right() + px(1.), "{right:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn dragging_a_header_reorders_the_columns(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    view.update(cx, |app, cx| {
+        app.strip.scroll_to_item(0);
+        cx.notify();
+    });
+    frame(cx);
+    let (first, second) = view.read_with(cx, |app, _| {
+        let item = |i| app.strip.bounds_for_item(i).unwrap();
+        (item(0), item(1))
+    });
+    let head = point(first.left() + px(60.), first.top() + px(19.));
+    let target = second.center();
+    cx.simulate_mouse_down(head, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    for to in [point(head.x + px(20.), head.y), target] {
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        frame(cx);
+    }
+    cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    assert_eq!(cols(&view, cx), ["plan", "a1", "a7"]);
+    view.read_with(cx, |app, _| assert_eq!(app.view.act, Some(1)));
+}
+
+#[gpui_kit::test]
+fn every_view_renders(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    for k in [
+        // The review tabs with code open, a comment, and send back.
+        "l l l enter",
+        "2 . j c",
+        "escape 3 . .",
+        "x",
+        "escape",
+        // Chats, tool details, a question, the meters and the other theme.
+        "h h o",
+        "escape n n d",
+        "space t",
+        "space f",
+        // The leader menu, palette, help, lists and questions.
+        "space",
+        "escape space space",
+        "escape ?",
+        "escape space a",
+        "escape space s",
+        "escape space m",
+        "escape D",
+        "escape space c s",
+        "escape space q",
+        "escape space d",
+        "escape space l",
+    ] {
+        keys(cx, k);
+    }
+    // A widget and a file in columns.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("load".into());
+            app.view.show("lim".into());
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    view.read_with(cx, |app, _| assert_eq!(app.view.cols.len(), 6));
+}
+
+/// Keys go straight from one step to the next, as a fast typist sends them.
+#[gpui_kit::test]
+fn no_key_is_lost_between_starting_an_agent_and_typing_to_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.simulate_keystrokes("space c a enter enter");
+    cx.simulate_input("write");
+    frame(cx);
+    view.read_with(cx, |app, cx| {
+        let prompt = app.area.read(cx).value();
+        assert_eq!(prompt.as_ref(), "write");
+    });
+    // Sent empty: the new chat takes what is typed next.
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.area.update(cx, |i, cx| i.set_value("", window, cx))
+        })
+    });
+    keys(cx, "enter");
+    cx.simulate_input("write");
+    frame(cx);
+    view.read_with(cx, |app, cx| {
+        let id = app.view.active().unwrap().node.clone();
+        assert_eq!(app.inputs[&id].read(cx).value().as_ref(), "write");
+    });
+}
+
+#[gpui_kit::test]
+fn an_overflowing_strip_has_equal_columns(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    view.read_with(cx, |app, _| {
+        let width = app.column_width.unwrap();
+        assert_eq!(width, (1440. - 256.) / 2.);
+    });
+}

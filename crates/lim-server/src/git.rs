@@ -1,0 +1,240 @@
+//! Snapshots of a working directory in a bare repository Lim owns, with its own
+//! `GIT_DIR` and index. The user's repository is never read for writing or
+//! changed.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use lim_proto::{DiffLine, FileChange, FileDiff, Hunk, LineKind};
+use sha2::{Digest as _, Sha256};
+
+use crate::{Inner, config, private_dir};
+
+/// Lines kept per file; a longer diff is cut.
+const MAX_LINES: usize = 4_000;
+
+struct Repo {
+    dir: PathBuf,
+    work: PathBuf,
+}
+
+fn repo(inner: &Inner, cwd: &Path) -> (Repo, Arc<Mutex<()>>) {
+    let hash = hex(&Sha256::digest(cwd.as_os_str().as_encoded_bytes()));
+    let dir = inner
+        .config
+        .data_dir
+        .join("snapshots")
+        .join(format!("{}.git", &hash[..24]));
+    let lock = inner
+        .git_locks
+        .lock()
+        .expect("not poisoned")
+        .entry(dir.clone())
+        .or_default()
+        .clone();
+    (
+        Repo {
+            dir,
+            work: cwd.to_owned(),
+        },
+        lock,
+    )
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Repo {
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        let mut command = Command::new("git");
+        // Nothing inherited may point git at another repository.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        for setting in [
+            "core.autocrlf=false",
+            "core.quotePath=false",
+            "core.hooksPath=/dev/null",
+            "core.fsmonitor=false",
+            "core.bare=false",
+            "gc.auto=0",
+        ] {
+            command.args(["-c", setting]);
+        }
+        let out = command
+            .arg("--git-dir")
+            .arg(&self.dir)
+            .arg("--work-tree")
+            .arg(&self.work)
+            .args(args)
+            .current_dir(&self.work)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        // `add` reports files it had to skip through its exit status.
+        if out.status.success() || args.first() == Some(&"add") {
+            Ok(out.stdout)
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        }
+    }
+
+    fn init(&self) -> Result<(), String> {
+        if !self.dir.join("HEAD").exists() {
+            private_dir(&self.dir).map_err(|e| e.to_string())?;
+            self.git(&["init", "--quiet"])?;
+        }
+        let info = self.dir.join("info");
+        std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
+        // The user's private ignores count too.
+        let theirs = std::fs::read_to_string(self.work.join(".git/info/exclude"));
+        let exclude = format!(
+            "/.jj/\n{}{}",
+            outer_ignores(&self.work),
+            theirs.unwrap_or_default()
+        );
+        std::fs::write(info.join("exclude"), exclude).map_err(|e| e.to_string())
+    }
+}
+
+/// When `work` is inside a repository, the rules above it that are not tied to
+/// a place, such as `node_modules/`.
+fn outer_ignores(work: &Path) -> String {
+    let Some(root) = work.ancestors().find(|d| d.join(".git").exists()) else {
+        return String::new();
+    };
+    let mut rules = String::new();
+    for dir in work.ancestors().skip(1).take_while(|d| d.starts_with(root)) {
+        let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap_or_default();
+        for line in ignore.lines() {
+            if !line.trim_end().trim_end_matches('/').contains('/') {
+                rules.push_str(line);
+                rules.push('\n');
+            }
+        }
+    }
+    rules
+}
+
+/// Records the directory as it is now and returns the tree's hash.
+pub(crate) fn snapshot(inner: &Inner, cwd: &Path) -> Result<String, String> {
+    let home = config::expand("~");
+    if cwd.parent().is_none() || cwd == home || home.starts_with(cwd) {
+        return Err(format!("{} is too large to snapshot", cwd.display()));
+    }
+    let (repo, lock) = repo(inner, cwd);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    repo.init()?;
+    repo.git(&["add", "--all", "--ignore-errors", "."])?;
+    let tree = String::from_utf8_lossy(&repo.git(&["write-tree"])?)
+        .trim()
+        .to_owned();
+    // A ref keeps the objects from being pruned.
+    repo.git(&["update-ref", &format!("refs/lim/{tree}"), &tree])?;
+    Ok(tree)
+}
+
+/// What changed between two snapshots of `cwd`.
+pub(crate) fn diff(
+    inner: &Inner,
+    cwd: &Path,
+    from: &str,
+    to: &str,
+) -> Result<Vec<FileDiff>, String> {
+    if from == to {
+        return Ok(Vec::new());
+    }
+    let (repo, lock) = repo(inner, cwd);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let common = ["diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv"];
+    let mut args = common.to_vec();
+    args.extend(["--name-status", "-z", from, to]);
+    let names = repo.git(&args)?;
+    let mut args = common.to_vec();
+    args.extend(["-p", "--no-color", from, to]);
+    let patch = repo.git(&args)?;
+    Ok(parse(&names, &String::from_utf8_lossy(&patch)))
+}
+
+fn parse(names: &[u8], patch: &str) -> Vec<FileDiff> {
+    let mut fields = names
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .map(|f| String::from_utf8_lossy(f).into_owned());
+    let mut sections = sections(patch).into_iter();
+    let mut files = Vec::new();
+    while let Some(status) = fields.next() {
+        let Some(first) = fields.next() else { break };
+        let (change, path, old_path) = match status.as_bytes().first() {
+            Some(b'A') => (FileChange::Added, first, None),
+            Some(b'D') => (FileChange::Deleted, first, None),
+            Some(b'R' | b'C') => {
+                let Some(new) = fields.next() else { break };
+                (FileChange::Renamed, new, Some(first))
+            }
+            _ => (FileChange::Modified, first, None),
+        };
+        let mut hunks = sections.next().unwrap_or_default();
+        // A change of type is a deletion and an addition in the patch.
+        if status.starts_with('T') {
+            hunks.extend(sections.next().unwrap_or_default());
+        }
+        files.push(FileDiff {
+            path,
+            old_path,
+            change,
+            hunks,
+        });
+    }
+    files
+}
+
+/// The hunks of each file in a patch.
+fn sections(patch: &str) -> Vec<Vec<Hunk>> {
+    let mut files: Vec<Vec<Hunk>> = Vec::new();
+    let mut kept = 0;
+    let mut in_hunk = false;
+    for line in patch.split('\n') {
+        if line.starts_with("diff --git ") {
+            files.push(Vec::new());
+            kept = 0;
+            in_hunk = false;
+            continue;
+        }
+        let Some(hunks) = files.last_mut() else {
+            continue;
+        };
+        if let Some(range) = line.strip_prefix("@@ -") {
+            let start = |s: &str| s.split([',', ' ']).next()?.parse().ok();
+            let new = range.split_once('+').and_then(|(_, rest)| start(rest));
+            hunks.push(Hunk {
+                old_start: start(range).unwrap_or(0),
+                new_start: new.unwrap_or(0),
+                lines: Vec::new(),
+            });
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk || kept >= MAX_LINES {
+            continue;
+        }
+        let kind = match line.as_bytes().first() {
+            Some(b'+') => LineKind::Add,
+            Some(b'-') => LineKind::Remove,
+            Some(b' ') => LineKind::Context,
+            _ => continue,
+        };
+        if let Some(hunk) = hunks.last_mut() {
+            hunk.lines.push(DiffLine {
+                kind,
+                text: line[1..].to_owned(),
+            });
+            kept += 1;
+        }
+    }
+    files
+}

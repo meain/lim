@@ -1,0 +1,1431 @@
+//! The window: tree, column strip and status line, and how keys, inputs and the
+//! server's updates reach the state.
+
+mod chat;
+mod column;
+mod note;
+mod overlay;
+mod review;
+mod sidebar;
+mod widget;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui_kit::InputEvent as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+// `App` is taken by the view, so GPUI's application context gets another name here.
+use gpui_kit::App as Cx;
+
+use lim_client::{Client, Update};
+use lim_core::Replica;
+use lim_proto::{Answer, Command, CommandId, ItemId, NewNode, NodeId, NodeKind, Timestamp};
+
+use crate::backend::{Backend, Demo, Target};
+use crate::config::Config;
+use crate::keys::{Act, Keymap};
+use crate::notify::{self, Watch};
+use crate::overlay::Kind;
+use crate::persist::Saved;
+use crate::scroll::{self, AxisLock};
+use crate::selection::Selection;
+use crate::theme::{self, Palette};
+use crate::view_state::{Col, Effect, View, ViewState, Writing, column_kind};
+
+const WHICH_KEY_DELAY: Duration = Duration::from_millis(300);
+/// Quiet time after which a scroll counts as over.
+const SETTLE: Duration = Duration::from_millis(160);
+const STREAM_TICK: Duration = Duration::from_millis(30);
+const TOAST_TIME: Duration = Duration::from_secs(4);
+
+/// Where the data comes from, chosen on the command line.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Demo,
+    Server(Target),
+}
+
+pub struct App {
+    backend: Backend,
+    source: Source,
+    /// Stands in for the replica until there is one.
+    empty: Replica,
+    view: ViewState,
+    keymap: Keymap,
+    config: Config,
+    dark: bool,
+    read_font: usize,
+    palette: Palette,
+    focus: FocusHandle,
+    connected: bool,
+    /// The server rejected this client.
+    refused: Option<String>,
+    /// The first snapshot is in.
+    ready: bool,
+    subscribed: HashSet<NodeId>,
+    /// Commands whose new node is to be shown.
+    open_on_done: HashSet<CommandId>,
+    /// Of those, agents started without a first message: it is typed next.
+    message_next: HashSet<CommandId>,
+    /// What was last read from or written to the view file.
+    saved: Saved,
+    /// The view file has still to be applied.
+    restore: bool,
+    /// Settles the strip on a column edge once it stops moving.
+    snapping: Task<()>,
+    /// Note edits on their way, to give back the text if one fails.
+    edits: HashMap<CommandId, (NodeId, String)>,
+    watch: Watch,
+    tray: Option<lim_tray::Tray>,
+    tray_status: lim_tray::Status,
+    toast: Option<(String, bool)>,
+    toast_timer: Task<()>,
+    which_key: bool,
+    which_key_timer: Task<()>,
+    streaming: Task<()>,
+
+    strip: ScrollHandle,
+    /// Of each column of an overflowing strip.
+    column_width: Option<f32>,
+    tree_scroll: ScrollHandle,
+    overlay_scroll: ScrollHandle,
+    dash_scroll: ScrollHandle,
+    /// Body scroll of each column.
+    scrolls: HashMap<Col, ScrollHandle>,
+    /// Sideways scroll of code blocks, made as they are first shown.
+    code_scroll: RefCell<HashMap<String, ScrollHandle>>,
+    scroll_lock: AxisLock,
+    lists: HashMap<NodeId, chat::Transcript>,
+    inputs: HashMap<NodeId, Entity<TextareaState>>,
+    comment: Entity<InputState>,
+    line: Entity<InputState>,
+    area: Entity<TextareaState>,
+    editor: Entity<TextareaState>,
+    /// Parsed messages, kept once shown so that selection can ask where their text is.
+    texts: HashMap<(NodeId, ItemId), chat::Text>,
+    selection: Option<Selection>,
+    selecting: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// The replica, borrowing only the two fields it lives in.
+macro_rules! replica {
+    ($app:expr) => {
+        $app.backend.replica().unwrap_or(&$app.empty)
+    };
+}
+pub(crate) use replica;
+
+impl App {
+    pub fn new(
+        source: Source,
+        config: Config,
+        config_problem: Option<String>,
+        started: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (keymap, key_errors) = Keymap::new(&config.keys);
+        let line = cx.new(|cx| InputState::new(window, cx));
+        let comment = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Comment, then Enter. Esc drops it"));
+        let area = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 12)
+                .submit_on_enter(true)
+        });
+        let editor = cx.new(|cx| TextareaState::new(window, cx).rows(20));
+        let mut subscriptions = vec![
+            cx.subscribe_in(&comment, window, |this, input, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let text = input.read(cx).value();
+                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                    let effects = this.view.add_comment(&text, replica!(this));
+                    window.focus(&this.focus, cx);
+                    this.run(effects, window, cx);
+                }
+            }),
+            cx.subscribe_in(&line, window, |this, input, event, window, cx| {
+                let value = input.read(cx).value();
+                this.overlay_input(event, &value, window, cx);
+            }),
+            cx.subscribe_in(&area, window, |this, input, event, window, cx| {
+                let value = input.read(cx).value();
+                this.overlay_input(event, &value, window, cx);
+            }),
+        ];
+        let app = cx.entity().downgrade();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(app) = app.upgrade() else { return };
+            if app.update(cx, |app, cx| app.intercept(&event.keystroke, window, cx)) {
+                cx.stop_propagation();
+            }
+        }));
+
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        window.on_next_frame(move |_, _| {
+            eprintln!(
+                "lim: first frame after {} ms",
+                started.elapsed().as_millis()
+            );
+        });
+        let mut app = Self {
+            backend: Backend::Starting,
+            source,
+            empty: Replica::new(),
+            view: ViewState::new(),
+            keymap,
+            palette: Palette::new(config.dark),
+            dark: config.dark,
+            config,
+            read_font: 0,
+            focus,
+            connected: false,
+            refused: None,
+            ready: false,
+            subscribed: HashSet::new(),
+            open_on_done: HashSet::new(),
+            message_next: HashSet::new(),
+            saved: Saved::default(),
+            restore: true,
+            snapping: Task::ready(()),
+            edits: HashMap::new(),
+            watch: Watch::default(),
+            tray: None,
+            tray_status: Default::default(),
+            toast: None,
+            toast_timer: Task::ready(()),
+            which_key: false,
+            which_key_timer: Task::ready(()),
+            streaming: Task::ready(()),
+            strip: ScrollHandle::new(),
+            column_width: None,
+            tree_scroll: ScrollHandle::new(),
+            overlay_scroll: ScrollHandle::new(),
+            dash_scroll: ScrollHandle::new(),
+            scrolls: HashMap::new(),
+            code_scroll: RefCell::default(),
+            scroll_lock: AxisLock::default(),
+            lists: HashMap::new(),
+            inputs: HashMap::new(),
+            comment,
+            line,
+            area,
+            editor,
+            texts: HashMap::new(),
+            selection: None,
+            selecting: false,
+            _subscriptions: subscriptions,
+        };
+        if let Some(problem) = config_problem.or_else(|| key_errors.first().cloned()) {
+            app.show_toast(problem, true, cx);
+        }
+        app.start(window, cx);
+        app.desktop(window, cx);
+        app
+    }
+
+    /// Connects, or loads the fixture.
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refused = None;
+        self.connected = false;
+        let target = match &self.source {
+            Source::Demo => {
+                self.backend = Backend::Demo(Box::new(Demo::new()));
+                self.view.start = Demo::start_options();
+                self.poll(window, cx);
+                return;
+            }
+            Source::Server(target) => target.clone(),
+        };
+        self.backend = Backend::Starting;
+        // A thread of our own, not the background executor: its threads block
+        // signals, a started server would inherit that and ignore SIGTERM.
+        let (done, prepare) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || done.send(target.prepare()));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(endpoint) = prepare.await else {
+                return;
+            };
+            let (wake, mut woken) = unbounded::<()>();
+            let connected = this.update_in(cx, |this, _, cx| {
+                let wake = Box::new(move || {
+                    let _ = wake.unbounded_send(());
+                });
+                this.backend =
+                    match endpoint.and_then(|e| Client::connect(e, wake).map_err(|e| e.message)) {
+                        Ok(client) => Backend::Live(Box::new(client)),
+                        Err(e) => Backend::Failed(e),
+                    };
+                cx.notify();
+            });
+            if connected.is_err() {
+                return;
+            }
+            // Ends when the client, and so the sender, is dropped.
+            while woken.next().await.is_some() {
+                if this
+                    .update_in(cx, |this, window, cx| this.poll(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The menu bar item and clicks on notifications.
+    fn desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        if native_notifications() {
+            let (tx, mut rx) = unbounded();
+            cx.on_system_notification_response(move |response, _| {
+                let _ = tx.unbounded_send((response.tag, response.action_id));
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                while let Some((tag, action)) = rx.next().await {
+                    let alive = this.update_in(cx, |this, window, cx| {
+                        let node = NodeId::new(tag.to_string());
+                        this.notification_clicked(node, action.map(|a| a.to_string()), window, cx);
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        if !self.config.menu_bar {
+            return;
+        }
+        let (tx, mut rx): (UnboundedSender<lim_tray::Event>, _) = unbounded();
+        match lim_tray::Tray::new(Box::new(move |e| {
+            let _ = tx.unbounded_send(e);
+        })) {
+            Ok(tray) => self.tray = Some(tray),
+            Err(e) => {
+                self.show_toast(format!("Menu bar status is off: {e}"), true, cx);
+                return;
+            }
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = rx.next().await {
+                let alive = this.update_in(cx, |this, window, cx| match event {
+                    lim_tray::Event::Show => cx.activate(true),
+                    lim_tray::Event::Quit => cx.quit(),
+                    lim_tray::Event::Open(id) => {
+                        this.notification_clicked(NodeId::new(id), None, window, cx)
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn notification_clicked(
+        &mut self,
+        node: NodeId,
+        action: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let replica = replica!(self);
+        let effects = match (action, replica.ask_of(&node)) {
+            (Some(id), Some(ask)) => vec![Effect::Send {
+                command: Box::new(Command::Answer {
+                    ask: ask.id.clone(),
+                    answer: Answer::Option { id },
+                }),
+                open: false,
+            }],
+            _ => {
+                cx.activate(true);
+                window.activate_window();
+                self.view.show_need(node, replica)
+            }
+        };
+        self.run(effects, window, cx);
+    }
+
+    /// Takes in what has arrived.
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The tree cursor stays on its node while rows come and go.
+        let under_cursor = (self.view.act.is_none()
+            && self.view.cur >= ViewState::inbox_len(replica!(self)))
+        .then(|| self.view.focused_id(replica!(self)))
+        .flatten();
+        let updates = self.backend.poll();
+        if updates.is_empty() {
+            return;
+        }
+        let mut effects = Vec::new();
+        let mut reset = false;
+        let before = self.position();
+        for update in updates {
+            match update {
+                Update::Connected => {
+                    self.connected = true;
+                    self.refused = None;
+                }
+                Update::Disconnected => self.connected = false,
+                Update::Refused { error } => self.refused = Some(error.message),
+                Update::Reset => reset = true,
+                Update::Paged { node, added } => self.paged(&node, added),
+                Update::Done { command, created } => {
+                    self.edits.remove(&command);
+                    if self.open_on_done.remove(&command)
+                        && let Some(id) = created
+                    {
+                        self.view.show(id.clone());
+                        self.view.put_cursor(&id, replica!(self));
+                        if self.message_next.remove(&command)
+                            && self.view.overlay.is_none()
+                            && !self.typing(window, cx)
+                        {
+                            effects.push(Effect::FocusInput);
+                        }
+                    }
+                }
+                Update::Failed { command, error } => {
+                    self.open_on_done.remove(&command);
+                    if let Some((node, text)) = self.edits.remove(&command) {
+                        // Nothing typed is lost: the editor comes back with it.
+                        let revision = replica!(self).note(&node).map_or(0, |n| n.revision);
+                        self.view.show(node.clone());
+                        self.view.editing = Some((node, revision));
+                        effects.push(Effect::StartEdit(text));
+                    }
+                    effects.push(Effect::Toast(format!("!{}", error.message)));
+                }
+                _ => {}
+            }
+        }
+        if reset {
+            self.restore_view();
+        }
+        // Without a snapshot everything looks gone, which would close every column.
+        if self.ready || reset {
+            self.view.clamp(replica!(self));
+        }
+        let start = replica!(self).start_options();
+        if !start.harnesses.is_empty() {
+            self.view.start = start.clone();
+        }
+        if let Some(id) = under_cursor
+            && self.view.act.is_none()
+        {
+            self.view.put_cursor(&id, replica!(self));
+        }
+        if reset {
+            self.ready = true;
+        }
+        if self.ready {
+            self.tell(window, cx);
+        }
+        self.run(effects, window, cx);
+        if self.view.opened {
+            self.reveal(before);
+        }
+    }
+
+    /// Notifications and the menu bar.
+    fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let replica = replica!(self);
+        let notes = self.watch.changes(replica);
+        let status = notify::status(replica);
+        if status != self.tray_status {
+            if let Some(tray) = &mut self.tray {
+                tray.set(&status);
+            }
+            self.tray_status = status;
+        }
+        if !self.config.notifications || cfg!(test) || matches!(self.source, Source::Demo) {
+            return;
+        }
+        for note in notes {
+            // Quiet for what is being looked at.
+            if window.is_window_active()
+                && self.view.focused_id(replica).as_ref() == Some(&note.agent)
+            {
+                continue;
+            }
+            if native_notifications() {
+                cx.show_system_notification(SystemNotification {
+                    tag: note.agent.to_string().into(),
+                    title: format!("Lim: {}", note.title).into(),
+                    body: note.body.into(),
+                    actions: note
+                        .actions
+                        .into_iter()
+                        .map(|(id, label)| SystemNotificationAction {
+                            id: id.into(),
+                            label: label.into(),
+                        })
+                        .collect(),
+                });
+            } else {
+                script_notification(&note.title, &note.body);
+            }
+        }
+    }
+
+    fn send(&mut self, command: Command, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.connected {
+            self.show_toast("Not connected: nothing was sent", true, cx);
+            return;
+        }
+        let edit = match &command {
+            Command::EditNote { node, markdown, .. } => Some((node.clone(), markdown.clone())),
+            _ => None,
+        };
+        let silent = matches!(
+            &command,
+            Command::AddNode { node: NewNode::Agent(a), .. } if a.prompt.is_none()
+        );
+        let prompted = match &command {
+            Command::Prompt { node, .. } => Some(node.clone()),
+            _ => None,
+        };
+        let Some(id) = self.backend.send(command) else {
+            return;
+        };
+        if open {
+            self.open_on_done.insert(id.clone());
+        }
+        if silent {
+            self.message_next.insert(id.clone());
+        }
+        if let Some(edit) = edit {
+            self.edits.insert(id, edit);
+        }
+        if let Some(node) = prompted
+            && let Some(t) = self.lists.get(&node)
+        {
+            t.list.set_follow_mode(FollowMode::Tail);
+            t.list.scroll_to_end();
+        }
+        if matches!(self.backend, Backend::Demo(_)) {
+            self.poll(window, cx);
+            self.tick_demo(window, cx);
+        }
+    }
+
+    /// The file that says what was open; none for the demo.
+    fn view_file(&self) -> Option<std::path::PathBuf> {
+        match &self.source {
+            Source::Server(t) => Some(t.data_dir.join("desktop-view.json")),
+            Source::Demo => None,
+        }
+    }
+
+    /// Once, when the first snapshot is in.
+    fn restore_view(&mut self) {
+        if !std::mem::take(&mut self.restore) {
+            return;
+        }
+        if let Some(saved) = self.view_file().and_then(|f| Saved::load(&f)) {
+            saved.restore(&mut self.view, replica!(self));
+            self.saved = saved;
+        }
+    }
+
+    /// Writes the view file when what it holds has changed.
+    fn keep_view(&mut self) {
+        if self.restore || !self.ready {
+            return;
+        }
+        let now = Saved::of(&self.view);
+        if now != self.saved
+            && let Some(file) = self.view_file()
+        {
+            // A lost layout is not worth interrupting anyone over.
+            let _ = now.store(&file);
+            self.saved = now;
+        }
+    }
+
+    /// Moves the strip to the nearest column edge when scrolling has stopped.
+    fn settle_strip(&mut self, cx: &mut Context<Self>) {
+        self.snapping = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            this.update(cx, |this, cx| {
+                if this.scroll_lock.touching() {
+                    return this.settle_strip(cx);
+                }
+                if let Some(width) = this.column_width {
+                    let offset = this.strip.offset();
+                    let max = this.strip.max_offset().x;
+                    let x = scroll::snap(f32::from(offset.x), width, f32::from(max));
+                    this.strip.set_offset(point(px(x), offset.y));
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+    }
+
+    /// Plays the fixture's reply.
+    fn tick_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.streaming = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STREAM_TICK).await;
+                let more = this.update_in(cx, |this, window, cx| {
+                    let Backend::Demo(demo) = &mut this.backend else {
+                        return false;
+                    };
+                    demo.tick();
+                    let more = demo.streaming();
+                    this.poll(window, cx);
+                    cx.notify();
+                    more
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Follows the content of what is open, and lets go of the rest.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready {
+            return;
+        }
+        let wanted: HashSet<NodeId> = self.view.cols.iter().map(|c| c.node.clone()).collect();
+        let added: Vec<_> = wanted.difference(&self.subscribed).cloned().collect();
+        let gone: Vec<_> = self.subscribed.difference(&wanted).cloned().collect();
+        if added.is_empty() && gone.is_empty() {
+            return;
+        }
+        for node in &added {
+            self.backend.subscribe(node);
+        }
+        for node in &gone {
+            self.backend.unsubscribe(node);
+            self.lists.remove(node);
+            self.texts.retain(|(n, _), _| n != node);
+        }
+        self.subscribed = wanted;
+        self.scrolls.retain(|c, _| self.view.cols.contains(c));
+        if matches!(self.backend, Backend::Demo(_)) {
+            self.poll(window, cx);
+        }
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        effects: Vec<Effect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for effect in effects {
+            match effect {
+                Effect::Scroll(by) => self.scroll_active(by),
+                Effect::ScrollEnd(end) => self.scroll_end(end),
+                Effect::FocusInput => {
+                    if let Some(id) = self.view.focused_id(replica!(self)) {
+                        let input = self.input(&id, window, cx);
+                        input.update(cx, |i, cx| i.focus(window, cx));
+                    }
+                }
+                Effect::FocusComment => {
+                    self.comment.update(cx, |i, cx| {
+                        i.set_value("", window, cx);
+                        i.focus(window, cx)
+                    });
+                }
+                Effect::Overlay => self.show_overlay(window, cx),
+                Effect::StartEdit(text) => self.editor.update(cx, |i, cx| {
+                    i.set_value(text, window, cx);
+                    i.focus(window, cx)
+                }),
+                Effect::ToggleTheme => {
+                    self.dark = !self.dark;
+                    self.palette = Palette::new(self.dark);
+                    theme::apply(self.dark, &self.config, cx);
+                }
+                Effect::CycleFont => {
+                    self.read_font += 1;
+                    for t in self.lists.values() {
+                        t.list.remeasure();
+                    }
+                }
+                Effect::Pair => self.pair(window, cx),
+                Effect::Reconnect => match &self.backend {
+                    Backend::Live(client) if self.connected => client.retry_now(),
+                    Backend::Starting => {}
+                    // Starts the server again if it is gone.
+                    _ => {
+                        self.subscribed.clear();
+                        self.ready = false;
+                        self.watch.reset();
+                        self.start(window, cx);
+                    }
+                },
+                Effect::Toast(text) => match text.strip_prefix('!') {
+                    Some(problem) => self.show_toast(problem.to_owned(), true, cx),
+                    None => self.show_toast(text, false, cx),
+                },
+                Effect::Send { command, open } => self.send(*command, open, window, cx),
+            }
+        }
+        // Where the keyboard goes once a field has gone away.
+        if self.view.overlay.is_none()
+            && (self.line.focus_handle(cx).is_focused(window)
+                || self.area.focus_handle(cx).is_focused(window))
+        {
+            window.focus(&self.focus, cx);
+        }
+        self.follow(window, cx);
+        cx.notify();
+    }
+
+    fn show_toast(&mut self, text: impl Into<String>, problem: bool, cx: &mut Context<Self>) {
+        self.toast = Some((text.into(), problem));
+        self.toast_timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_TIME).await;
+            this.update(cx, |this, cx| {
+                this.toast = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    fn pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match &self.source {
+            Source::Server(t) => t.clone(),
+            Source::Demo => {
+                self.show_toast("Pairing needs a server, not --demo", true, cx);
+                return;
+            }
+        };
+        let said = cx.background_executor().spawn(async move { target.pair() });
+        cx.spawn_in(window, async move |this, cx| {
+            let said = said.await;
+            this.update_in(cx, |this, window, cx| {
+                let text = said.unwrap_or_else(|e| e);
+                this.view.overlay = Some(
+                    crate::overlay::Overlay::new(Kind::Info, "Pair a phone")
+                        .hint("Enter copies this, Esc closes.")
+                        .query(text),
+                );
+                this.run(vec![Effect::Overlay], window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn scroll_handle(&mut self, col: &Col) -> ScrollHandle {
+        self.scrolls.entry(col.clone()).or_default().clone()
+    }
+
+    fn scroll_active(&mut self, by: f32) {
+        if self.view.dashboard {
+            return;
+        }
+        let Some(col) = self.view.active() else {
+            return;
+        };
+        if col.view == View::Main
+            && let Some(t) = self.lists.get(&col.node)
+        {
+            t.list.scroll_by(px(by));
+        } else if let Some(handle) = self.scrolls.get(col) {
+            let offset = handle.offset();
+            let y = (offset.y - px(by)).clamp(-handle.max_offset().y, px(0.));
+            handle.set_offset(point(offset.x, y));
+        }
+    }
+
+    fn scroll_end(&mut self, end: bool) {
+        let Some(col) = self.view.active() else {
+            return;
+        };
+        if col.view == View::Main
+            && let Some(t) = self.lists.get(&col.node)
+        {
+            if end {
+                t.list.set_follow_mode(FollowMode::Tail);
+                t.list.scroll_to_end();
+            } else {
+                t.list.scroll_to(ListOffset::default());
+            }
+        } else if let Some(handle) = self.scrolls.get(col) {
+            let y = if end { -handle.max_offset().y } else { px(0.) };
+            handle.set_offset(point(px(0.), y));
+        }
+    }
+
+    /// The message field of a chat, created the first time the chat is shown.
+    fn input(
+        &mut self,
+        id: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(input) = self.inputs.get(id) {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder("Message")
+        });
+        let node = id.clone();
+        let events = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                let text = input.read(cx).value();
+                let effects = ViewState::submit_message(node.clone(), &text, replica!(this));
+                if effects.is_empty() || !this.connected {
+                    this.run(effects, window, cx);
+                    return;
+                }
+                input.update(cx, |i, cx| i.set_value("", window, cx));
+                window.focus(&this.focus, cx);
+                this.run(effects, window, cx);
+            }
+        });
+        self._subscriptions.push(events);
+        self.inputs.insert(id.clone(), input.clone());
+        input
+    }
+
+    fn typing(&self, window: &Window, cx: &Cx) -> bool {
+        self.inputs
+            .values()
+            .chain([&self.area, &self.editor])
+            .any(|i| i.focus_handle(cx).is_focused(window))
+            || self.comment.focus_handle(cx).is_focused(window)
+            || self.line.focus_handle(cx).is_focused(window)
+    }
+
+    /// Keys that mean something while a text field or the overlay has the
+    /// keyboard. Returns whether the key was taken.
+    fn intercept(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = key.modifiers;
+        let name = key.key.as_str();
+        let typing = self.typing(window, cx);
+        if typing && self.composing(window, cx) {
+            return false;
+        }
+        if self.view.overlay.is_some() {
+            let step = match name {
+                "up" => Some(false),
+                "down" => Some(true),
+                "p" | "k" if m.control => Some(false),
+                "n" | "j" if m.control => Some(true),
+                _ => None,
+            };
+            let effects = if let Some(down) = step {
+                if let Some(o) = &mut self.view.overlay {
+                    o.step(down);
+                    self.overlay_scroll.scroll_to_item(o.sel);
+                }
+                Vec::new()
+            } else if name == "escape" {
+                self.view.overlay = None;
+                window.focus(&self.focus, cx);
+                Vec::new()
+            } else if name == "tab" {
+                self.view.overlay_to_top(replica!(self));
+                Vec::new()
+            } else if name == "d" && m.control {
+                self.view.overlay_remove()
+            } else if name == "enter" && !typing {
+                self.view.submit(replica!(self), &self.keymap)
+            } else {
+                return false;
+            };
+            self.run(effects, window, cx);
+            return true;
+        }
+        if self.view.editing.is_some() && self.editor.focus_handle(cx).is_focused(window) {
+            if name == "escape" || (name == "s" && (m.platform || m.control)) {
+                self.save_edit(window, cx);
+                return true;
+            }
+            return false;
+        }
+        if name == "escape" && typing {
+            self.view.writing = None;
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Whether an input method is in the middle of a word.
+    fn composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let focused = self
+            .inputs
+            .values()
+            .chain([&self.area, &self.editor])
+            .find(|i| i.focus_handle(cx).is_focused(window))
+            .cloned();
+        if let Some(area) = focused {
+            return area.update(cx, |i, cx| i.marked_text_range(window, cx).is_some());
+        }
+        [self.comment.clone(), self.line.clone()]
+            .iter()
+            .find(|i| i.focus_handle(cx).is_focused(window))
+            .is_some_and(|i| i.update(cx, |i, cx| i.marked_text_range(window, cx).is_some()))
+    }
+
+    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).value();
+        let effects = self.view.save_edit(&text, replica!(self));
+        window.focus(&self.focus, cx);
+        self.run(effects, window, cx);
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = &event.keystroke;
+        let m = stroke.modifiers;
+        if m.platform
+            || m.control
+            || m.alt
+            || self.typing(window, cx)
+            || self.view.overlay.is_some()
+        {
+            return;
+        }
+        let key = key_name(stroke);
+        let before = self.position();
+        let Some(effects) = self.view.press(&key, replica!(self), &self.keymap) else {
+            return;
+        };
+        cx.stop_propagation();
+        self.after_press(cx);
+        self.run(effects, window, cx);
+        self.reveal(before);
+    }
+
+    /// Arms or dismisses the leader menu.
+    fn after_press(&mut self, cx: &mut Context<Self>) {
+        if self.view.pending.is_empty() {
+            self.which_key = false;
+            self.which_key_timer = Task::ready(());
+        } else if !self.which_key {
+            self.which_key_timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WHICH_KEY_DELAY).await;
+                this.update(cx, |this, cx| {
+                    this.which_key = true;
+                    cx.notify();
+                })
+                .ok();
+            });
+        }
+    }
+
+    /// What decides where to scroll to after a change.
+    fn position(&self) -> (Option<usize>, usize, usize, Option<(usize, usize)>) {
+        let st = self.view.active().map(|c| self.view.state(c));
+        (
+            self.view.act,
+            self.view.cur,
+            self.view.dash,
+            st.map(|s| (s.cursor, s.line)),
+        )
+    }
+
+    /// Keeps whatever the keyboard just moved to on screen.
+    fn reveal(&mut self, before: (Option<usize>, usize, usize, Option<(usize, usize)>)) {
+        let now = self.position();
+        let opened = std::mem::take(&mut self.view.opened);
+        if (opened || before.0 != now.0)
+            && let Some(a) = now.0
+        {
+            self.strip.scroll_to_item(a);
+        }
+        // The tree marks the node of the column you are in.
+        if (opened || before.0 != now.0)
+            && now.0.is_some()
+            && let Some(id) = self.view.focused_id(replica!(self))
+            && self.view.items(replica!(self)).get(self.view.cur) != Some(&id)
+        {
+            self.view.put_cursor(&id, replica!(self));
+        }
+        let now = self.position();
+        if before.1 != now.1 || opened {
+            let inbox = ViewState::inbox_len(replica!(self));
+            // Child 0 of the tree is the inbox, the rows follow.
+            self.tree_scroll
+                .scroll_to_item(now.1.checked_sub(inbox).map_or(0, |r| r + 1));
+        }
+        if before.2 != now.2 {
+            self.dash_scroll.scroll_to_item(now.2);
+        }
+        if before.0 == now.0
+            && before.3 != now.3
+            && let Some(col) = self.view.active()
+            && let Some(handle) = self.scrolls.get(col)
+            && let Some((cursor, _)) = now.3
+            && col.view == View::Main
+        {
+            // Child 0 of a note is its title.
+            handle.scroll_to_item(cursor + 1);
+        }
+    }
+
+    fn read_font(&self) -> SharedString {
+        self.config.read_fonts[self.read_font % self.config.read_fonts.len()]
+            .clone()
+            .into()
+    }
+
+    fn mono(&self) -> SharedString {
+        self.config.mono_font.clone().into()
+    }
+
+    /// Sees every scroll before the scrollers do. An event that strays from the
+    /// gesture's axis is dropped and sent again without the stray part.
+    fn lock_scroll_axis(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let app = cx.entity();
+        let paint = move |_, _, window: &mut Window, _: &mut Cx| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let delta = app.update(cx, |app, _| {
+                    app.scroll_lock.filter(
+                        event.delta,
+                        event.modifiers.shift,
+                        event.touch_phase,
+                        Instant::now(),
+                    )
+                });
+                let sideways = match delta {
+                    ScrollDelta::Pixels(d) => d.x != px(0.),
+                    ScrollDelta::Lines(d) => d.x != 0.,
+                };
+                if sideways {
+                    app.update(cx, |app, cx| app.settle_strip(cx));
+                }
+                let same = match (delta, event.delta) {
+                    (ScrollDelta::Pixels(a), ScrollDelta::Pixels(b)) => a == b,
+                    (ScrollDelta::Lines(a), ScrollDelta::Lines(b)) => a == b,
+                    _ => false,
+                };
+                if !same {
+                    cx.stop_propagation();
+                    let event = ScrollEvent {
+                        delta,
+                        ..event.clone()
+                    };
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(event.to_platform_input(), cx);
+                    });
+                }
+            });
+        };
+        canvas(|_, _, _| (), paint).absolute()
+    }
+
+    fn header(&self) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let mut crumbs = if self.view.dashboard {
+            vec!["Dashboard".to_owned()]
+        } else {
+            self.view.crumbs(replica!(self))
+        };
+        let here = crumbs.pop();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(38.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(p.edge)
+            // Clear of the window buttons on macOS.
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .mr(px(8.))
+                    .child("Lim"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(6.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .children(
+                        crumbs
+                            .into_iter()
+                            .map(|c| div().text_color(p.ink3).child(format!("{c}  /"))),
+                    )
+                    .children(here.map(|h| div().truncate().child(h))),
+            )
+            .child(hint(self.keymap.shown(Act::Palette), "commands", p))
+            .child(hint(self.keymap.shown(Act::Help), "keys", p))
+    }
+
+    /// Counts, the message of the moment and the meters of the focused agent.
+    fn status_line(&self) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let replica = replica!(self);
+        let status = &self.tray_status;
+        let (dot, state) = match (&self.backend, self.connected, &self.refused) {
+            (Backend::Demo(_), ..) => (p.ink3, "Demo data"),
+            (_, _, Some(_)) => (p.bad, "Refused"),
+            (Backend::Failed(_), ..) => (p.bad, "No server"),
+            (_, true, _) => (p.ink3, "Connected"),
+            _ => (p.needdot, "Connecting"),
+        };
+        // A dropped connection is retried, but a server that exited stays gone.
+        let lost = state == "Connecting" && self.ready;
+        let restart = lost.then(|| {
+            let keys = self.keymap.shown(Act::Reconnect);
+            format!("{keys} restarts the server")
+        });
+        let agent = self
+            .view
+            .focused_id(replica)
+            .and_then(|id| replica.node(&id))
+            .and_then(|n| n.agent());
+        let meters = agent.map(|a| {
+            let mut parts = vec![a.harness.label.clone()];
+            parts.extend(
+                a.model
+                    .as_ref()
+                    .map(|m| label_of(&a.capabilities.models, m)),
+            );
+            parts.extend(a.mode.as_ref().map(|m| label_of(&a.capabilities.modes, m)));
+            if let (Some(used), Some(window)) = (a.usage.context_used, a.usage.context_window) {
+                parts.push(format!("{}% context", used * 100 / window.max(1)));
+            }
+            parts.extend(a.usage.cost_usd.map(|c| format!("${c:.2}")));
+            parts.push(a.cwd.rsplit('/').next().unwrap_or_default().to_owned());
+            parts.join("  ·  ")
+        });
+        let total: f64 = replica
+            .walk()
+            .filter_map(|(_, n)| n.agent()?.usage.cost_usd)
+            .sum();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .h(px(24.))
+            .px(px(12.))
+            .border_t_1()
+            .border_color(p.edge)
+            .text_size(px(12.))
+            .text_color(p.ink2)
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(div().size(px(6.)).rounded_full().bg(dot))
+                    .child(state),
+            )
+            .children(restart.map(|r| div().text_color(p.need).child(r)))
+            .child(format!("{} running", status.running))
+            .when(status.waiting > 0, |d| {
+                d.child(div().text_color(p.need).child(if status.waiting == 1 {
+                    "1 needs you".to_string()
+                } else {
+                    format!("{} need you", status.waiting)
+                }))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .children(self.toast.as_ref().map(|(text, problem)| {
+                        div()
+                            .truncate()
+                            .text_color(if *problem { p.bad } else { p.ink })
+                            .child(text.replace('\n', " "))
+                    })),
+            )
+            .children(meters)
+            .when(total > 0., |d| {
+                d.child(
+                    div()
+                        .text_color(p.ink3)
+                        .child(format!("all agents ${total:.2}")),
+                )
+            })
+    }
+
+    /// The whole pane, when there is nothing to show in it.
+    fn blank(&self) -> Option<Div> {
+        let p = self.palette;
+        let (title, text) = match &self.backend {
+            _ if self.refused.is_some() => (
+                "The server refused this app",
+                format!(
+                    "{}\n\n{} tries again.",
+                    self.refused.as_deref().unwrap_or_default(),
+                    self.keymap.shown(Act::Reconnect)
+                ),
+            ),
+            Backend::Failed(e) => (
+                "Could not reach the server",
+                format!("{e}\n\n{} tries again.", self.keymap.shown(Act::Reconnect)),
+            ),
+            _ if !self.ready => ("Connecting", "Starting the Lim server.".to_owned()),
+            _ if !self.view.cols.is_empty() => return None,
+            _ if replica!(self).children(None).is_empty() => (
+                "Nothing here yet",
+                format!(
+                    "{} makes a task, {} starts an agent.",
+                    self.keymap.shown(Act::NewTask),
+                    self.keymap.shown(Act::NewAgent)
+                ),
+            ),
+            _ => (
+                "Nothing open",
+                format!(
+                    "Enter opens the row under the cursor. {} shows what needs you.",
+                    self.keymap.shown(Act::NextNeed)
+                ),
+            ),
+        };
+        Some(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .p(px(24.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .max_w(px(420.))
+                        .text_center()
+                        .line_height(px(20.))
+                        .text_color(p.ink2)
+                        .child(text),
+                ),
+        )
+    }
+
+    /// Where a comment being written belongs, so a view can put the field there.
+    fn writing(&self) -> Option<&Writing> {
+        self.view.writing.as_ref()
+    }
+}
+
+/// A character key as typed, so that `?` and `<` need no knowledge of the
+/// layout; a named key otherwise.
+fn key_name(stroke: &Keystroke) -> String {
+    match &stroke.key_char {
+        Some(c) if c.chars().count() == 1 && c.chars().all(|c| !c.is_whitespace()) => c.clone(),
+        _ if stroke.modifiers.shift && stroke.key.len() == 1 => stroke.key.to_uppercase(),
+        _ => stroke.key.clone(),
+    }
+}
+
+/// Notifications through GPUI need an app bundle on macOS.
+fn native_notifications() -> bool {
+    !cfg!(target_os = "macos")
+        || std::env::current_exe()
+            .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
+}
+
+/// The notification of an unbundled build on macOS: no buttons, and clicking it
+/// does not come back here.
+fn script_notification(title: &str, body: &str) {
+    // The texts are passed as arguments, never spliced into the script.
+    let script = "on run argv\ndisplay notification (item 2 of argv) with title \"Lim\" \
+                  subtitle (item 1 of argv)\nend run";
+    let child = std::process::Command::new("osascript")
+        .args(["-e", script, "--", title, body])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+fn label_of(choices: &[lim_proto::Choice], id: &str) -> String {
+    choices
+        .iter()
+        .find(|c| c.id == id)
+        .map_or_else(|| id.to_owned(), |c| c.label.clone())
+}
+
+/// A monochrome Lucide icon beside a label.
+pub fn icon(name: IconName, color: Hsla) -> Icon {
+    Icon::new(name).size(px(14.)).flex_none().text_color(color)
+}
+
+/// The icon for a node of the tree.
+pub fn kind_icon(kind: &NodeKind) -> IconName {
+    match kind {
+        NodeKind::Task { done: true } => IconName::SquareCheck,
+        NodeKind::Task { done: false } => IconName::Square,
+        NodeKind::Note => IconName::NotebookText,
+        NodeKind::Agent(_) => IconName::Bot,
+        NodeKind::File { .. } | NodeKind::Artifact { .. } => IconName::FileCode,
+        NodeKind::Widget(_) => IconName::LayoutDashboard,
+    }
+}
+
+/// How long ago, as the tree and the inbox show it.
+pub fn age(since: Timestamp) -> String {
+    let minutes = (crate::fixture::now().0 - since.0).max(0) / 60_000;
+    match minutes {
+        0..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+pub fn kbd(key: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.ink2)
+        .bg(p.surface)
+        .border_1()
+        .border_b_2()
+        .border_color(p.edge)
+        .rounded(px(4.))
+        .child(key.into())
+}
+
+/// A key and what it does, muted.
+pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .text_size(px(12.))
+        .text_color(p.ink3)
+        .child(kbd(key, p))
+        .child(label.into())
+}
+
+impl Render for App {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_view();
+        let strip = f32::from(window.viewport_size().width) - sidebar::WIDTH;
+        let wanted: Vec<f32> = self
+            .view
+            .cols
+            .iter()
+            .map(|c| match &self.view.wide {
+                Some(w) if w == c => strip,
+                _ => column::wanted_width(column_kind(replica!(self), c)),
+            })
+            .collect();
+        self.column_width = scroll::column_width(&wanted, strip);
+        let width = self.column_width;
+        let p = self.palette;
+        let body = if self.view.dashboard {
+            self.dashboard(cx).into_any_element()
+        } else {
+            match self.blank() {
+                Some(blank) => blank.into_any_element(),
+                None => {
+                    let columns: Vec<AnyElement> = (0..self.view.cols.len())
+                        .map(|i| self.column(i, width, window, cx))
+                        .collect();
+                    div()
+                        .id("strip")
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .overflow_x_scroll()
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&self.strip)
+                        .children(columns)
+                        .into_any_element()
+                }
+            }
+        };
+        let which_key = (!self.view.pending.is_empty() && self.which_key).then(|| self.which_key());
+        let overlay = self.overlay(cx);
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(p.chrome)
+            .text_color(p.ink)
+            .font_family(SharedString::from(self.config.ui_font.clone()))
+            .text_size(px(13.))
+            .line_height(px(16.))
+            .key_context("Lim")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(Self::copy))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.selecting = false),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.selecting = false),
+            )
+            // First, so that its capture listener runs before any other.
+            .child(self.lock_scroll_axis(cx))
+            .child(self.header())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.sidebar(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .bg(p.surface)
+                            .border_l_1()
+                            .border_color(p.edge)
+                            .child(body),
+                    ),
+            )
+            .child(self.status_line())
+            .children(which_key)
+            .children(overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests;

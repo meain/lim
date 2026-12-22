@@ -1,0 +1,497 @@
+//! The reducer the server and every client share. No IO, no clock, no randomness.
+
+use std::collections::{BTreeMap, HashMap};
+
+use lim_proto::{
+    AgentStatus, Ask, Comment, Envelope, Event, HarnessRef, Item, ItemBody, ItemId, Node,
+    NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState, Schedule, Seq, Snapshot,
+    StartOptions, Turn,
+};
+
+/// The content of a node, as far as this replica has it.
+#[derive(Clone, Default, Debug)]
+pub struct Content {
+    items: Vec<Item>,
+    index: HashMap<ItemId, usize>,
+    more_before: bool,
+    note: Option<NoteDoc>,
+    comments: Vec<Comment>,
+    turns: Vec<Turn>,
+    review: Option<ReviewState>,
+}
+
+impl PartialEq for Content {
+    fn eq(&self, other: &Self) -> bool {
+        // `index` follows from `items`.
+        self.items == other.items
+            && self.more_before == other.more_before
+            && self.note == other.note
+            && self.comments == other.comments
+            && self.turns == other.turns
+            && self.review == other.review
+    }
+}
+
+impl Content {
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    pub fn item(&self, id: &ItemId) -> Option<&Item> {
+        self.items.get(*self.index.get(id)?)
+    }
+
+    pub fn more_before(&self) -> bool {
+        self.more_before
+    }
+
+    pub fn note(&self) -> Option<&NoteDoc> {
+        self.note.as_ref()
+    }
+
+    pub fn comments(&self) -> &[Comment] {
+        &self.comments
+    }
+
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    pub fn review(&self) -> Option<&ReviewState> {
+        self.review.as_ref()
+    }
+
+    /// Adds the item, or replaces the one with its id.
+    fn put(&mut self, item: &Item) {
+        match self.index.get(&item.id) {
+            Some(&i) => self.items[i] = item.clone(),
+            None => {
+                self.index.insert(item.id.clone(), self.items.len());
+                self.items.push(item.clone());
+            }
+        }
+    }
+
+    fn reindex(&mut self) {
+        let ids = self.items.iter().enumerate();
+        self.index = ids.map(|(i, item)| (item.id.clone(), i)).collect();
+    }
+
+    fn comment(&mut self, id: &lim_proto::CommentId) -> Option<&mut Comment> {
+        self.comments.iter_mut().find(|c| c.id == *id)
+    }
+}
+
+/// A copy of the server's state. It changes only through [`Replica::apply`],
+/// [`Replica::load`] and [`Replica::prepend`].
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Replica {
+    seq: Seq,
+    nodes: BTreeMap<NodeId, Node>,
+    roots: Vec<NodeId>,
+    children: BTreeMap<NodeId, Vec<NodeId>>,
+    asks: Vec<Ask>,
+    schedules: Vec<Schedule>,
+    harnesses: Vec<HarnessRef>,
+    start_options: StartOptions,
+    content: BTreeMap<NodeId, Content>,
+}
+
+impl Replica {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_snapshot(snapshot: Snapshot) -> Self {
+        let mut replica = Self {
+            seq: snapshot.seq,
+            asks: snapshot.asks,
+            schedules: snapshot.schedules,
+            harnesses: snapshot.harnesses,
+            start_options: snapshot.start_options,
+            ..Self::default()
+        };
+        for node in snapshot.nodes {
+            replica.insert(node, None);
+        }
+        for detail in snapshot.details {
+            replica.load(detail);
+        }
+        replica
+    }
+
+    /// The state now, with the content of `subscribed` nodes.
+    pub fn snapshot<'a>(&self, subscribed: impl IntoIterator<Item = &'a NodeId>) -> Snapshot {
+        Snapshot {
+            seq: self.seq,
+            nodes: self.walk().map(|(_, node)| node.clone()).collect(),
+            asks: self.asks.clone(),
+            schedules: self.schedules.clone(),
+            harnesses: self.harnesses.clone(),
+            start_options: self.start_options.clone(),
+            details: subscribed
+                .into_iter()
+                .filter_map(|id| self.detail(id))
+                .collect(),
+        }
+    }
+
+    /// The content of a node, or `None` if it has none.
+    pub fn detail(&self, id: &NodeId) -> Option<NodeDetail> {
+        let c = self.content.get(id)?;
+        Some(NodeDetail {
+            node: id.clone(),
+            items: c.items.clone(),
+            more_before: c.more_before,
+            note: c.note.clone(),
+            comments: c.comments.clone(),
+            turns: c.turns.clone(),
+            review: c.review.clone(),
+        })
+    }
+
+    /// Takes in the content of a node that was just subscribed to.
+    pub fn load(&mut self, detail: NodeDetail) {
+        let mut content = Content {
+            items: detail.items,
+            more_before: detail.more_before,
+            note: detail.note,
+            comments: detail.comments,
+            turns: detail.turns,
+            review: detail.review,
+            ..Content::default()
+        };
+        content.reindex();
+        self.content.insert(detail.node, content);
+    }
+
+    /// Takes in a page of older transcript items.
+    pub fn prepend(&mut self, node: &NodeId, mut items: Vec<Item>, more_before: bool) {
+        let content = self.content.entry(node.clone()).or_default();
+        items.retain(|item| !content.index.contains_key(&item.id));
+        items.append(&mut content.items);
+        content.items = items;
+        content.more_before = more_before;
+        content.reindex();
+    }
+
+    /// Forgets the content of a node that is no longer subscribed to.
+    pub fn unload(&mut self, node: &NodeId) {
+        self.content.remove(node);
+    }
+
+    /// Applies one event. A stored event that is already included is skipped,
+    /// and an event about something unknown changes nothing.
+    pub fn apply(&mut self, envelope: &Envelope) {
+        if let Some(seq) = envelope.seq {
+            if seq <= self.seq {
+                return;
+            }
+            self.seq = seq;
+        }
+        match &envelope.event {
+            Event::NodeAdded { node, index } => {
+                if !self.nodes.contains_key(&node.id) {
+                    self.insert(node.clone(), *index);
+                }
+            }
+            Event::NodeRenamed { node, title } => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.title = title.clone();
+                }
+            }
+            Event::NodeMoved {
+                node,
+                parent,
+                index,
+            } => {
+                let cycle = parent
+                    .as_ref()
+                    .is_some_and(|p| !self.nodes.contains_key(p) || self.within(p, node));
+                if cycle || !self.nodes.contains_key(node) {
+                    return;
+                }
+                self.detach(node);
+                if let Some(mut n) = self.nodes.remove(node) {
+                    n.parent = parent.clone();
+                    self.insert(n, *index);
+                }
+            }
+            Event::NodeRemoved { node } => self.remove(node),
+            Event::NodePinned { node, pinned } => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.pinned = *pinned;
+                }
+            }
+            Event::TaskChecked { node, done } => {
+                if let Some(NodeKind::Task { done: d }) =
+                    self.nodes.get_mut(node).map(|n| &mut n.kind)
+                {
+                    *d = *done;
+                }
+            }
+            Event::WidgetUpdated { node, widget } => {
+                if let Some(NodeKind::Widget(w)) = self.nodes.get_mut(node).map(|n| &mut n.kind) {
+                    *w = widget.clone();
+                }
+            }
+            Event::AgentStatusChanged { node, status } => {
+                if let Some(a) = self.agent_mut(node) {
+                    a.status = status.clone();
+                }
+            }
+            Event::AgentConfigured {
+                node,
+                capabilities,
+                model,
+                mode,
+            } => {
+                if let Some(a) = self.agent_mut(node) {
+                    a.capabilities = capabilities.clone();
+                    a.model = model.clone();
+                    a.mode = mode.clone();
+                }
+            }
+            Event::UsageUpdated { node, usage } => {
+                if let Some(a) = self.agent_mut(node) {
+                    a.usage = usage.clone();
+                }
+            }
+            Event::AskOpened { ask } => match self.asks.iter_mut().find(|a| a.id == ask.id) {
+                Some(open) => *open = ask.clone(),
+                None => self.asks.push(ask.clone()),
+            },
+            Event::AskResolved { ask, .. } => self.asks.retain(|a| a.id != *ask),
+            Event::ScheduleSaved { schedule } => {
+                match self.schedules.iter_mut().find(|s| s.id == schedule.id) {
+                    Some(old) => *old = schedule.clone(),
+                    None => self.schedules.push(schedule.clone()),
+                }
+            }
+            Event::ScheduleRemoved { schedule } => self.schedules.retain(|s| s.id != *schedule),
+            Event::ItemAdded { node, item } | Event::ItemUpdated { node, item } => {
+                self.content_mut(node).put(item);
+            }
+            Event::TextAppended { node, item, text } => {
+                let content = self.content_mut(node);
+                if let Some(&i) = content.index.get(item) {
+                    match &mut content.items[i].body {
+                        ItemBody::Message { text: t, .. } | ItemBody::Thought { text: t } => {
+                            t.push_str(text)
+                        }
+                        ItemBody::Tool(_) => {}
+                    }
+                }
+            }
+            Event::NoteRevised { node, note, .. } => {
+                self.content_mut(node).note = Some(note.clone());
+            }
+            Event::CommentAdded { comment } => {
+                let content = self.content_mut(&comment.node);
+                match content.comment(&comment.id) {
+                    Some(old) => *old = comment.clone(),
+                    None => content.comments.push(comment.clone()),
+                }
+            }
+            Event::CommentReplied {
+                node,
+                comment,
+                reply,
+            } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.replies.push(reply.clone());
+                }
+            }
+            Event::CommentResolved { node, comment } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.resolved = true;
+                }
+            }
+            Event::TurnStarted { node, turn } => {
+                let turns = &mut self.content_mut(node).turns;
+                match turns.iter_mut().find(|t| t.id == turn.id) {
+                    Some(old) => *old = turn.clone(),
+                    None => turns.push(turn.clone()),
+                }
+            }
+            Event::TurnFinished {
+                node,
+                turn,
+                summary,
+                files,
+            } => {
+                let turns = &mut self.content_mut(node).turns;
+                if let Some(t) = turns.iter_mut().find(|t| t.id == *turn) {
+                    t.summary = summary.clone();
+                    t.files = files.clone();
+                    t.ended_at = Some(envelope.at);
+                }
+            }
+            Event::ReviewChanged { node, progress } => {
+                // A new diff has not been decided on.
+                let verdict = match progress {
+                    ReviewProgress::Generating => None,
+                    _ => self.review(node).and_then(|r| r.verdict),
+                };
+                self.content_mut(node).review = Some(ReviewState {
+                    progress: progress.clone(),
+                    verdict,
+                });
+            }
+            Event::ReviewDecided { node, verdict } => {
+                if let Some(r) = self.content_mut(node).review.as_mut() {
+                    r.verdict = Some(*verdict);
+                }
+            }
+            Event::StartOptionsChanged { options } => self.start_options = options.clone(),
+            Event::Unknown => {}
+        }
+    }
+
+    /// The last stored event applied.
+    pub fn seq(&self) -> Seq {
+        self.seq
+    }
+
+    pub fn node(&self, id: &NodeId) -> Option<&Node> {
+        self.nodes.get(id)
+    }
+
+    /// Ordered children of `parent`, or the roots.
+    pub fn children(&self, parent: Option<&NodeId>) -> &[NodeId] {
+        match parent {
+            None => &self.roots,
+            Some(id) => self.children.get(id).map_or(&[], Vec::as_slice),
+        }
+    }
+
+    /// Every node with its depth, in the order the tree shows them.
+    pub fn walk(&self) -> impl Iterator<Item = (usize, &Node)> {
+        let mut stack: Vec<(usize, &NodeId)> = self.roots.iter().rev().map(|id| (0, id)).collect();
+        std::iter::from_fn(move || {
+            let (depth, id) = stack.pop()?;
+            let kids = self.children(Some(id));
+            stack.extend(kids.iter().rev().map(|kid| (depth + 1, kid)));
+            Some((depth, &self.nodes[id]))
+        })
+    }
+
+    /// From the root down to `id`.
+    pub fn path(&self, id: &NodeId) -> Vec<&Node> {
+        let mut path = Vec::new();
+        let mut at = self.nodes.get(id);
+        while let Some(node) = at {
+            path.push(node);
+            at = node.parent.as_ref().and_then(|p| self.nodes.get(p));
+        }
+        path.reverse();
+        path
+    }
+
+    /// Open asks, oldest first.
+    pub fn asks(&self) -> &[Ask] {
+        &self.asks
+    }
+
+    /// The oldest open ask of an agent.
+    pub fn ask_of(&self, node: &NodeId) -> Option<&Ask> {
+        self.asks.iter().find(|a| a.agent == *node)
+    }
+
+    pub fn schedules(&self) -> &[Schedule] {
+        &self.schedules
+    }
+
+    /// What agents can be started with, the server's default first. As of the
+    /// last snapshot.
+    pub fn harnesses(&self) -> &[HarnessRef] {
+        &self.harnesses
+    }
+
+    /// What a "start agent" form offers.
+    pub fn start_options(&self) -> &StartOptions {
+        &self.start_options
+    }
+
+    pub fn content(&self, node: &NodeId) -> Option<&Content> {
+        self.content.get(node)
+    }
+
+    pub fn items(&self, node: &NodeId) -> &[Item] {
+        self.content(node).map_or(&[], Content::items)
+    }
+
+    pub fn note(&self, node: &NodeId) -> Option<&NoteDoc> {
+        self.content(node)?.note()
+    }
+
+    pub fn review(&self, node: &NodeId) -> Option<&ReviewState> {
+        self.content(node)?.review()
+    }
+
+    /// Agents that are starting or running.
+    pub fn running(&self) -> usize {
+        self.nodes
+            .values()
+            .filter_map(Node::agent)
+            .filter(|a| matches!(a.status, AgentStatus::Starting | AgentStatus::Running))
+            .count()
+    }
+
+    fn content_mut(&mut self, node: &NodeId) -> &mut Content {
+        self.content.entry(node.clone()).or_default()
+    }
+
+    fn agent_mut(&mut self, node: &NodeId) -> Option<&mut lim_proto::AgentInfo> {
+        match &mut self.nodes.get_mut(node)?.kind {
+            NodeKind::Agent(info) => Some(info),
+            _ => None,
+        }
+    }
+
+    /// Whether `id` is `root` or below it.
+    fn within(&self, id: &NodeId, root: &NodeId) -> bool {
+        self.path(id).iter().any(|n| n.id == *root)
+    }
+
+    /// Ignores a node whose parent is unknown.
+    fn insert(&mut self, node: Node, index: Option<usize>) {
+        let siblings = match &node.parent {
+            None => &mut self.roots,
+            Some(p) if self.nodes.contains_key(p) => self.children.entry(p.clone()).or_default(),
+            Some(_) => return,
+        };
+        let at = index.map_or(siblings.len(), |i| i.min(siblings.len()));
+        siblings.insert(at, node.id.clone());
+        self.nodes.insert(node.id.clone(), node);
+    }
+
+    /// Takes `id` out of its siblings.
+    fn detach(&mut self, id: &NodeId) {
+        match self.nodes.get(id).and_then(|n| n.parent.clone()) {
+            None => self.roots.retain(|r| r != id),
+            Some(parent) => {
+                if let Some(kids) = self.children.get_mut(&parent) {
+                    kids.retain(|k| k != id);
+                    if kids.is_empty() {
+                        self.children.remove(&parent);
+                    }
+                }
+            }
+        }
+    }
+
+    fn remove(&mut self, id: &NodeId) {
+        if !self.nodes.contains_key(id) {
+            return;
+        }
+        self.detach(id);
+        let mut gone = vec![id.clone()];
+        while let Some(id) = gone.pop() {
+            gone.extend(self.children.remove(&id).unwrap_or_default());
+            self.nodes.remove(&id);
+            self.content.remove(&id);
+            self.asks.retain(|a| a.agent != id);
+        }
+    }
+}

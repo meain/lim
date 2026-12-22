@@ -1,0 +1,123 @@
+//! What a client asks the server to do.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Anchor, Answer, AskId, CommentId, NodeId, Schedule, ScheduleId, Verdict, Widget};
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    AddNode {
+        parent: Option<NodeId>,
+        index: Option<usize>,
+        title: String,
+        node: NewNode,
+    },
+    /// A note from anywhere; the server decides where it goes.
+    QuickNote {
+        text: String,
+    },
+    RenameNode {
+        node: NodeId,
+        title: String,
+    },
+    MoveNode {
+        node: NodeId,
+        parent: Option<NodeId>,
+        index: Option<usize>,
+    },
+    RemoveNode {
+        node: NodeId,
+    },
+    SetPinned {
+        node: NodeId,
+        pinned: bool,
+    },
+    SetTaskDone {
+        node: NodeId,
+        done: bool,
+    },
+    /// Merged three ways if `base_revision` is no longer current.
+    EditNote {
+        node: NodeId,
+        base_revision: u64,
+        markdown: String,
+    },
+
+    Prompt {
+        node: NodeId,
+        text: String,
+    },
+    Interrupt {
+        node: NodeId,
+    },
+    Resume {
+        node: NodeId,
+    },
+    SetModel {
+        node: NodeId,
+        model: String,
+    },
+    SetMode {
+        node: NodeId,
+        mode: String,
+    },
+    Answer {
+        ask: AskId,
+        answer: Answer,
+    },
+
+    /// `to` is the agent the comment is sent to.
+    AddComment {
+        node: NodeId,
+        anchor: Anchor,
+        text: String,
+        to: Option<NodeId>,
+    },
+    ReplyComment {
+        node: NodeId,
+        comment: CommentId,
+        text: String,
+    },
+    ResolveComment {
+        node: NodeId,
+        comment: CommentId,
+    },
+
+    /// Generates the behaviour review if there is none for the current diff.
+    OpenReview {
+        node: NodeId,
+    },
+    DecideReview {
+        node: NodeId,
+        verdict: Verdict,
+        note: Option<String>,
+    },
+
+    SaveSchedule {
+        schedule: Schedule,
+    },
+    RemoveSchedule {
+        schedule: ScheduleId,
+    },
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NewNode {
+    Note { markdown: String },
+    Task { markdown: String },
+    Agent(StartAgent),
+    File { path: String },
+    Widget(Widget),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct StartAgent {
+    /// [`crate::HarnessRef::id`].
+    pub harness: String,
+    pub cwd: String,
+    pub prompt: Option<String>,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+}

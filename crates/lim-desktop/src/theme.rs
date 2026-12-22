@@ -1,0 +1,86 @@
+//! Colours from the design. Amber means you are needed, blue means you are here.
+
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Hsla, px, rgb};
+
+use crate::config::Config;
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub chrome: Hsla,
+    pub surface: Hsla,
+    pub raised: Hsla,
+    pub ink: Hsla,
+    pub ink2: Hsla,
+    pub ink3: Hsla,
+    pub edge: Hsla,
+    pub line: Hsla,
+    pub sel: Hsla,
+    pub here: Hsla,
+    pub needdot: Hsla,
+    pub needbg: Hsla,
+    /// Text that says you are needed.
+    pub need: Hsla,
+    pub bad: Hsla,
+    pub del: Hsla,
+    pub add: Hsla,
+}
+
+impl Palette {
+    pub fn new(dark: bool) -> Self {
+        let c = |light: u32, dk: u32| Hsla::from(rgb(if dark { dk } else { light }));
+        Self {
+            chrome: c(0xf3f4f5, 0x141415),
+            surface: c(0xffffff, 0x1b1c1e),
+            raised: c(0xf7f8f9, 0x222326),
+            ink: c(0x1c1d1f, 0xececee),
+            ink2: c(0x5b6068, 0xa9adb4),
+            ink3: c(0x666b72, 0x8d929a),
+            edge: c(0xdadce0, 0x34363a),
+            line: c(0xe8e9eb, 0x2a2c2f),
+            sel: c(0xe4e6e9, 0x2e3034),
+            here: c(0x2f5fd0, 0x86a8ff),
+            needdot: c(0xe07a10, 0xf0932f),
+            needbg: c(0xfff5e9, 0x2d2318),
+            need: c(0xa44e00, 0xf2b066),
+            bad: c(0xb42318, 0xff8a80),
+            del: c(0xfbe3e1, 0x47211f),
+            add: c(0xddf1e1, 0x1c3a26),
+        }
+    }
+}
+
+/// Points gpui-kit's own components (markdown, inputs, selection) at the palette.
+pub fn apply(dark: bool, config: &Config, cx: &mut App) {
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    let p = Palette::new(dark);
+    let (ui, mono) = (config.ui_font.clone(), config.mono_font.clone());
+    Theme::update(cx, move |t| {
+        t.font_family = ui.into();
+        t.mono_font_family = mono.into();
+        t.font_size = px(13.);
+        t.mono_font_size = px(12.5);
+        t.radius = px(6.);
+        t.shadow = false;
+        t.focus_ring = false;
+        t.background = p.surface;
+        t.foreground = p.ink;
+        t.muted = p.raised;
+        t.muted_foreground = p.ink3;
+        t.accent = p.raised;
+        t.border = p.edge;
+        t.input = p.edge;
+        t.ring = p.here;
+        t.caret = p.ink;
+        t.selection = p.here.opacity(0.25);
+        t.link = p.here;
+    });
+}

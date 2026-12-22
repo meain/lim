@@ -1,0 +1,346 @@
+//! The WebSocket side: one JSON value per text frame.
+
+use std::collections::HashSet;
+use std::net::{SocketAddr, TcpListener as StdListener};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt as _, StreamExt as _};
+use lim_proto::*;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+use crate::{Inner, content_node, error, internal};
+
+/// A client this far behind is dropped; it reconnects and catches up.
+const BACKLOG: usize = 20_000;
+const MAX_FRAME: usize = 16 << 20;
+
+pub(crate) struct Subscriber {
+    id: u64,
+    nodes: HashSet<NodeId>,
+    tx: mpsc::Sender<ServerFrame>,
+}
+
+impl Subscriber {
+    fn send(&self, frame: ServerFrame) -> bool {
+        self.tx.try_send(frame).is_ok()
+    }
+
+    /// Whether to keep the subscriber.
+    pub(crate) fn send_event(&mut self, envelope: &Envelope) -> bool {
+        match content_node(&envelope.event) {
+            Some(node) if !self.nodes.contains(node) => true,
+            _ => self.send(ServerFrame::Event {
+                envelope: Box::new(envelope.clone()),
+            }),
+        }
+    }
+}
+
+/// The running listeners. Dropping it closes them and every connection.
+pub struct NetHandle {
+    addrs: Vec<SocketAddr>,
+    stop: watch::Sender<bool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl NetHandle {
+    /// The address of each listener, loopback first.
+    pub fn addrs(&self) -> &[SocketAddr] {
+        &self.addrs
+    }
+
+    /// Blocks until the process is asked to stop.
+    pub fn wait(mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for NetHandle {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Binds loopback, and the asked address as well when it is not covered by it.
+fn bind(listen: SocketAddr) -> std::io::Result<Vec<StdListener>> {
+    let mut listeners = Vec::new();
+    if listen.ip().is_loopback() || listen.ip().is_unspecified() {
+        listeners.push(StdListener::bind(listen)?);
+    } else {
+        let local = StdListener::bind(("127.0.0.1", listen.port()))?;
+        let port = local.local_addr()?.port();
+        listeners.push(local);
+        listeners.push(StdListener::bind((listen.ip(), port))?);
+    }
+    for l in &listeners {
+        l.set_nonblocking(true)?;
+    }
+    Ok(listeners)
+}
+
+pub(crate) fn start(inner: Arc<Inner>) -> Result<NetHandle, Error> {
+    let listen = inner.config.listen;
+    let listeners = bind(listen).map_err(|e| {
+        error(
+            ErrorCode::Internal,
+            format!("cannot listen on {listen}: {e}"),
+        )
+    })?;
+    let addrs = listeners
+        .iter()
+        .map(|l| l.local_addr())
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(internal)?;
+    let (stop, stopped) = watch::channel(false);
+    let thread = std::thread::spawn(move || {
+        runtime.block_on(async {
+            for listener in listeners {
+                match TcpListener::from_std(listener) {
+                    Ok(listener) => {
+                        tokio::spawn(accept(inner.clone(), listener, stopped.clone()));
+                    }
+                    Err(e) => eprintln!("lim-server: {e}"),
+                }
+            }
+            let mut stopped = stopped.clone();
+            let _ = stopped.wait_for(|s| *s).await;
+        });
+        // Dropping the runtime drops every connection.
+    });
+    Ok(NetHandle {
+        addrs,
+        stop,
+        thread: Some(thread),
+    })
+}
+
+async fn accept(inner: Arc<Inner>, listener: TcpListener, stopped: watch::Receiver<bool>) {
+    loop {
+        match listener.accept().await {
+            Ok((stream, peer)) => {
+                let inner = inner.clone();
+                let stopped = stopped.clone();
+                tokio::spawn(async move {
+                    let mut stopped = stopped;
+                    tokio::select! {
+                        result = connection(inner, stream) => {
+                            if let Err(e) = result {
+                                eprintln!("lim-server: {peer}: {e}");
+                            }
+                        }
+                        _ = stopped.wait_for(|s| *s) => {}
+                    }
+                });
+            }
+            Err(e) => {
+                eprintln!("lim-server: accept: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+/// Compares in a time that does not depend on where they differ.
+fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+async fn connection(
+    inner: Arc<Inner>,
+    stream: TcpStream,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut config = WebSocketConfig::default();
+    config.max_message_size = Some(MAX_FRAME);
+    config.max_frame_size = Some(MAX_FRAME);
+    let ws = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio_tungstenite::accept_async_with_config(stream, Some(config)),
+    )
+    .await??;
+    let (mut sink, mut source) = ws.split();
+    let first = tokio::time::timeout(Duration::from_secs(10), source.next()).await?;
+    let Some(Ok(Message::Text(first))) = first else {
+        return Ok(());
+    };
+    let hello = match serde_json::from_str::<ClientFrame>(&first) {
+        Ok(ClientFrame::Hello(hello)) => Ok(hello),
+        _ => Err(error(ErrorCode::Invalid, "expected hello")),
+    };
+    let hello = hello.and_then(|hello| {
+        if hello.protocol != PROTOCOL_VERSION {
+            Err(error(
+                ErrorCode::Version,
+                format!(
+                    "the server speaks protocol {PROTOCOL_VERSION}, not {}",
+                    hello.protocol
+                ),
+            ))
+        } else if !same_token(&hello.token, &inner.config.token) {
+            Err(error(ErrorCode::Unauthorized, "wrong token"))
+        } else {
+            Ok(hello)
+        }
+    });
+    let hello = match hello {
+        Ok(hello) => hello,
+        Err(error) => {
+            let frame = serde_json::to_string(&ServerFrame::Refused { error })?;
+            sink.send(Message::text(frame)).await?;
+            sink.close().await?;
+            return Ok(());
+        }
+    };
+    let (tx, mut rx) = mpsc::channel(BACKLOG);
+    let id = u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into()?);
+    {
+        // Under one lock, so that no event falls between the state sent here
+        // and the events that follow.
+        let mut state = inner.state();
+        state.flush();
+        let head = state.replica.seq();
+        let tail = match hello.last_seq {
+            Some(seq) => state.store.tail(seq, head)?,
+            None => None,
+        };
+        let subscriber = Subscriber {
+            id,
+            nodes: HashSet::new(),
+            tx,
+        };
+        subscriber.send(ServerFrame::Welcome {
+            protocol: PROTOCOL_VERSION,
+            server: format!("lim-server {}", env!("CARGO_PKG_VERSION")),
+            resumed: tail.is_some(),
+        });
+        match tail {
+            Some(events) => {
+                for envelope in events {
+                    subscriber.send(ServerFrame::Event {
+                        envelope: Box::new(envelope),
+                    });
+                }
+            }
+            None => {
+                let mut snapshot = state.replica.snapshot([]);
+                snapshot.harnesses = inner.offered();
+                subscriber.send(ServerFrame::Snapshot {
+                    snapshot: Box::new(snapshot),
+                });
+            }
+        }
+        state.subscribers.push(subscriber);
+    }
+    // Ends when the server drops the subscriber, so a slow client is closed.
+    let writer = async move {
+        while let Some(frame) = rx.recv().await {
+            let text = serde_json::to_string(&frame)?;
+            sink.send(Message::text(text)).await?;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let reader = async {
+        while let Some(message) = source.next().await {
+            let Message::Text(text) = message? else {
+                continue;
+            };
+            match serde_json::from_str::<ClientFrame>(&text) {
+                Ok(frame) => handle(&inner, id, frame).await?,
+                Err(e) => eprintln!("lim-server: unreadable frame: {e}"),
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let result = tokio::select! {
+        r = writer => r,
+        r = reader => r,
+    };
+    inner.state().subscribers.retain(|s| s.id != id);
+    result
+}
+
+async fn handle(
+    inner: &Arc<Inner>,
+    client: u64,
+    frame: ClientFrame,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let inner = inner.clone();
+    // The lock and SQLite block.
+    tokio::task::spawn_blocking(move || {
+        // Commands are answered after their events, through the same queue.
+        let reply = |frame: ServerFrame| {
+            let mut state = inner.state();
+            state
+                .subscribers
+                .retain(|s| s.id != client || s.send(frame.clone()));
+        };
+        match frame {
+            ClientFrame::Hello(_) => {}
+            ClientFrame::Command { id, command } => {
+                let server = crate::Server {
+                    inner: inner.clone(),
+                };
+                reply(match server.execute(id.clone(), command, Actor::User) {
+                    Ok(created) => ServerFrame::Done {
+                        command: id,
+                        created,
+                    },
+                    Err(error) => ServerFrame::Failed { command: id, error },
+                });
+            }
+            ClientFrame::Subscribe { node } => {
+                let mut state = inner.state();
+                if let Ok(Some(detail)) = state.detail(&node) {
+                    state.subscribers.retain_mut(|s| {
+                        if s.id != client {
+                            return true;
+                        }
+                        s.nodes.insert(node.clone());
+                        s.send(ServerFrame::Detail {
+                            detail: Box::new(detail.clone()),
+                        })
+                    });
+                }
+            }
+            ClientFrame::Unsubscribe { node } => {
+                let mut state = inner.state();
+                if let Some(s) = state.subscribers.iter_mut().find(|s| s.id == client) {
+                    s.nodes.remove(&node);
+                }
+            }
+            ClientFrame::Page {
+                node,
+                before,
+                limit,
+            } => {
+                let state = inner.state();
+                match state.store.page(&node, Some(&before), limit.clamp(1, 500)) {
+                    Ok((items, more_before)) => {
+                        drop(state);
+                        reply(ServerFrame::Page {
+                            node,
+                            items,
+                            more_before,
+                        });
+                    }
+                    Err(e) => eprintln!("lim-server: page: {e}"),
+                }
+            }
+        }
+    })
+    .await?;
+    Ok(())
+}

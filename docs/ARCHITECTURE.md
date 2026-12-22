@@ -1,0 +1,80 @@
+# Lim: architecture and build plan
+
+Lim is an agent development environment: a server that owns all state and runs coding agents, with a desktop app and a phone app as thin clients.
+
+Naming: "Lim" wherever a person reads it (window title, app name, notifications, menu bar, docs). `lim` for crates, binaries, config and paths.
+
+## Product
+
+- A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget. Nests freely.
+- A "needs you" inbox pinned above the tree.
+- A horizontal strip of columns. Opening always appends at the far right; an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
+- Columns: agent chat, markdown note with margin comments that go to the agent, change review.
+- Review has three tabs: behaviour (before/after examples, unchanged, not sure), walkthrough (riskiest first), turns (per-turn diffs).
+- Leader key with which-key hints; everything keyboard driven.
+- Customisation: config, keys, themes, fonts. No plugins.
+- Desktop notifications, menu bar status, status line, agent widgets, pinned dashboard, quick notes, scheduled agents, agents starting agents, cost and context meters.
+- Phone: browse the tree, read, reply, approve, start agents.
+- Agents can read the tree over MCP and add nodes under their own.
+- Claude Code and OpenCode first; the core stays harness-neutral.
+- macOS and Linux. Not wanted: phone push, finish digest, global quick prompt, built-in terminal.
+
+## Workspace
+
+| Crate | Holds |
+|---|---|
+| `lim-proto` | ids, nodes, events, commands, snapshots; no IO |
+| `lim-core` | pure `apply(event)` reducer shared by server and clients |
+| `lim-server` | storage, socket, scheduler, turn snapshots, MCP |
+| `lim-harness` | `Harness` driver trait, ACP driver, per-harness profiles, scripted fake agent |
+| `lim-client` | connection, replica, reconnect |
+| `lim-ffi` | UniFFI wrapper over `lim-client` for Android |
+| `lim-desktop` | GPUI app |
+| `android/` | Kotlin + Compose app |
+
+## Choices that are hard to reverse
+
+- **Transport:** WebSocket with JSON text frames for every client, localhost included. `hello` carries protocol version, token and last seen sequence. Loopback by default; LAN or Tailscale is opt-in. Plain `ws` on a LAN exposes the token, so remote use needs Tailscale or TLS pinned from the pairing QR.
+- **State:** the server is the only writer. Clients send commands with a UUID (idempotent); the server validates, appends events with a global sequence, broadcasts. No CRDT. Note edits carry a base revision; conflicts get a three-way merge.
+- **Replica:** snapshot plus events after sequence N. Tree, statuses and inbox are always synced; transcripts, files and diffs are subscribed per open node and paged. Only drafts and view state are local. Stream chunks are coalesced (about 30 ms); completed messages are persisted, not tokens.
+- **Storage:** SQLite in WAL mode: an `events` table plus projection tables updated in the same transaction; blobs by content hash. Event payloads are versioned. Raw ACP frames go to a capped debug log.
+- **Process life:** the server is its own process, started by the desktop if absent, so agents survive closing the window. After a crash, running agents are marked interrupted and can be resumed.
+- **Outside the event log:** snapshot, node detail and transcript pages load the replica directly; stream chunks are unsequenced events (`Envelope.seq` is none).
+- **Server binary:** `lim-server` ships in the `lim-server` crate; `lim-server mcp` is the MCP shim. The desktop starts it if nothing is listening.
+- **Columns** are identified by (node, view), so an agent's chat and its review can both be open.
+- **Harnesses:** ACP over stdio (`agent-client-protocol` crate) to `claude-agent-acp` and `opencode acp`. Capabilities are data; the UI never checks harness names. Adapter versions are pinned in the flake.
+- **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node".
+- **Per-turn diffs:** snapshot the working directory at turn start and end into a Lim-owned bare git dir (its own `GIT_DIR` and index, respecting ignores), never touching the user's repo or jj state. ACP diff content is only a hint, since it misses shell edits. Agents sharing a directory are labelled as such.
+- **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, task note and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
+
+## Stages
+
+Each ends in a usable app.
+
+0. Workspace split, protocol types, reducer, fake agent; desktop runs on a fixture replica.
+1. Server, storage, client: real tree, notes, tasks, quick notes, persistence.
+2. Claude Code, then OpenCode: chat, permissions, questions, inbox, resume, meters.
+3. Note editor, margin comments, turn snapshots, the three review tabs.
+4. MCP, agent-to-agent, widgets, dashboard, schedules.
+5. Notifications, menu bar, status line, themes and keys, Linux.
+6. Pairing and Android.
+
+## Verification
+
+- Reducer property test: snapshot plus tail equals full replay.
+- Server tests against the fake agent: permission races between two clients, disconnect, crash mid-turn, duplicate commands.
+- Desktop: keyboard tests plus screenshots through the `driver` feature.
+- Real harnesses (opt-in, tiny prompts, throwaway repo): prompt, permission, question, edit, cancel, resume, MCP node add. Recorded frames become replay fixtures.
+- Linux: at least a Nix build and headless tests.
+
+## Risks
+
+- GPUI markdown editing with IME and margin comments; fallback is block-level editing.
+- Adapter drift.
+- Menu bar support: GPUI has none; Linux needs StatusNotifierItem, missing on stock GNOME.
+- Android SDK and NDK through Nix.
+- Snapshot cost on large repositories.
+
+## Deferred
+
+ACP v2 (preview), iOS, permission buttons in Linux notifications, nesting OpenCode subagents.

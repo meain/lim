@@ -1,0 +1,163 @@
+//! The only way state changes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Actor, AgentStatus, Answer, Ask, AskId, Capabilities, CommandId, Comment, CommentId,
+    EVENT_VERSION, FileDiff, Item, ItemId, Node, NodeId, NoteDoc, Reply, ReviewProgress, Schedule,
+    ScheduleId, Seq, StartOptions, Timestamp, Turn, TurnId, Usage, Verdict, Widget,
+};
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Envelope {
+    pub v: u16,
+    /// `None` for transient events, which are broadcast but never stored:
+    /// only [`Event::TextAppended`], whose text a later `ItemUpdated` repeats.
+    pub seq: Option<Seq>,
+    pub at: Timestamp,
+    /// The command that caused it, if a client did.
+    pub command: Option<CommandId>,
+    pub event: Event,
+}
+
+impl Envelope {
+    pub fn new(seq: Option<Seq>, at: Timestamp, event: Event) -> Self {
+        Self {
+            v: EVENT_VERSION,
+            seq,
+            at,
+            command: None,
+            event,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    // The tree, always synced.
+    /// `index` is the position among its siblings; `None` is last.
+    NodeAdded {
+        node: Node,
+        index: Option<usize>,
+    },
+    NodeRenamed {
+        node: NodeId,
+        title: String,
+    },
+    NodeMoved {
+        node: NodeId,
+        parent: Option<NodeId>,
+        index: Option<usize>,
+    },
+    /// Removes the whole subtree.
+    NodeRemoved {
+        node: NodeId,
+    },
+    NodePinned {
+        node: NodeId,
+        pinned: bool,
+    },
+    TaskChecked {
+        node: NodeId,
+        done: bool,
+    },
+    WidgetUpdated {
+        node: NodeId,
+        widget: Widget,
+    },
+
+    // Agents, always synced.
+    AgentStatusChanged {
+        node: NodeId,
+        status: AgentStatus,
+    },
+    /// What the harness reported about itself once its session was up.
+    AgentConfigured {
+        node: NodeId,
+        capabilities: Capabilities,
+        model: Option<String>,
+        mode: Option<String>,
+    },
+    UsageUpdated {
+        node: NodeId,
+        usage: Usage,
+    },
+
+    // The inbox and schedules, always synced.
+    AskOpened {
+        ask: Ask,
+    },
+    /// `answer` is `None` when it was withdrawn or was a review.
+    AskResolved {
+        ask: AskId,
+        answer: Option<Answer>,
+        by: Actor,
+    },
+    ScheduleSaved {
+        schedule: Schedule,
+    },
+    ScheduleRemoved {
+        schedule: ScheduleId,
+    },
+
+    /// Replaces [`crate::Snapshot::start_options`]; always synced.
+    StartOptionsChanged {
+        options: StartOptions,
+    },
+
+    // Node content, sent to subscribers.
+    ItemAdded {
+        node: NodeId,
+        item: Item,
+    },
+    /// Replaces the item with the same id.
+    ItemUpdated {
+        node: NodeId,
+        item: Item,
+    },
+    TextAppended {
+        node: NodeId,
+        item: ItemId,
+        text: String,
+    },
+    NoteRevised {
+        node: NodeId,
+        note: NoteDoc,
+        by: Actor,
+    },
+    CommentAdded {
+        comment: Comment,
+    },
+    CommentReplied {
+        node: NodeId,
+        comment: CommentId,
+        reply: Reply,
+    },
+    CommentResolved {
+        node: NodeId,
+        comment: CommentId,
+    },
+    TurnStarted {
+        node: NodeId,
+        turn: Turn,
+    },
+    TurnFinished {
+        node: NodeId,
+        turn: TurnId,
+        summary: Option<String>,
+        files: Vec<FileDiff>,
+    },
+    ReviewChanged {
+        node: NodeId,
+        progress: ReviewProgress,
+    },
+    ReviewDecided {
+        node: NodeId,
+        verdict: Verdict,
+    },
+
+    /// From a newer server; ignored.
+    #[serde(other)]
+    Unknown,
+}

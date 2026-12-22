@@ -1,0 +1,9 @@
+[package]
+name = "lim-proto"
+description = "Lim protocol types: ids, nodes, events, commands, snapshots. No IO."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true

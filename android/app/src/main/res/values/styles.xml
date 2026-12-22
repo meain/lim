@@ -1,0 +1,3 @@
+<resources>
+    <style name="Lim" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

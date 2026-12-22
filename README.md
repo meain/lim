@@ -1,0 +1,87 @@
+# Lim
+
+An agent development environment: a server that owns your tree and runs coding agents, a desktop app, and an Android app.
+
+## Run
+
+```sh
+./run.sh            # your real agents (Claude Code, OpenCode)
+./run.sh --fake     # a scripted agent and demo tree, no model calls
+```
+
+The app starts `lim-server` if none is running. The server keeps running after you close the window, so agents carry on. After rebuilding, stop the old one to pick up changes (this stops its agents):
+
+```sh
+pkill lim-server
+```
+
+`--fake` and the real server share the default data directory and port. To try the demo without touching your data:
+
+```sh
+./run.sh --fake --data-dir /tmp/lim-demo --port 7399
+```
+
+## Keys
+
+`Space` opens the menu, `Space Space` the command palette, `?` lists every key.
+
+| Keys | Action |
+|---|---|
+| `j` `k` `h` `l` `Enter` | move around the tree, open |
+| `H` `L` | column left, right |
+| `<` `>` `=` `q` | move, widen, close a column |
+| `n` `N` | next, previous that needs you |
+| `y` `x` `1`-`9` | approve, reject, pick an answer |
+| `i`, `Esc` | type to the agent, back |
+| `c` | comment on a paragraph or line |
+| `Space c a` / `n` / `t` | start an agent, new note, new task |
+| `Space r`, then `1` `2` `3` | review: behaviour, walkthrough, turns |
+| `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
+
+## Configure
+
+App: `~/.config/lim/config.toml` (or `./lim.toml`, or `$LIM_CONFIG`). Restart to apply.
+
+```toml
+dark = false
+ui_font = ".SystemUIFont"
+read_fonts = [".SystemUIFont", "Charter", "Menlo"]
+mono_font = "Menlo"
+notifications = true
+menu_bar = true
+
+[keys]
+quick_note = "Q"
+```
+
+Server: `~/.config/lim/server.toml`, with `default_harness`, `default_cwd`, `directories`, `review_harness`, `review_model`, `claude_acp`, `opencode`.
+
+Data lives in `~/.local/share/lim` (or `$XDG_DATA_HOME/lim`).
+
+## Phone
+
+Build the APK and install it:
+
+```sh
+nix develop path:android -c android/build.sh
+adb install android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The server only listens on this machine by default. To let the phone in, stop it and start it on your Tailscale address:
+
+```sh
+pkill lim-server
+target/release/lim-server --listen <tailscale-ip> &
+target/release/lim-server pair
+```
+
+Enter the printed URL and token in the app. The connection is plain `ws`, so use Tailscale, not an open network: anyone who can read the token can run code on your machine.
+
+## Development
+
+```sh
+nix develop -c cargo test --workspace
+nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Tests against real agents are ignored by default because they use your model accounts. See `docs/ARCHITECTURE.md` for how the pieces fit.

@@ -1,0 +1,403 @@
+package dev.lim.app
+
+// Shared pieces, pairing and home.
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+val Code = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 20.sp)
+
+@Composable
+fun Dim(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, color = LocalPalette.current.ink3, style = MaterialTheme.typography.bodySmall)
+
+@Composable
+fun Markup(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyLarge) {
+    val raised = LocalPalette.current.raised
+    Text(
+        buildAnnotatedString {
+            for (span in spans(text)) {
+                val look = when (span.style) {
+                    Style.Plain -> SpanStyle()
+                    Style.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
+                    Style.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
+                    Style.Code -> SpanStyle(fontFamily = FontFamily.Monospace, background = raised)
+                }
+                withStyle(look) { append(span.text) }
+            }
+        },
+        modifier,
+        style = style,
+    )
+}
+
+@Composable
+fun BlockView(block: Block, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val type = MaterialTheme.typography
+    when (block.kind) {
+        BlockKind.Code -> Text(
+            block.text,
+            modifier.fillMaxWidth().background(p.raised).padding(8.dp),
+            style = Code,
+        )
+        BlockKind.Heading -> Markup(
+            block.text, modifier.padding(top = 6.dp),
+            if (block.level == 1) type.titleLarge else type.titleMedium,
+        )
+        BlockKind.Bullet -> Markup(block.text, modifier.padding(start = (block.level * 16).dp))
+        BlockKind.Paragraph -> Markup(block.text, modifier)
+    }
+}
+
+@Composable
+fun Markdown(text: String, modifier: Modifier = Modifier) {
+    val parsed = remember(text) { blocks(text) }
+    SelectionContainer(modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { parsed.forEach { BlockView(it) } }
+    }
+}
+
+/** A line that folds something away. */
+@Composable
+fun Fold(title: String, start: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable(title) { mutableStateOf(start) }
+    Column(Modifier.fillMaxWidth()) {
+        Dim((if (open) "▾  " else "▸  ") + title, Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp))
+        if (open) content()
+    }
+}
+
+/** A field and a send button. The text is kept until it has been sent. */
+@Composable
+fun Composer(hint: String, label: String = "Send", modifier: Modifier = Modifier, send: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        OutlinedTextField(
+            text, { text = it }, Modifier.weight(1f),
+            placeholder = { Text(hint) }, maxLines = 6,
+            textStyle = MaterialTheme.typography.bodyLarge,
+        )
+        TextButton(
+            onClick = { send(text.trim()); text = "" },
+            enabled = text.isNotBlank(),
+        ) { Text(label) }
+    }
+}
+
+@Composable
+fun TopBar(title: String, back: (() -> Unit)?, trailing: @Composable () -> Unit = {}) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().background(p.chrome).padding(start = 4.dp, end = 4.dp).height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (back != null) TextButton(back) { Text("‹", fontSize = 20.sp) } else Spacer(Modifier.width(12.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing()
+    }
+    HorizontalDivider(color = p.edge)
+}
+
+@Composable
+fun App(store: Store, modifier: Modifier) {
+    Column(modifier.fillMaxSize()) {
+        val open = store.stack.lastOrNull()
+        when {
+            store.pairing == null -> Pair(store)
+            open == null -> Home(store)
+            else -> {
+                BackHandler { store.close(open) }
+                NodeScreen(store, open)
+            }
+        }
+    }
+    store.failure?.let {
+        AlertDialog(
+            onDismissRequest = { store.failure = null },
+            confirmButton = { TextButton({ store.failure = null }) { Text("OK") } },
+            text = { Text(it) },
+        )
+    }
+}
+
+@Composable
+private fun Pair(store: Store) {
+    var pasted by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    // Not saved: the token stays out of the instance state.
+    var token by remember { mutableStateOf("") }
+    val typed = parsePairing("$url token=$token")
+    val pairing = parsePairing(pasted) ?: typed.takeIf { url.startsWith("ws://") && token.isNotBlank() }
+    TopBar("Lim", null)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Pair with your computer", style = MaterialTheme.typography.titleLarge)
+        Text("Run lim-server pair there, then paste what it prints.")
+        OutlinedTextField(pasted, { pasted = it }, Modifier.fillMaxWidth(), label = { Text("Pasted output") }, minLines = 2, maxLines = 5)
+        Dim("or type them")
+        OutlinedTextField(url, { url = it.trim() }, Modifier.fillMaxWidth(), label = { Text("ws://host:7340") }, singleLine = true)
+        OutlinedTextField(
+            token, { token = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Token") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        )
+        pairing?.let { Dim("Will connect to ${it.url}") }
+        store.refusal?.let { Text(it, color = LocalPalette.current.bad) }
+        Button({ store.pair(pairing!!) }, enabled = pairing != null, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
+        Dim(
+            "Only plain ws:// works: nothing here encrypts, so anyone on the network can read the token. " +
+                "Use Tailscale, which encrypts for you, or a LAN you trust.",
+        )
+    }
+}
+
+/** Monochrome, one per node type. */
+fun icon(type: String, done: Boolean = false) = when (type) {
+    "note" -> "≡"
+    "task" -> if (done) "☑" else "☐"
+    "agent" -> "◆"
+    "file" -> "▤"
+    "artifact" -> "◫"
+    "widget" -> "▦"
+    else -> "·"
+}
+
+/** State by shape: filled needs you, ring running, cross failed, dash interrupted. */
+@Composable
+fun StatusDot(status: String?, needed: Boolean) {
+    val p = LocalPalette.current
+    Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+        when {
+            needed || status == "waiting" -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.need))
+            status == "running" || status == "starting" -> Box(Modifier.size(8.dp).border(1.5.dp, p.ink2, CircleShape))
+            status == "failed" -> Text("×", color = p.bad)
+            status == "interrupted" -> Box(Modifier.width(8.dp).height(2.dp).background(p.ink3))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AskCard(store: Store, ask: Ask, header: Boolean) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxWidth().background(p.needBg).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (header) {
+            Text(
+                store.node(ask.agent)?.title ?: "Agent",
+                Modifier.fillMaxWidth().clickable { store.open(ask.agent) },
+                color = p.need, style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Markup(ask.title)
+        ask.detail?.let { Text(it, style = Code, color = p.ink2) }
+        when (ask.type) {
+            "review" -> OutlinedButton({ store.open(ask.agent) }) { Text("Look at it") }
+            else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in ask.options) {
+                    val press = { store.send(Commands.choose(ask.id, option.id)) }
+                    if (option.kind == "allow_once") {
+                        Button(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
+                    } else {
+                        OutlinedButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
+                    }
+                }
+            }
+        }
+        if (ask.freeText) Composer("Answer") { store.send(Commands.reply(ask.id, it)) }
+    }
+    HorizontalDivider(color = p.edge)
+}
+
+@Composable
+private fun Home(store: Store) {
+    var starting by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val p = LocalPalette.current
+    if (starting) {
+        BackHandler { starting = false }
+        StartAgent(store) { starting = false }
+        return
+    }
+    TopBar("Lim", null) {
+        if (!store.connected) Dim("Connecting…")
+        TextButton({ starting = true }) { Text("+ Agent") }
+        Box {
+            TextButton({ menu = true }) { Text("⋮") }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })
+            }
+        }
+    }
+    val needed = store.asks.mapTo(HashSet()) { it.agent }
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (store.asks.isNotEmpty()) {
+            item(key = "needs") {
+                Text(
+                    "Needs you · ${store.asks.size}",
+                    Modifier.fillMaxWidth().background(p.needBg).padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = p.need, style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
+        }
+        val parents = store.rows.mapNotNullTo(HashSet()) { it.node.parent }
+        items(visible(store.rows, store.collapsed), key = { it.node.id }) { (depth, node) ->
+            Row(
+                Modifier.fillMaxWidth().clickable { store.open(node.id) }.height(36.dp)
+                    .padding(start = (4 + depth * 16).dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(32.dp, 36.dp).clickable(enabled = node.id in parents) { store.toggle(node.id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (node.id in parents) Dim(if (node.id in store.collapsed) "▸" else "▾")
+                }
+                Text(icon(node.type, node.done), Modifier.width(22.dp), color = p.ink3)
+                Text(
+                    node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (node.done) p.ink3 else Color.Unspecified,
+                )
+                StatusDot(node.status, node.id in needed)
+            }
+        }
+        if (store.rows.isEmpty()) item { Dim("Nothing here yet.", Modifier.padding(16.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StartAgent(store: Store, close: () -> Unit) {
+    // Read again when the tree or the connection changes.
+    val options = remember(store.rows, store.connected) { store.startOptions() }
+    var chosen by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf<String?>(null) }
+    var mode by rememberSaveable { mutableStateOf<String?>(null) }
+    var cwd by rememberSaveable { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    var parent by rememberSaveable { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    val harness = options.harnesses.firstOrNull { it.id == chosen } ?: options.harnesses.firstOrNull()
+    // Used when the field is left empty.
+    val fallback = options.defaultCwd ?: options.directories.firstOrNull()
+    TopBar("Start an agent", close)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.harnesses.forEach {
+                FilterChip(it.id == harness?.id, { chosen = it.id; model = null; mode = null }, { Text(it.label) })
+            }
+        }
+        harness?.unavailable?.let { Text(it, color = LocalPalette.current.bad) }
+        for ((name, choices, picked, pick) in listOf(
+            Choosing("Model", harness?.models.orEmpty(), model) { model = it },
+            Choosing("Mode", harness?.modes.orEmpty(), mode) { mode = it },
+        )) {
+            if (choices.isNotEmpty()) {
+                Fold(name + ": " + (choices.firstOrNull { it.id == picked }?.label ?: "default")) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        choices.forEach { FilterChip(it.id == picked, { pick(it.id.takeIf { id -> id != picked }) }, { Text(it.label) }) }
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
+            cwd, { cwd = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Working directory on the computer") },
+            supportingText = { fallback?.let { if (cwd.isBlank()) Text("Empty: $it") } },
+        )
+        options.directories.take(5).forEach {
+            Text(it, Modifier.fillMaxWidth().clickable { cwd = it }, style = Code, color = LocalPalette.current.ink2)
+        }
+        Box {
+            OutlinedButton({ picking = true }) { Text("Under: " + (parent?.let { store.node(it)?.title } ?: "top level")) }
+            DropdownMenu(picking, { picking = false }) {
+                DropdownMenuItem({ Text("top level") }, { parent = null; picking = false })
+                // An agent is a leaf.
+                for ((depth, node) in store.rows.filter { it.node.type != "agent" }) {
+                    DropdownMenuItem({ Text("  ".repeat(depth) + node.title) }, { parent = node.id; picking = false })
+                }
+            }
+        }
+        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title (optional)") }, singleLine = true)
+        OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
+        Button(
+            onClick = {
+                // Left blank, the server titles the agent from its prompt.
+                val name = title.trim().ifEmpty { if (prompt.isBlank()) harness?.label ?: "Agent" else "" }
+                store.send(
+                    Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.ifBlank { null }, model, mode),
+                    openCreated = true,
+                )
+                close()
+            },
+            enabled = store.connected && harness?.unavailable == null && (cwd.isNotBlank() || fallback != null),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Start") }
+    }
+}
+
+private data class Choosing(
+    val name: String,
+    val choices: List<Option>,
+    val picked: String?,
+    val pick: (String?) -> Unit,
+)

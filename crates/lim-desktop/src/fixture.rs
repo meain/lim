@@ -1,0 +1,857 @@
+//! A stand-in for the server until stage 1: fake data, and the events a command
+//! would cause. It is the only thing here that makes events, and the views only
+//! ever see them through the replica. Nothing in here knows about GPUI.
+
+use std::fmt::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use lim_core::Replica;
+use lim_proto::*;
+
+use crate::blocks;
+
+pub fn now() -> Timestamp {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    Timestamp(since.map_or(0, |d| d.as_millis() as i64))
+}
+
+/// Numbers the events and ids it hands out.
+#[derive(Default)]
+pub struct Fixture {
+    seq: u64,
+    ids: u64,
+}
+
+/// Length of the generated history in the "Add limiter" chat.
+pub const LONG_CHAT: usize = 5_000;
+
+const STREAM_REPLY: &str = "Here is what I will do.\n\n1. Read the current bucket code and its **tests**.\n2. Add the refill after an hour, using a fake clock so the test does not sleep.\n3. Run the suite 200 times to check that it is not flaky.\n\n```go\nfunc (b *Bucket) Refill(now time.Time) {\n\telapsed := now.Sub(b.last)\n\tb.tokens = min(b.cap, b.tokens+elapsed.Seconds()*b.rate)\n\tb.last = now\n}\n```\n\nThe refill is gradual rather than all at once, so a workspace that used its 20 invites gets one back every three minutes. Nothing else changes: the API still answers 429 with the number of seconds to wait, and counts stay in the database. I will tell you when the run finishes.";
+
+/// The last turn of each chat, as in the design.
+const CHATS: [(&str, [&str; 4]); 7] = [
+    (
+        "a1",
+        [
+            "Limit invite sends to 20 per workspace per hour.",
+            "I added a token bucket keyed by workspace in **limiter.go**. Counts have to survive a restart, so they need a small table.",
+            "Read 6 files, ran 4 commands",
+            "The unit tests pass. The last step is the migration that creates **invite_buckets**.",
+        ],
+    ),
+    (
+        "a2",
+        [
+            "Write tests for bursts of invites.",
+            "Writing a test that sends 50 invites at once and expects 20 to pass.",
+            "Read 3 files",
+            "So far the first 20 pass and the rest are rejected. Next, the refill after an hour.",
+        ],
+    ),
+    (
+        "a3",
+        [
+            "The sync test fails about one run in ten. Find out why.",
+            "The test waits 100 ms for a goroutine that sometimes takes longer. I can make the clock fake, which removes the wait, or raise the timeout, which only makes failures rarer.",
+            "Ran the test 200 times, 19 failures",
+            "I recommend the fake clock.",
+        ],
+    ),
+    (
+        "a4",
+        [
+            "Try raising the timeout.",
+            "I raised the timeout to 2 seconds. The test still failed 3 times in 200, so this does not fix it.",
+            "Ran the test 200 times, 3 failures",
+            "Stopping here.",
+        ],
+    ),
+    (
+        "a5",
+        [
+            "Compare event stores for one server and one user.",
+            "SQLite in WAL mode is enough for this load and needs no extra process.",
+            "Read 6 notes in this branch",
+            "I added a task, **Try SQLite**, under this note.",
+        ],
+    ),
+    (
+        "a6",
+        [
+            "Prototype the event log on SQLite.",
+            "Creating the append-only table and a replay query.",
+            "Ran 2 commands",
+            "Replaying 100,000 events takes 180 ms.",
+        ],
+    ),
+    (
+        "a9",
+        [
+            "Free some space on the server.",
+            "Old container images take 31 GB.",
+            "Ran 5 commands",
+            "Removing images unused for 30 days.",
+        ],
+    ),
+];
+
+const MINUTE: i64 = 60_000;
+
+impl Fixture {
+    pub fn stamp(&mut self, event: Event) -> Envelope {
+        // Stream chunks are not stored, so they take no place in the log.
+        let seq = (!matches!(event, Event::TextAppended { .. })).then(|| {
+            self.seq += 1;
+            Seq(self.seq)
+        });
+        Envelope::new(seq, now(), event)
+    }
+
+    fn id(&mut self) -> String {
+        self.ids += 1;
+        format!("x{}", self.ids)
+    }
+
+    fn item(&mut self, body: ItemBody) -> Item {
+        Item {
+            id: ItemId::new(self.id()),
+            turn: None,
+            at: now(),
+            body,
+        }
+    }
+
+    fn user_said(&mut self, node: NodeId, text: impl Into<String>) -> Event {
+        let item = self.item(message(Role::User, text));
+        Event::ItemAdded { node, item }
+    }
+
+    /// What the server would do about a command.
+    pub fn execute(&mut self, replica: &Replica, command: Command) -> Vec<Envelope> {
+        let events = self.events(replica, command);
+        events.into_iter().map(|e| self.stamp(e)).collect()
+    }
+
+    fn events(&mut self, replica: &Replica, command: Command) -> Vec<Event> {
+        match command {
+            Command::Prompt { node, text } => vec![self.user_said(node, text)],
+            Command::Answer { ask, answer } => {
+                let Some(open) = replica.asks().iter().find(|a| a.id == ask) else {
+                    return Vec::new();
+                };
+                let node = open.agent.clone();
+                let Answer::Option { id } = &answer else {
+                    return Vec::new();
+                };
+                let (said, status) = match id.as_str() {
+                    "allow" => ("Allowed the migration.", AgentStatus::Running),
+                    "deny" => ("Denied the migration.", AgentStatus::Idle),
+                    "clock" => ("Use a fake clock.", AgentStatus::Running),
+                    _ => ("Use a longer timeout.", AgentStatus::Running),
+                };
+                vec![
+                    Event::AskResolved {
+                        ask,
+                        answer: Some(answer),
+                        by: Actor::User,
+                    },
+                    Event::AgentStatusChanged {
+                        node: node.clone(),
+                        status,
+                    },
+                    self.user_said(node, said),
+                ]
+            }
+            Command::DecideReview { node, verdict, .. } => {
+                let status = match verdict {
+                    Verdict::Accepted => AgentStatus::Idle,
+                    Verdict::SentBack => AgentStatus::Running,
+                };
+                let mut events = vec![Event::ReviewDecided {
+                    node: node.clone(),
+                    verdict,
+                }];
+                events.extend(replica.ask_of(&node).map(|a| Event::AskResolved {
+                    ask: a.id.clone(),
+                    answer: None,
+                    by: Actor::User,
+                }));
+                events.push(Event::AgentStatusChanged { node, status });
+                events
+            }
+            Command::AddComment {
+                node,
+                anchor,
+                text,
+                to,
+            } => {
+                let quote: String = anchor.quote().chars().take(60).collect();
+                let comment = Comment {
+                    id: CommentId::new(self.id()),
+                    node,
+                    anchor,
+                    author: Actor::User,
+                    text: text.clone(),
+                    at: now(),
+                    replies: Vec::new(),
+                    resolved: false,
+                };
+                let mut events = vec![Event::CommentAdded { comment }];
+                events.extend(to.map(|agent| {
+                    self.user_said(agent, format!("Comment on the plan (\"{quote}\"): {text}"))
+                }));
+                events
+            }
+            Command::AddNode {
+                parent,
+                index,
+                title,
+                node,
+            } => self.add_node(parent, index, title, node),
+            Command::QuickNote { text } => {
+                let title = text.lines().next().unwrap_or_default().to_owned();
+                let markdown = text;
+                self.add_node(None, None, title, NewNode::Note { markdown })
+            }
+            Command::RenameNode { node, title } => vec![Event::NodeRenamed { node, title }],
+            Command::MoveNode {
+                node,
+                parent,
+                index,
+            } => vec![Event::NodeMoved {
+                node,
+                parent,
+                index,
+            }],
+            Command::RemoveNode { node } => vec![Event::NodeRemoved { node }],
+            Command::SetPinned { node, pinned } => vec![Event::NodePinned { node, pinned }],
+            Command::SetTaskDone { node, done } => vec![Event::TaskChecked { node, done }],
+            Command::EditNote {
+                node,
+                base_revision,
+                markdown,
+            } => vec![Event::NoteRevised {
+                node,
+                note: NoteDoc {
+                    revision: base_revision + 1,
+                    markdown,
+                },
+                by: Actor::User,
+            }],
+            Command::Interrupt { node } => vec![Event::AgentStatusChanged {
+                node,
+                status: AgentStatus::Idle,
+            }],
+            Command::Resume { node } => vec![Event::AgentStatusChanged {
+                node,
+                status: AgentStatus::Running,
+            }],
+            Command::ResolveComment { node, comment } => {
+                vec![Event::CommentResolved { node, comment }]
+            }
+            Command::ReplyComment {
+                node,
+                comment,
+                text,
+            } => vec![Event::CommentReplied {
+                node,
+                comment,
+                reply: Reply {
+                    author: Actor::User,
+                    text,
+                    at: now(),
+                },
+            }],
+            Command::SaveSchedule { schedule } => vec![Event::ScheduleSaved { schedule }],
+            Command::RemoveSchedule { schedule } => vec![Event::ScheduleRemoved { schedule }],
+            // The rest is the server's to do.
+            _ => Vec::new(),
+        }
+    }
+
+    fn add_node(
+        &mut self,
+        parent: Option<NodeId>,
+        index: Option<usize>,
+        mut title: String,
+        new: NewNode,
+    ) -> Vec<Event> {
+        let id = NodeId::new(self.id());
+        let mut markdown = None;
+        let mut prompt = None;
+        let kind = match new {
+            NewNode::Note { markdown: m } => {
+                markdown = Some(m);
+                NodeKind::Note
+            }
+            NewNode::Task { markdown: m } => {
+                markdown = Some(m);
+                NodeKind::Task { done: false }
+            }
+            NewNode::File { path } => NodeKind::File { path },
+            NewNode::Widget(w) => NodeKind::Widget(w),
+            NewNode::Agent(spec) => {
+                prompt = spec.prompt;
+                if title.is_empty() {
+                    title = prompt.clone().unwrap_or_else(|| "New agent".into());
+                }
+                let mut info = agent(AgentStatus::Running);
+                info.cwd = spec.cwd;
+                info.usage = Usage::default();
+                NodeKind::Agent(Box::new(info))
+            }
+        };
+        let mut events = vec![Event::NodeAdded {
+            node: Node {
+                id: id.clone(),
+                parent,
+                title,
+                kind,
+                created_at: now(),
+                pinned: false,
+            },
+            index,
+        }];
+        events.extend(markdown.map(|markdown| Event::NoteRevised {
+            node: id.clone(),
+            note: NoteDoc {
+                revision: 1,
+                markdown,
+            },
+            by: Actor::User,
+        }));
+        events.extend(prompt.map(|p| self.user_said(id, p)));
+        events
+    }
+
+    /// An agent reply as it would arrive: an empty message, its text a few
+    /// characters at a time, and then the whole.
+    pub fn reply(&mut self, node: &NodeId) -> Vec<Event> {
+        let mut item = self.item(message(Role::Agent, ""));
+        let mut events = vec![Event::ItemAdded {
+            node: node.clone(),
+            item: item.clone(),
+        }];
+        let mut chars = STREAM_REPLY.chars().peekable();
+        while chars.peek().is_some() {
+            events.push(Event::TextAppended {
+                node: node.clone(),
+                item: item.id.clone(),
+                text: chars.by_ref().take(6).collect(),
+            });
+        }
+        item.body = message(Role::Agent, STREAM_REPLY);
+        events.push(Event::ItemUpdated {
+            node: node.clone(),
+            item,
+        });
+        events
+    }
+
+    /// The fake world, as a replica fed with the events that would have made it.
+    pub fn replica(&mut self) -> Replica {
+        let mut replica = Replica::new();
+        for event in self.history() {
+            let envelope = self.stamp(event);
+            replica.apply(&envelope);
+        }
+        replica
+    }
+
+    fn history(&mut self) -> Vec<Event> {
+        let now = now();
+        let ago = |minutes: i64| Timestamp(now.0 - minutes * MINUTE);
+        let mut events = tree(ago);
+        for (id, [ask, first, tool, last]) in CHATS {
+            let node = NodeId::new(id);
+            let mut bodies = Vec::new();
+            if id == "a1" {
+                bodies.extend((0..LONG_CHAT - 4).map(filler));
+            }
+            bodies.extend([
+                message(Role::User, ask),
+                message(Role::Agent, first),
+                tool_line(tool),
+                message(Role::Agent, last),
+            ]);
+            events.extend(bodies.into_iter().map(|body| Event::ItemAdded {
+                node: node.clone(),
+                item: self.item(body),
+            }));
+        }
+        events.extend(plan(ago(30)));
+        events.push(widget(ago(5)));
+        events.extend(review(ago(25)));
+        events.extend(asks(ago));
+        events
+    }
+}
+
+fn message(role: Role, text: impl Into<String>) -> ItemBody {
+    ItemBody::Message {
+        role,
+        text: text.into(),
+    }
+}
+
+fn tool_line(title: impl Into<String>) -> ItemBody {
+    ItemBody::Tool(ToolCall {
+        title: title.into(),
+        kind: ToolKind::Other,
+        status: ToolStatus::Done,
+        content: Vec::new(),
+    })
+}
+
+/// A deterministic mixed-markdown message for the long transcript.
+fn filler(i: usize) -> ItemBody {
+    const TOPICS: [&str; 7] = [
+        "the refill rate",
+        "the bucket table",
+        "the 429 response",
+        "clock skew",
+        "the burst test",
+        "the retry header",
+        "workspace keys",
+    ];
+    let topic = TOPICS[i * 5 % TOPICS.len()];
+    if i.is_multiple_of(6) {
+        return message(Role::User, format!("#{i} What about {topic}?"));
+    }
+    if i % 6 == 3 {
+        return tool_line(format!(
+            "Read {} files, ran {} commands",
+            1 + i % 7,
+            1 + i % 4
+        ));
+    }
+    let mut text = format!("#{i} I checked **{topic}** in `limiter.go`. ");
+    for k in 0..(i % 4) {
+        let other = TOPICS[(i + k) % TOPICS.len()];
+        let _ = write!(
+            text,
+            "It interacts with {other}, so I kept the change small and added a test for it. "
+        );
+    }
+    if i % 11 == 1 {
+        text.push_str("\n\n- the first 20 sends pass\n- the 21st is rejected\n- the bucket refills over an hour");
+    }
+    if i % 17 == 2 {
+        text.push_str("\n\n```go\nif !b.Allow(ws) {\n\treturn ErrTooMany\n}\n```");
+    }
+    if i % 29 == 4 {
+        text.push_str("\n\nUnicode check: 日本語のテキスト, café, naïve, ملف, ✓");
+    }
+    message(Role::Agent, text)
+}
+
+/// Depth, id, title, kind, status and age in minutes.
+fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
+    use AgentStatus::{Idle, Running, Waiting};
+    enum K {
+        Task,
+        Note,
+        File,
+        Agent(AgentStatus, i64),
+    }
+    use K::{Agent, File, Note, Task};
+    let failed = AgentStatus::Failed {
+        error: "the test still fails".into(),
+    };
+    let rows = [
+        (0, "ship", "Ship invite rate limiting", Task),
+        (1, "plan", "Plan", Note),
+        (1, "a1", "Add limiter", Agent(Waiting, 4)),
+        (1, "a2", "Write burst tests", Agent(Running, 9)),
+        (1, "lim", "limiter.go", File),
+        (0, "flaky", "Fix flaky sync test", Task),
+        (1, "a3", "Find the race", Agent(Waiting, 12)),
+        (
+            1,
+            "a4",
+            "Try a longer timeout on the whole sync suite",
+            Agent(failed, 60),
+        ),
+        (0, "research", "Research: event storage", Note),
+        (1, "a5", "Compare stores", Agent(Idle, 120)),
+        (1, "sqlite", "Try SQLite", Task),
+        (2, "a6", "Prototype", Agent(Running, 3)),
+        (0, "tel", "Upgrade telemetry SDK", Task),
+        (1, "a7", "Upgrade to v3", Agent(Waiting, 21)),
+        (0, "home", "Home server", Note),
+        (1, "a9", "Disk cleanup", Agent(Running, 30)),
+    ];
+    let mut parents: Vec<NodeId> = Vec::new();
+    rows.into_iter()
+        .map(|(depth, id, title, kind)| {
+            let id = NodeId::new(id);
+            parents.truncate(depth);
+            let parent = parents.last().cloned();
+            parents.push(id.clone());
+            let (kind, age) = match kind {
+                Task => (NodeKind::Task { done: false }, 0),
+                Note => (NodeKind::Note, 0),
+                File => (
+                    NodeKind::File {
+                        path: "limiter.go".into(),
+                    },
+                    0,
+                ),
+                Agent(status, age) => (NodeKind::Agent(Box::new(agent(status))), age),
+            };
+            Event::NodeAdded {
+                node: Node {
+                    id,
+                    parent,
+                    title: title.into(),
+                    kind,
+                    created_at: ago(age),
+                    pinned: false,
+                },
+                index: None,
+            }
+        })
+        .collect()
+}
+
+fn agent(status: AgentStatus) -> AgentInfo {
+    AgentInfo {
+        harness: HarnessRef {
+            id: "claude-code".into(),
+            label: "Claude Code".into(),
+        },
+        cwd: "~/src/invites".into(),
+        status,
+        capabilities: Capabilities::default(),
+        model: None,
+        mode: None,
+        usage: Usage {
+            context_used: Some(82_000),
+            context_window: Some(200_000),
+            cost_usd: Some(1.20),
+            ..Usage::default()
+        },
+    }
+}
+
+fn asks(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
+    let option = |id: &str, label: &str, kind| PermissionOption {
+        id: id.into(),
+        label: label.into(),
+        kind,
+    };
+    let choice = |id: &str, label: &str| QuestionOption {
+        id: id.into(),
+        label: label.into(),
+    };
+    let asks = [
+        (
+            "a1",
+            4,
+            AskKind::Permission {
+                title: "Run the database migration?".into(),
+                detail: Some("goose up  # creates invite_buckets".into()),
+                tool: None,
+                options: vec![
+                    option("allow", "Allow", PermissionKind::AllowOnce),
+                    option("deny", "Deny", PermissionKind::RejectOnce),
+                ],
+            },
+        ),
+        (
+            "a3",
+            12,
+            AskKind::Question {
+                question: "Fake clock, or a longer timeout?".into(),
+                options: vec![
+                    choice("clock", "Fake clock"),
+                    choice("timeout", "Longer timeout"),
+                ],
+                free_text: false,
+            },
+        ),
+        (
+            "a7",
+            21,
+            AskKind::Review {
+                summary: "Review the SDK upgrade".into(),
+            },
+        ),
+    ];
+    asks.into_iter()
+        .map(|(agent, age, kind)| Event::AskOpened {
+            ask: Ask {
+                id: AskId::new(format!("ask-{agent}")),
+                agent: agent.into(),
+                at: ago(age),
+                kind,
+            },
+        })
+        .collect()
+}
+
+fn widget(at: Timestamp) -> Event {
+    let blocks = vec![
+        WidgetBlock::Metric {
+            label: "p99 send latency".into(),
+            value: "42 ms".into(),
+        },
+        WidgetBlock::Progress {
+            label: "Burst tests".into(),
+            value: 0.6,
+        },
+        WidgetBlock::Table {
+            headers: vec!["Requests/s".into(), "Rejected".into(), "p99".into()],
+            rows: vec![
+                vec!["100".into(), "0".into(), "31 ms".into()],
+                vec!["500".into(), "380".into(), "42 ms".into()],
+            ],
+        },
+        WidgetBlock::Buttons {
+            buttons: vec![WidgetButton {
+                label: "Run the load test again".into(),
+                prompt: "Run the load test again.".into(),
+            }],
+        },
+    ];
+    Event::NodeAdded {
+        node: Node {
+            id: "load".into(),
+            parent: Some("ship".into()),
+            title: "Load test".into(),
+            kind: NodeKind::Widget(Widget { blocks }),
+            created_at: at,
+            pinned: true,
+        },
+        index: None,
+    }
+}
+
+const PLAN_TITLE: &str = "Invite rate limiting";
+
+/// One markdown block per entry, so that comments can be anchored to it.
+const PLAN: [&str; 6] = [
+    "Limit how fast a workspace can send invites, so a script cannot spam addresses.",
+    "Each workspace gets **20 invites an hour**. The bucket refills gradually rather than all at once.",
+    "When the limit is hit, the API answers `429` with the number of seconds to wait.",
+    "Counts are stored in the database so a restart does not reset them.",
+    "## Steps",
+    "- add the `invite_buckets` table\n- check the bucket before sending\n- test bursts and the refill",
+];
+
+/// The plan note and the comment already in its margin.
+fn plan(at: Timestamp) -> Vec<Event> {
+    let markdown = format!("# {PLAN_TITLE}\n\n{}", PLAN.join("\n\n"));
+    let block = blocks::body(&markdown)[1].clone();
+    let comment = Comment {
+        id: "c1".into(),
+        node: "plan".into(),
+        anchor: Anchor::Text {
+            revision: 1,
+            start: block.start,
+            end: block.end,
+            quote: markdown[block].into(),
+        },
+        author: Actor::User,
+        text: "Why per workspace and not per user?".into(),
+        at,
+        replies: vec![Reply {
+            author: Actor::Agent { node: "a1".into() },
+            text:
+                "One admin invites for the whole team, so a per-user limit is easy to get around."
+                    .into(),
+            at,
+        }],
+        resolved: false,
+    };
+    vec![
+        Event::NoteRevised {
+            node: "plan".into(),
+            note: NoteDoc {
+                revision: 1,
+                markdown,
+            },
+            by: Actor::User,
+        },
+        Event::CommentAdded { comment },
+    ]
+}
+
+struct Sample {
+    input: &'static str,
+    ran: bool,
+    /// Prefix, highlighted part, suffix.
+    was: [&'static str; 3],
+    now: [&'static str; 3],
+    /// '+', '-' or ' ' and the line.
+    code: &'static [(char, &'static str)],
+}
+
+const REVIEW_LEAD: &str =
+    "Sending telemetry no longer makes users wait, but events can now be lost at shutdown.";
+
+const EXAMPLES: [Sample; 3] = [
+    Sample {
+        input: "Telemetry server is down while a user saves a file",
+        ran: true,
+        was: ["The save ", "waits 30 seconds", ", then succeeds"],
+        now: ["The save ", "returns at once", " and the event is queued"],
+        code: &[
+            (' ', "func (s *Store) Save(f File) error {"),
+            ('-', "    s.telemetry.Send(ctx, saved(f))"),
+            ('+', "    s.telemetry.Enqueue(saved(f))"),
+            (' ', "    return nil"),
+            (' ', "}"),
+        ],
+    },
+    Sample {
+        input: "100 events in one second",
+        ran: true,
+        was: ["", "100 requests", ""],
+        now: ["", "1 request", " with 100 events"],
+        code: &[(
+            '+',
+            "client := telemetry.New(telemetry.Batch(100, time.Second))",
+        )],
+    },
+    Sample {
+        input: "The process is stopped with events still queued",
+        ran: false,
+        was: ["", "Nothing is queued, so nothing is lost", ""],
+        now: ["Queued events are ", "lost after 5 seconds", ""],
+        code: &[
+            (
+                '+',
+                "ctx, cancel := context.WithTimeout(ctx, 5*time.Second)",
+            ),
+            ('+', "defer client.Flush(ctx)"),
+        ],
+    },
+];
+
+/// Title, reason, example index.
+const STEPS: [(&str, &str, usize); 3] = [
+    (
+        "Events can now be lost at shutdown",
+        "Look here first. Anything still queued after 5 seconds is dropped.",
+        2,
+    ),
+    (
+        "Saving no longer waits for telemetry",
+        "This is the point of the upgrade.",
+        0,
+    ),
+    (
+        "Events are sent in batches",
+        "Fewer requests. A dashboard that counts requests will read lower.",
+        1,
+    ),
+];
+
+const TURNS: [(&str, &str, usize); 3] = [
+    (
+        "Upgrade the telemetry SDK to v3.",
+        "v3 renamed Send to Enqueue and made it return immediately.",
+        0,
+    ),
+    (
+        "Do not send one request per event.",
+        "Added batching of 100 events or one second.",
+        1,
+    ),
+    (
+        "What happens to queued events on exit?",
+        "Added a flush with a 5 second limit.",
+        2,
+    ),
+];
+
+fn lines(code: &[(char, &str)]) -> Vec<DiffLine> {
+    code.iter()
+        .map(|&(sign, text)| DiffLine {
+            kind: match sign {
+                '+' => LineKind::Add,
+                '-' => LineKind::Remove,
+                _ => LineKind::Context,
+            },
+            text: text.into(),
+        })
+        .collect()
+}
+
+fn changed(example: usize) -> Vec<FileDiff> {
+    vec![FileDiff {
+        path: "telemetry.go".into(),
+        old_path: None,
+        change: FileChange::Modified,
+        hunks: vec![Hunk {
+            old_start: 1,
+            new_start: 1,
+            lines: lines(EXAMPLES[example].code),
+        }],
+    }]
+}
+
+fn marked([prefix, mark, suffix]: [&str; 3]) -> Marked {
+    Marked {
+        prefix: prefix.into(),
+        mark: mark.into(),
+        suffix: suffix.into(),
+    }
+}
+
+/// The turns and the review of the SDK upgrade.
+fn review(at: Timestamp) -> Vec<Event> {
+    let node = NodeId::new("a7");
+    let mut events: Vec<Event> = TURNS
+        .iter()
+        .enumerate()
+        .map(|(i, &(prompt, summary, example))| Event::TurnStarted {
+            node: node.clone(),
+            turn: Turn {
+                id: TurnId::new(format!("turn-{i}")),
+                prompt: prompt.into(),
+                summary: Some(summary.into()),
+                started_at: at,
+                ended_at: Some(at),
+                files: changed(example),
+                shared_with: Vec::new(),
+            },
+        })
+        .collect();
+    let doc = ReviewDoc {
+        title: "Review: telemetry SDK".into(),
+        diff_hash: "fixture".into(),
+        lead: REVIEW_LEAD.into(),
+        examples: EXAMPLES
+            .iter()
+            .map(|e| Example {
+                input: e.input.into(),
+                evidence: if e.ran {
+                    Evidence::Tested {
+                        command: "fixture-run".into(),
+                    }
+                } else {
+                    Evidence::Inferred
+                },
+                before: marked(e.was),
+                after: marked(e.now),
+                code: lines(e.code),
+            })
+            .collect(),
+        unchanged: vec!["The events sent and their fields are the same.".into()],
+        unsure: vec!["Whether 5 seconds is enough on a slow network.".into()],
+        steps: STEPS
+            .iter()
+            .map(|&(title, reason, example)| Step {
+                title: title.into(),
+                reason: reason.into(),
+                files: changed(example),
+            })
+            .collect(),
+    };
+    events.push(Event::ReviewChanged {
+        node,
+        progress: ReviewProgress::Ready { doc: Box::new(doc) },
+    });
+    events
+}

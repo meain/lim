@@ -1,0 +1,25 @@
+[package]
+name = "lim-ffi"
+description = "UniFFI wrapper over lim-client for Android."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# The Kotlin generator; not part of the library that ships.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+lim-client = { path = "../lim-client" }
+lim-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uniffi = "0.30"

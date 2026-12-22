@@ -1,0 +1,38 @@
+//! The types Lim's server and clients share. No IO.
+//!
+//! Everything goes over the wire as serde JSON. The server is the only writer:
+//! clients send [`Command`]s, the server appends [`Event`]s and broadcasts them,
+//! and every replica is built from a [`Snapshot`] plus the events after it.
+
+mod agent;
+mod ask;
+mod command;
+mod event;
+mod frame;
+mod id;
+mod node;
+mod note;
+mod review;
+mod schedule;
+mod snapshot;
+mod transcript;
+mod widget;
+
+pub use agent::*;
+pub use ask::*;
+pub use command::*;
+pub use event::*;
+pub use frame::*;
+pub use id::*;
+pub use node::*;
+pub use note::*;
+pub use review::*;
+pub use schedule::*;
+pub use snapshot::*;
+pub use transcript::*;
+pub use widget::*;
+
+/// Sent in [`Hello`]; bumped when a frame changes incompatibly.
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Stored with every event payload; bumped when an event changes incompatibly.
+pub const EVENT_VERSION: u16 = 1;

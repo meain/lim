@@ -1,0 +1,5 @@
+# Read from ./lim.toml, ~/.config/lim/config.toml or $LIM_CONFIG. Restart to apply.
+dark = false
+ui_font = ".SystemUIFont"
+read_fonts = [".SystemUIFont", "Charter", "Menlo"]
+mono_font = "Menlo"

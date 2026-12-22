@@ -1,0 +1,533 @@
+//! MCP for agents. `lim-server mcp` is a stdio shim; it forwards tool calls,
+//! with its session's token, to a loopback port of the server, which enforces
+//! what an agent may touch: it reads the tree, and writes only under its own
+//! node.
+
+use std::io::{BufRead, BufReader, Read as _, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Weak};
+use std::thread::JoinHandle;
+
+use lim_proto::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::commands::{self, After, Outcome};
+use crate::{Inner, State, git, internal, new_id, now, private_dir, review, subtree};
+
+/// What a token allows.
+pub(crate) enum Grant {
+    Agent { node: NodeId },
+    Review(Box<Review>),
+}
+
+pub(crate) struct Review {
+    pub(crate) hash: String,
+    pub(crate) files: Vec<FileDiff>,
+    pub(crate) commands: Vec<ItemId>,
+    pub(crate) submitted: Option<ReviewDoc>,
+}
+
+const MAX_REQUEST: u64 = 4 << 20;
+/// How deep agents may start agents, and how many one may have.
+const MAX_AGENT_DEPTH: usize = 3;
+const MAX_CHILD_AGENTS: usize = 10;
+
+#[derive(Deserialize)]
+struct Request {
+    token: String,
+    /// `None` lists the tools.
+    tool: Option<String>,
+    #[serde(default)]
+    arguments: Value,
+}
+
+pub(crate) fn serve(inner: Weak<Inner>, listener: TcpListener) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Some(inner) = inner.upgrade() else { break };
+            if inner.stopping() {
+                break;
+            }
+            let Ok(stream) = stream else { continue };
+            std::thread::spawn(move || {
+                if let Err(e) = answer(&inner, stream) {
+                    eprintln!("lim-server: mcp: {e}");
+                }
+            });
+        }
+    })
+}
+
+fn answer(inner: &Arc<Inner>, mut stream: TcpStream) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let mut line = String::new();
+    BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line)?;
+    let reply = match serde_json::from_str::<Request>(&line) {
+        Ok(r) => handle(inner, &r.token, r.tool.as_deref(), r.arguments),
+        Err(e) => Err(e.to_string()),
+    };
+    let reply = match reply {
+        Ok(v) => json!({ "ok": v }),
+        Err(e) => json!({ "error": e }),
+    };
+    writeln!(stream, "{reply}")
+}
+
+fn handle(
+    inner: &Arc<Inner>,
+    token: &str,
+    tool: Option<&str>,
+    args: Value,
+) -> Result<Value, String> {
+    let mut state = inner.state();
+    let node = match state.grants.get_mut(token) {
+        None => return Err("this session is no longer known to Lim".into()),
+        Some(Grant::Review(review)) => {
+            return match tool {
+                None => Ok(json!([tool_spec(
+                    "submit_review",
+                    "Submit the behaviour review.",
+                    review::schema()
+                )])),
+                Some("submit_review") => {
+                    review.submitted = Some(review::check(review, args)?);
+                    Ok(json!("Review received."))
+                }
+                Some(other) => Err(format!("unknown tool {other}")),
+            };
+        }
+        Some(Grant::Agent { node }) => node.clone(),
+    };
+    match tool {
+        None => Ok(agent_tools()),
+        Some(tool) => call(inner, &mut state, &node, tool, args),
+    }
+}
+
+fn tool_spec(name: &str, description: &str, schema: Value) -> Value {
+    json!({"name": name, "description": description, "inputSchema": schema})
+}
+
+fn schema(required: &[&str], properties: Value) -> Value {
+    json!({"type": "object", "properties": properties, "required": required,
+        "additionalProperties": false})
+}
+
+fn agent_tools() -> Value {
+    let text = json!({"type": "string"});
+    let node = json!({"type": "string", "description": "node id from read_tree"});
+    json!([
+        tool_spec(
+            "read_tree",
+            "The whole Lim tree, with node ids. Yours is marked.",
+            schema(&[], json!({}))
+        ),
+        tool_spec(
+            "read_node",
+            "A node's note, or the recent messages of an agent.",
+            schema(&["node"], json!({"node": node}))
+        ),
+        tool_spec(
+            "add_node",
+            "Add a note or task under your own node (or a node below it).",
+            schema(
+                &["kind", "title"],
+                json!({"kind": {"enum": ["note", "task"]}, "title": text,
+                "markdown": text, "parent": node})
+            )
+        ),
+        tool_spec(
+            "edit_node",
+            "Change a node below your own: title, markdown, or done for a task. \
+            Editing markdown needs the revision from read_node.",
+            schema(
+                &["node"],
+                json!({"node": node, "title": text, "markdown": text,
+                "base_revision": {"type": "integer"}, "done": {"type": "boolean"}})
+            )
+        ),
+        tool_spec(
+            "post_widget",
+            "Show a widget under your node, or replace one you posted. \
+            Blocks: {type: markdown, text}, {type: table, headers, rows}, {type: metric, label, value}, \
+            {type: progress, label, value: 0..1}, {type: buttons, buttons: [{label, prompt}]}.",
+            schema(
+                &["title", "blocks"],
+                json!({"title": text, "blocks": {"type": "array",
+                "items": {"type": "object"}}, "node": node, "pinned": {"type": "boolean",
+                "description": "also show on the dashboard"}})
+            )
+        ),
+        tool_spec(
+            "add_artifact",
+            "Keep a text document you produced under your node.",
+            schema(
+                &["title", "content"],
+                json!({"title": text, "content": text,
+                "mime": {"type": "string", "description": "a text/ type"}})
+            )
+        ),
+        tool_spec(
+            "start_agent",
+            "Start another agent under your node with a prompt.",
+            schema(
+                &["prompt"],
+                json!({"prompt": text, "title": text,
+                "harness": text, "cwd": text})
+            )
+        ),
+        tool_spec(
+            "message_agent",
+            "Send a message to another agent.",
+            schema(&["node", "text"], json!({"node": node, "text": text}))
+        ),
+    ])
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[derive(Default)]
+struct Args {
+    node: Option<NodeId>,
+    parent: Option<NodeId>,
+    kind: Option<String>,
+    title: Option<String>,
+    markdown: Option<String>,
+    base_revision: Option<u64>,
+    done: Option<bool>,
+    blocks: Option<Vec<WidgetBlock>>,
+    pinned: Option<bool>,
+    content: Option<String>,
+    mime: Option<String>,
+    prompt: Option<String>,
+    harness: Option<String>,
+    cwd: Option<String>,
+    text: Option<String>,
+}
+
+fn need<T>(value: Option<T>, name: &str) -> Result<T, String> {
+    value.ok_or_else(|| format!("{name} is required"))
+}
+
+/// `target` is below `own`, or is `own` when `or_self`.
+fn under(state: &State, own: &NodeId, target: &NodeId, or_self: bool) -> Result<(), String> {
+    if state.replica.node(target).is_none() {
+        return Err("no such node".into());
+    }
+    if subtree(&state.replica, own).contains(target) && (or_self || target != own) {
+        Ok(())
+    } else {
+        Err("you may only write below your own node".into())
+    }
+}
+
+fn call(
+    inner: &Arc<Inner>,
+    state: &mut State,
+    own: &NodeId,
+    tool: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let args = match args {
+        Value::Null => Args::default(),
+        v => serde_json::from_value::<Args>(v).map_err(|e| e.to_string())?,
+    };
+    let by = Actor::Agent { node: own.clone() };
+    let fail = |e: Error| e.message;
+    let mut out = Outcome::default();
+    let reply = match tool {
+        "read_tree" => return Ok(json!(tree(state, own))),
+        "read_node" => return read_node(state, &need(args.node, "node")?).map_err(fail),
+        "add_node" => {
+            let parent = args.parent.unwrap_or_else(|| own.clone());
+            under(state, own, &parent, true)?;
+            let markdown = args.markdown.unwrap_or_default();
+            let new = match need(args.kind, "kind")?.as_str() {
+                "note" => NewNode::Note { markdown },
+                "task" => NewNode::Task { markdown },
+                other => return Err(format!("cannot add a {other}")),
+            };
+            let title = need(args.title, "title")?;
+            commands::add_node(inner, state, &mut out, Some(parent), None, title, new, &by)
+                .map_err(fail)?;
+            "Added"
+        }
+        "edit_node" => {
+            let node = need(args.node, "node")?;
+            under(state, own, &node, false)?;
+            if let Some(title) = args.title {
+                out.events.push(Event::NodeRenamed {
+                    node: node.clone(),
+                    title,
+                });
+            }
+            if let Some(done) = args.done {
+                if !matches!(
+                    state.replica.node(&node).map(|n| &n.kind),
+                    Some(NodeKind::Task { .. })
+                ) {
+                    return Err("that node is not a task".into());
+                }
+                out.events.push(Event::TaskChecked {
+                    node: node.clone(),
+                    done,
+                });
+            }
+            if let Some(markdown) = args.markdown {
+                let base = need(args.base_revision, "base_revision")?;
+                commands::edit_note(state, &mut out, node, base, markdown, &by).map_err(fail)?;
+            }
+            "Changed"
+        }
+        "post_widget" => {
+            let widget = Widget {
+                blocks: need(args.blocks, "blocks")?,
+            };
+            if widget.blocks.contains(&WidgetBlock::Unknown) {
+                return Err("unknown block type".into());
+            }
+            let title = need(args.title, "title")?;
+            let node = match args.node {
+                Some(node) => {
+                    under(state, own, &node, false)?;
+                    if !matches!(
+                        state.replica.node(&node).map(|n| &n.kind),
+                        Some(NodeKind::Widget(_))
+                    ) {
+                        return Err("that node is not a widget".into());
+                    }
+                    out.events.push(Event::NodeRenamed {
+                        node: node.clone(),
+                        title,
+                    });
+                    out.events.push(Event::WidgetUpdated {
+                        node: node.clone(),
+                        widget,
+                    });
+                    out.created = Some(node.clone());
+                    node
+                }
+                None => {
+                    let new = NewNode::Widget(widget);
+                    let parent = Some(own.clone());
+                    commands::add_node(inner, state, &mut out, parent, None, title, new, &by)
+                        .map_err(fail)?;
+                    out.created.clone().expect("add_node sets it")
+                }
+            };
+            if let Some(pinned) = args.pinned {
+                out.events.push(Event::NodePinned { node, pinned });
+            }
+            "Posted"
+        }
+        "add_artifact" => {
+            let title = need(args.title, "title")?;
+            let content = need(args.content, "content")?;
+            let mime = args.mime.unwrap_or_else(|| "text/markdown".into());
+            if !mime.starts_with("text/") {
+                return Err("only text artifacts can be added".into());
+            }
+            let blob = git::hex(&Sha256::digest(content.as_bytes()));
+            let dir = inner.config.data_dir.join("blobs");
+            private_dir(&dir)
+                .and_then(|()| std::fs::write(dir.join(&blob), &content))
+                .map_err(|e| e.to_string())?;
+            let id = NodeId::new(new_id());
+            out.events.push(Event::NodeAdded {
+                node: Node {
+                    id: id.clone(),
+                    parent: Some(own.clone()),
+                    title,
+                    kind: NodeKind::Artifact { blob, mime },
+                    created_at: now(),
+                    pinned: false,
+                },
+                index: None,
+            });
+            // The content comes with a subscription, like a note's.
+            out.events.push(Event::NoteRevised {
+                node: id.clone(),
+                note: NoteDoc {
+                    revision: 1,
+                    markdown: content,
+                },
+                by: by.clone(),
+            });
+            out.created = Some(id);
+            "Added"
+        }
+        "start_agent" => {
+            let depth = state
+                .replica
+                .path(own)
+                .iter()
+                .filter_map(|n| n.agent())
+                .count();
+            let children = subtree(&state.replica, own)
+                .iter()
+                .filter(|id| {
+                    *id != own && state.replica.node(id).is_some_and(|n| n.agent().is_some())
+                })
+                .count();
+            if depth >= MAX_AGENT_DEPTH || children >= MAX_CHILD_AGENTS {
+                return Err("too many agents started by agents".into());
+            }
+            let me = commands::agent_info(state, own).map_err(fail)?;
+            let new = NewNode::Agent(StartAgent {
+                harness: args.harness.unwrap_or_else(|| me.harness.id.clone()),
+                cwd: args.cwd.unwrap_or_else(|| me.cwd.clone()),
+                prompt: Some(need(args.prompt, "prompt")?),
+                model: None,
+                mode: None,
+            });
+            let title = args.title.unwrap_or_default();
+            commands::add_node(
+                inner,
+                state,
+                &mut out,
+                Some(own.clone()),
+                None,
+                title,
+                new,
+                &by,
+            )
+            .map_err(fail)?;
+            "Started"
+        }
+        "message_agent" => {
+            let node = need(args.node, "node")?;
+            if node == *own {
+                return Err("that is you".into());
+            }
+            let text = need(args.text, "text")?;
+            let from = state.replica.node(own).map_or("", |n| n.title.as_str());
+            let text = format!("Message from the agent \"{from}\" ({own}):\n\n{text}");
+            commands::prompt(state, &mut out, &node, text, None).map_err(fail)?;
+            debug_assert!(out.after.iter().any(|a| matches!(a, After::Actor(..))));
+            "Sent"
+        }
+        other => return Err(format!("unknown tool {other}")),
+    };
+    let created = commands::finish(inner, state, None, out).map_err(fail)?;
+    Ok(match created {
+        Some(id) => json!(format!("{reply}: {id}")),
+        None => json!(reply),
+    })
+}
+
+fn tree(state: &State, own: &NodeId) -> String {
+    let mut text = String::new();
+    for (depth, node) in state.replica.walk() {
+        let kind = match &node.kind {
+            NodeKind::Note => "note".into(),
+            NodeKind::Task { done } => format!("task{}", if *done { ", done" } else { "" }),
+            NodeKind::Agent(a) => format!("agent, {:?}", a.status),
+            NodeKind::File { path } => format!("file {path}"),
+            NodeKind::Artifact { .. } => "artifact".into(),
+            NodeKind::Widget(_) => "widget".into(),
+        };
+        let you = if node.id == *own { " (you)" } else { "" };
+        text.push_str(&format!(
+            "{}- {} [{kind}] id={}{you}\n",
+            "  ".repeat(depth),
+            node.title,
+            node.id
+        ));
+    }
+    text
+}
+
+fn read_node(state: &mut State, id: &NodeId) -> Result<Value, Error> {
+    let node = commands::node(state, id)?.clone();
+    let detail = state.detail(id)?.ok_or_else(|| internal("gone"))?;
+    let messages: Vec<String> = detail
+        .items
+        .iter()
+        .rev()
+        .filter_map(|i| match &i.body {
+            ItemBody::Message { role, text } => Some(format!("{role:?}: {text}")),
+            _ => None,
+        })
+        .take(10)
+        .collect();
+    let widget = match &node.kind {
+        NodeKind::Widget(w) => Some(w),
+        _ => None,
+    };
+    Ok(json!({
+        "title": node.title,
+        "note": detail.note,
+        "recent_messages": messages.into_iter().rev().collect::<Vec<_>>(),
+        "widget": widget,
+    }))
+}
+
+/// Calls the server from the shim side.
+fn ask_server(addr: &str, token: &str, tool: Option<&str>, args: &Value) -> Result<Value, String> {
+    let mut stream = TcpStream::connect(addr).map_err(|e| format!("Lim is not running: {e}"))?;
+    let request = json!({"token": token, "tool": tool, "arguments": args});
+    writeln!(stream, "{request}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let mut reply: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    match reply.get("error").and_then(Value::as_str) {
+        Some(e) => Err(e.to_owned()),
+        None => Ok(reply["ok"].take()),
+    }
+}
+
+/// Hands in a review, for the scripted reviewer.
+pub(crate) fn submit(addr: &str, token: &str, review: &Value) -> Result<(), String> {
+    ask_server(addr, token, Some("submit_review"), review).map(drop)
+}
+
+/// `lim-server mcp`: MCP over stdio, one JSON-RPC message a line.
+pub fn run_shim(input: impl BufRead, mut output: impl Write) -> Result<(), String> {
+    let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
+    let (addr, token) = (var("LIM_MCP_ADDR")?, var("LIM_MCP_TOKEN")?);
+    for line in input.lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        // Notifications get no reply.
+        let Some(id) = message.get("id").filter(|id| !id.is_null()) else {
+            continue;
+        };
+        let params = &message["params"];
+        let result = match message["method"].as_str() {
+            Some("initialize") => Ok(json!({
+                "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "lim", "version": env!("CARGO_PKG_VERSION")},
+            })),
+            Some("ping") => Ok(json!({})),
+            Some("tools/list") => {
+                ask_server(&addr, &token, None, &Value::Null).map(|t| json!({"tools": t}))
+            }
+            Some("tools/call") => {
+                let name = params["name"].as_str().unwrap_or_default();
+                let (text, is_error) =
+                    match ask_server(&addr, &token, Some(name), &params["arguments"]) {
+                        Ok(Value::String(s)) => (s, false),
+                        Ok(v) => (v.to_string(), false),
+                        Err(e) => (e, true),
+                    };
+                Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
+            }
+            _ => Err("method not found".to_owned()),
+        };
+        let reply = match result {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err(e) => json!({"jsonrpc": "2.0", "id": id,
+                "error": {"code": -32601, "message": e}}),
+        };
+        writeln!(output, "{reply}").map_err(|e| e.to_string())?;
+        output.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

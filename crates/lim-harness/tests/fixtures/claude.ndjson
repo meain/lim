@@ -1,0 +1,107 @@
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41519,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"},"messageId":"m752"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41519,"size":1000000,"cost":{"amount":0.006111490000000001,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41591,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call","name":"Bash","rawInput":{},"status":"pending","title":"Terminal","kind":"execute","content":[{"type":"terminal","terminalId":"toolu_01UGKwztnZmBXYHJka2A6RKp"}],"_meta":{"terminal_info":{"terminal_id":"toolu_01UGKwztnZmBXYHJka2A6RKp"}}}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call_update","rawInput":{"command":"touch made.txt && echo hi"},"title":"touch made.txt && echo hi"}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call_update","rawInput":{"command":"touch made.txt && echo hi","description":"Create made.txt and echo hi"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41663,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call_update"}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call_update","_meta":{"terminal_output":{"terminal_id":"toolu_01UGKwztnZmBXYHJka2A6RKp","data":"hi"}}}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01UGKwztnZmBXYHJka2A6RKp","sessionUpdate":"tool_call_update","status":"completed","_meta":{"terminal_exit":{"terminal_id":"toolu_01UGKwztnZmBXYHJka2A6RKp","exit_code":0,"signal":null}}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41697,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"},"messageId":"m82"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41697,"size":1000000,"cost":{"amount":0.00702424,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41762,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"I need"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" to check"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" the cont"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ents of a.txt before making"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" any changes,"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" so I'm re"},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ading it first."},"messageId":"m389"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"\n\n"},"messageId":"m389"}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01EJGTGy4ndPZUvD2fkxrAF9","sessionUpdate":"tool_call","name":"Read","rawInput":{},"status":"pending","title":"Read File","kind":"read","content":[],"locations":[]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01EJGTGy4ndPZUvD2fkxrAF9","sessionUpdate":"tool_call_update","rawInput":{"file_path":"/repo/a.txt"},"title":"Read a.txt","locations":[{"path":"/repo/a.txt","line":1}]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01EJGTGy4ndPZUvD2fkxrAF9","sessionUpdate":"tool_call_update"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41853,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01EJGTGy4ndPZUvD2fkxrAF9","sessionUpdate":"tool_call_update","status":"completed","rawOutput":"1\talpha\n2\t","content":[{"type":"content","content":{"type":"text","text":"```\n1\talpha\n```"}}]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":41906,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call","name":"Edit","rawInput":{},"status":"pending","title":"Edit","kind":"edit","content":[],"locations":[]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call_update","rawInput":{"file_path":"/repo/a.txt"},"title":"Edit a.txt","locations":[{"path":"/repo/a.txt"}]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call_update","rawInput":{"file_path":"/repo/a.txt","old_string":"alpha"}}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call_update","rawInput":{"replace_all":false,"file_path":"/repo/a.txt","old_string":"alpha","new_string":"beta"},"content":[{"type":"diff","path":"/repo/a.txt","oldText":"alpha","newText":"beta"}]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42019,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call_update","locations":[{"path":"/repo/a.txt","line":1}]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_013C2KkBgHDSXZvx36zq51Ac","sessionUpdate":"tool_call_update","status":"completed","rawOutput":"The file /repo/a.txt has been updated successfully. (file state is current in your context \u2014 no need to Read it back)"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42110,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"},"messageId":"m788"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42110,"size":1000000,"cost":{"amount":0.008477239999999999,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42192,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01MBaUHcUh3FbeydLKmBWQMr","sessionUpdate":"tool_call","name":"AskUserQuestion","rawInput":{},"status":"pending","title":"Asking for your input","kind":"other","content":[]}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01MBaUHcUh3FbeydLKmBWQMr","sessionUpdate":"tool_call_update","rawInput":{"questions":[{"question":"Do you prefer red or blue?","header":"Color","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}],"multiSelect":false}]},"title":"Do you prefer red or blue?","content":[{"type":"content","content":{"type":"text","text":"Do you prefer red or blue?"}}]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42299,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01MBaUHcUh3FbeydLKmBWQMr","sessionUpdate":"tool_call_update"}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01MBaUHcUh3FbeydLKmBWQMr","sessionUpdate":"tool_call_update","status":"completed","rawOutput":"Your questions have been answered: \"Do you prefer red or blue?\"=\"Blue\". You can now continue with these answers in mind.","content":[{"type":"content","content":{"type":"text","text":"Your questions have been answered: \"Do you prefer red or blue?\"=\"Blue\". You can now continue with these answers in mind."}}]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42373,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Blue"},"messageId":"m133"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42373,"size":1000000,"cost":{"amount":0.009440549999999999,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42443,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01ALSf4BbpxyQ8m9iJWfHm61","sessionUpdate":"tool_call","name":"mcp__limtest__lim_ping","rawInput":{},"status":"pending","title":"limtest: lim_ping","kind":"other","content":[]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42454,"size":1000000}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01ALSf4BbpxyQ8m9iJWfHm61","sessionUpdate":"tool_call_update"}}
+{"sessionId":"session","update":{"toolCallId":"toolu_01ALSf4BbpxyQ8m9iJWfHm61","sessionUpdate":"tool_call_update","status":"completed","rawOutput":[{"type":"text","text":"pong-7391"}],"content":[{"type":"content","content":{"type":"text","text":"pong-7391"}}]}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42495,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pong-7391"},"messageId":"m187"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42495,"size":1000000,"cost":{"amount":0.01033427,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42540,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"I need"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" to print"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" the"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" numbers 1 through "},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"300, one per line."},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" It"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"'s a long list"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":", but it's just"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" a mat"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ter of writing it out."},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"\n\n"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"1"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n2"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n3\n4\n5\n6"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n7\n8\n9\n10"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n11\n12\n13\n14"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n15\n16\n17\n18"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n19\n20\n21\n22"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n23\n24\n25\n26"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n27\n28\n29\n30"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n31\n32\n33\n34"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n35\n36\n37\n38"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n39\n40\n41\n42"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n43\n44\n45\n46"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n47\n48\n49\n50"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n51\n52\n53\n54"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n55\n56\n57\n58"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n59\n60\n61\n62"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n63\n64\n65\n66"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n67\n68\n69\n70"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n71\n72\n73\n74"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n75\n76\n77\n78"},"messageId":"m794"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":42540,"size":1000000,"cost":{"amount":0.010908629999999999,"currency":"USD"}}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":43810,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"I"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"'m checking what the user origin"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ally asked me to reply with"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":","},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" which was \""},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ok.\" The"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" previous assistant turn g"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ave a mess"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"y skills list, so I'"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ll just answ"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"er with that one word."},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"\n\n"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"},"messageId":"m586"}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":43888,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":43888,"size":1000000}}
+{"sessionId":"session","update":{"sessionUpdate":"usage_update","used":43888,"size":1000000,"cost":{"amount":0.0007197500000000001,"currency":"USD"}}}

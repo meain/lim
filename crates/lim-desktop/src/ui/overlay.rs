@@ -1,0 +1,275 @@
+//! The floating list-and-field, and the leader menu.
+
+use gpui_kit::component::input::{Input, InputEvent, Textarea};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::{App, hint, kbd, replica};
+use crate::overlay::Kind;
+use crate::view_state::Effect;
+
+impl App {
+    /// Puts the field in step with a new overlay and gives it the keyboard.
+    pub(super) fn show_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(o) = &self.view.overlay else { return };
+        let (query, multiline) = (o.query.clone(), o.multiline());
+        self.overlay_scroll.scroll_to_item(0);
+        match o.kind {
+            // Nothing to type: the keys go to the list.
+            Kind::Info | Kind::Delete(_) => window.focus(&self.focus, cx),
+            _ if multiline => self.area.update(cx, |i, cx| {
+                i.set_value(query, window, cx);
+                i.focus(window, cx)
+            }),
+            _ => {
+                let placeholder = if o.takes_text() { "" } else { "Type to filter" };
+                self.line.update(cx, |i, cx| {
+                    i.set_placeholder(placeholder, window, cx);
+                    i.set_value(query, window, cx);
+                    i.focus(window, cx)
+                });
+            }
+        }
+    }
+
+    pub(super) fn overlay_input(
+        &mut self,
+        event: &InputEvent,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                if let Some(o) = &mut self.view.overlay
+                    && o.kind != Kind::Info
+                {
+                    o.set_query(value);
+                    self.overlay_scroll.scroll_to_item(o.sel);
+                    cx.notify();
+                }
+            }
+            InputEvent::PressEnter { shift: false, .. } => {
+                if let Some(o) = &mut self.view.overlay {
+                    o.set_query(value);
+                }
+                let before = self.position();
+                let effects = self.view.submit(replica!(self), &self.keymap);
+                if self.view.overlay.is_none() {
+                    window.focus(&self.focus, cx);
+                }
+                self.after_press(cx);
+                self.run(effects, window, cx);
+                self.reveal(before);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn overlay(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.palette;
+        let o = self.view.overlay.as_ref()?;
+        let info = o.kind == Kind::Info;
+        let field = match o.kind {
+            Kind::Delete(_) => None,
+            Kind::Info => Some(
+                div()
+                    .font_family(self.mono())
+                    .text_size(px(12.5))
+                    .line_height(px(20.))
+                    .children(
+                        o.query
+                            .lines()
+                            .map(|l| div().min_h(px(20.)).child(l.to_owned())),
+                    )
+                    .into_any_element(),
+            ),
+            _ if o.multiline() => Some(Textarea::new(&self.area).into_any_element()),
+            _ => Some(Input::new(&self.line).into_any_element()),
+        };
+        let sel = o.sel;
+        let rows: Vec<_> = o
+            .filtered()
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let cur = i == sel;
+                div()
+                    .id(("choice", i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(4.))
+                    .border_l_2()
+                    .border_color(if cur { p.here } else { transparent_black() })
+                    .when(cur, |d| d.bg(p.sel))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(o) = &mut this.view.overlay {
+                            o.sel = i;
+                        }
+                        let effects = this.view.submit(replica!(this), &this.keymap);
+                        if this.view.overlay.is_none() {
+                            window.focus(&this.focus, cx);
+                        }
+                        this.run(effects, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(380.))
+                            .truncate()
+                            .child(c.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(p.ink3)
+                            .child(c.detail.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(p.ink2)
+                            .child(c.keys.clone()),
+                    )
+            })
+            .collect();
+        let none = rows.is_empty() && !o.takes_text() && !info;
+        let panel = div()
+            .w(px(580.))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .rounded(px(10.))
+            .shadow_lg()
+            .occlude()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .line_height(px(18.))
+                    .child(o.title.clone()),
+            )
+            .children(field)
+            .when(!rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("choices")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(336.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.overlay_scroll)
+                        .children(rows),
+                )
+            })
+            .when(none, |d| {
+                d.child(div().px(px(8.)).text_color(p.ink3).child("No match"))
+            })
+            .when(!o.hint.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.ink3)
+                        .child(o.hint.clone()),
+                )
+            });
+        Some(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(96.))
+                .px(px(16.))
+                // A click outside closes it.
+                .child(
+                    div()
+                        .id("shade")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.view.overlay = None;
+                            window.focus(&this.focus, cx);
+                            this.run(Vec::<Effect>::new(), window, cx);
+                        })),
+                )
+                .child(panel),
+        )
+    }
+
+    pub(super) fn which_key(&self) -> Div {
+        let p = self.palette;
+        let replica = replica!(self);
+        let rows = self.keymap.next(self.view.ctx(replica), &self.view.pending);
+        let title = self
+            .view
+            .pending
+            .iter()
+            .map(|k| crate::keys::pretty(k))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let half = rows.len().div_ceil(2).max(1);
+        let column = |rows: &[(String, String)]| {
+            div().w(px(210.)).children(rows.iter().map(|(key, label)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(24.))
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .child(kbd(key.clone(), p)),
+                    )
+                    .child(div().min_w_0().truncate().child(label.clone()))
+            }))
+        };
+        div()
+            .absolute()
+            .right(px(16.))
+            .bottom(px(40.))
+            .px(px(12.))
+            .py(px(10.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .rounded(px(10.))
+            .shadow_lg()
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .mb(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .child(hint("Esc", "close", p)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(16.))
+                    .children(rows.chunks(half).map(column)),
+            )
+    }
+}

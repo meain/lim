@@ -1,0 +1,404 @@
+package dev.lim.app
+
+// One open node: chat and review for agents, and a view for every other kind.
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun ColumnScope.NodeScreen(store: Store, id: String) {
+    val node = store.node(id)
+    val detail = store.details[id]
+    TopBar(node?.title ?: "", { store.close(id) }) {
+        if (!store.connected) Dim("Connecting…")
+    }
+    if (node == null || detail == null) return
+    when (node.type) {
+        "agent" -> Agent(store, node, detail)
+        "widget" -> Scroll { Widget(store, node) }
+        else -> Scroll {
+            when (node.type) {
+                "task" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(node.done, { store.send(Commands.taskDone(id, it)) })
+                    Text(if (node.done) "Done" else "To do")
+                }
+                "file" -> Text(node.kind.optString("path"), style = Code)
+                "artifact" -> Dim(node.kind.optString("mime") + " · " + node.kind.optString("blob"))
+            }
+            Note(store, node, detail)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Scroll(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}
+
+/** Note text with its comments. Tap a paragraph to comment on it. */
+@Composable
+private fun Note(store: Store, node: Node, detail: Detail) {
+    val p = LocalPalette.current
+    val note = detail.json.optJSONObject("note")
+    if (note == null) {
+        Dim(
+            when {
+                !detail.loaded -> "Loading…"
+                node.type == "file" || node.type == "artifact" -> "The server sends no content for this."
+                else -> "Empty."
+            },
+        )
+        return
+    }
+    val markdown = note.getString("markdown")
+    // Source files and plain text are shown as they are.
+    val prose = when (node.type) {
+        "file" -> node.kind.optString("path").endsWith(".md")
+        "artifact" -> node.kind.optString("mime") == "text/markdown"
+        else -> true
+    }
+    if (!prose) {
+        SelectionContainer(Modifier.horizontalScroll(rememberScrollState())) {
+            Text(markdown, style = Code, softWrap = false)
+        }
+        return
+    }
+    val parsed = remember(markdown) { blocks(markdown) }
+    val comments = detail.json.optJSONArray("comments").objects().filter { !it.optBoolean("resolved") }
+    var picked by rememberSaveable(markdown) { mutableIntStateOf(-1) }
+    // A comment goes under the first block that holds its quote.
+    val placed = comments.groupBy { c ->
+        val quote = c.getJSONObject("anchor").optString("quote")
+        parsed.indexOfFirst { quote.isNotEmpty() && (quote in it.source || it.source in quote) }
+    }
+    parsed.forEachIndexed { i, block ->
+        BlockView(block, Modifier.fillMaxWidth().background(if (picked == i) p.sel else p.surface).clickable { picked = if (picked == i) -1 else i })
+        placed[i]?.forEach { Comment(store, node.id, it) }
+        if (picked == i) {
+            NewComment(store, node, note.getLong("revision"), block) { picked = -1 }
+        }
+    }
+    placed[-1]?.let { lost ->
+        Dim("On text that has since changed")
+        lost.forEach { Comment(store, node.id, it) }
+    }
+}
+
+@Composable
+private fun NewComment(store: Store, node: Node, revision: Long, block: Block, close: () -> Unit) {
+    val agents = store.rows.map { it.node }.filter { it.type == "agent" }
+    // The likely reader: an agent under the note, else one beside it.
+    var to by rememberSaveable {
+        val likely = agents.firstOrNull { it.parent == node.id }
+            ?: agents.firstOrNull { node.parent != null && it.parent == node.parent }
+        mutableStateOf(likely?.id)
+    }
+    Column {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(to == null, { to = null }, { Text("No agent") })
+            agents.forEach { a -> FilterChip(to == a.id, { to = a.id }, { Text(a.title) }) }
+        }
+        Composer("Comment", "Add") {
+            store.send(Commands.comment(node.id, revision, block, it, to))
+            close()
+        }
+    }
+}
+
+@Composable
+private fun Comment(store: Store, node: String, comment: JSONObject) {
+    val p = LocalPalette.current
+    val id = comment.getString("id")
+    var replying by rememberSaveable(id) { mutableStateOf(false) }
+    fun who(o: JSONObject) = o.getJSONObject("author").let { a ->
+        a.str("node")?.let { store.node(it)?.title ?: "Agent" } ?: if (a.optString("type") == "user") "You" else "Lim"
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp).background(p.raised).padding(8.dp)) {
+        for (entry in listOf(comment) + comment.optJSONArray("replies").objects()) {
+            Dim(who(entry))
+            Text(entry.getString("text"))
+        }
+        Row {
+            TextButton({ replying = !replying }) { Text("Reply") }
+            TextButton({ store.send(Commands.resolveComment(node, id)) }) { Text("Resolve") }
+        }
+        if (replying) Composer("Reply") { store.send(Commands.replyComment(node, id, it)); replying = false }
+    }
+}
+
+@Composable
+private fun Widget(store: Store, node: Node) {
+    val p = LocalPalette.current
+    // Buttons prompt the agent that owns the widget: the nearest one above it.
+    val owner = generateSequence(node.parent?.let(store::node)) { it.parent?.let(store::node) }
+        .firstOrNull { it.type == "agent" }
+    for (block in node.kind.optJSONArray("blocks").objects()) {
+        when (block.getString("type")) {
+            "markdown" -> Markdown(block.getString("text"))
+            "metric" -> Column {
+                Dim(block.getString("label"))
+                Text(block.getString("value"), style = MaterialTheme.typography.titleLarge)
+            }
+            "progress" -> Column {
+                Dim(block.getString("label"))
+                val value = block.getDouble("value").toFloat()
+                LinearProgressIndicator({ value }, Modifier.fillMaxWidth(), color = p.ink2)
+            }
+            "table" -> Column(Modifier.horizontalScroll(rememberScrollState())) {
+                val headers = block.getJSONArray("headers").strings()
+                val rows = block.getJSONArray("rows").let { r -> List(r.length()) { r.getJSONArray(it).strings() } }
+                val lines = listOf(headers) + rows
+                val widths = List(lines.maxOf { it.size }) { c -> lines.maxOf { it.getOrElse(c) { "" }.length } }
+                lines.forEachIndexed { i, cells ->
+                    Text(
+                        cells.mapIndexed { c, cell -> cell.padEnd(widths[c]) }.joinToString("  "),
+                        style = Code, color = if (i == 0) p.ink3 else p.ink, softWrap = false,
+                    )
+                }
+            }
+            "buttons" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                for (button in block.getJSONArray("buttons").objects()) {
+                    OutlinedButton(
+                        { store.send(Commands.prompt(owner!!.id, button.getString("prompt"))) },
+                        enabled = owner != null,
+                    ) { Text(button.getString("label")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
+    var reviewing by rememberSaveable(node.id) {
+        mutableStateOf(store.asks.any { it.agent == node.id && it.type == "review" })
+    }
+    val status = node.status
+    val usage = node.kind.optJSONObject("usage")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(!reviewing, { reviewing = false }, { Text("Chat") }, Modifier.padding(end = 6.dp))
+        FilterChip(reviewing, { reviewing = true }, { Text("Review") })
+        val used = usage?.str("context_used")?.toLongOrNull()
+        val window = usage?.str("context_window")?.toLongOrNull()
+        val meter = listOfNotNull(
+            status,
+            if (used != null && window != null && window > 0) "${used * 100 / window}% ctx" else null,
+            usage?.str("cost_usd")?.toDoubleOrNull()?.let { "$" + "%.2f".format(it) },
+        ).joinToString(" · ")
+        Dim(meter, Modifier.weight(1f).padding(start = 8.dp))
+        if (status == "running") TextButton({ store.send(Commands.interrupt(node.id)) }) { Text("Stop") }
+        if (status == "interrupted") TextButton({ store.send(Commands.resume(node.id)) }) { Text("Resume") }
+    }
+    HorizontalDivider(color = LocalPalette.current.line)
+    node.kind.optJSONObject("status")?.str("error")?.let {
+        Text(it, Modifier.padding(12.dp), color = LocalPalette.current.bad)
+    }
+    if (reviewing) Review(store, node, detail) else Chat(store, node, detail)
+}
+
+@Composable
+private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail) {
+    val list = rememberLazyListState()
+    val newest = detail.items.lastOrNull()?.let { it.first to it.second.getJSONObject("body").optString("text").length }
+    // Follow the stream, unless the reader has scrolled back.
+    LaunchedEffect(newest) {
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (detail.items.isNotEmpty() && (last >= info.totalItemsCount - 3 || info.totalItemsCount == 0)) {
+            list.scrollToItem(detail.items.size, Int.MAX_VALUE / 2)
+        }
+    }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+        item(key = "older") {
+            if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
+            else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
+        }
+        itemsIndexed(detail.items, key = { _, it -> it.first }) { _, (_, item) -> Item(item) }
+    }
+    // Pinned above the composer.
+    store.asks.filter { it.agent == node.id && it.type != "review" }.forEach { AskCard(store, it, header = false) }
+    Composer("Reply", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+        store.send(Commands.prompt(node.id, it))
+    }
+}
+
+@Composable
+private fun Item(item: JSONObject) {
+    val p = LocalPalette.current
+    val body = item.getJSONObject("body")
+    val pad = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    when (body.getString("type")) {
+        "message" -> if (body.optString("role") == "user") {
+            Markdown(body.getString("text"), pad.background(p.chrome).padding(8.dp))
+        } else {
+            Markdown(body.getString("text"), pad)
+        }
+        "thought" -> Column(pad) { Fold("Thought") { Dim(body.getString("text")) } }
+        "tool" -> Column(pad) {
+            val failed = body.optString("status") == "failed"
+            val running = body.optString("status") == "running"
+            Fold(body.getString("title") + if (failed) "  × failed" else if (running) "  …" else "") {
+                for (content in body.optJSONArray("content").objects()) {
+                    when (content.getString("type")) {
+                        "text" -> SelectionContainer { Text(content.getString("text"), style = Code) }
+                        "command" -> SelectionContainer {
+                            val exit = content.str("exit_code")?.let { "\nexit $it" } ?: ""
+                            Text("$ " + content.getString("command") + "\n" + content.getString("output") + exit, style = Code)
+                        }
+                        "diff" -> Diff(content)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Lines(lines: List<JSONObject>) {
+    val p = LocalPalette.current
+    Column(Modifier.horizontalScroll(rememberScrollState())) {
+        for (line in lines) {
+            val (mark, tint) = when (line.getString("kind")) {
+                "add" -> "+ " to p.add
+                "remove" -> "- " to p.del
+                else -> "  " to p.surface
+            }
+            Text(mark + line.getString("text"), Modifier.background(tint), style = Code, softWrap = false)
+        }
+    }
+}
+
+@Composable
+private fun Diff(file: JSONObject) {
+    Fold(file.getString("path") + " · " + file.getString("change")) {
+        val hunks = file.optJSONArray("hunks").objects()
+        if (hunks.isEmpty()) Dim("Binary file")
+        for (hunk in hunks) {
+            Dim("@@ -${hunk.getInt("old_start")} +${hunk.getInt("new_start")}")
+            Lines(hunk.getJSONArray("lines").objects())
+        }
+    }
+}
+
+private fun marked(o: JSONObject, tint: androidx.compose.ui.graphics.Color): AnnotatedString = buildAnnotatedString {
+    append(o.getString("prefix"))
+    withStyle(SpanStyle(background = tint)) { append(o.getString("mark")) }
+    append(o.getString("suffix"))
+}
+
+@Composable
+private fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
+    val p = LocalPalette.current
+    // Generates it if there is none for the current diff.
+    LaunchedEffect(node.id, store.connected) {
+        if (store.connected) store.send(Commands.openReview(node.id))
+    }
+    val review = detail.json.optJSONObject("review")
+    val progress = review?.getJSONObject("progress")
+    val state = progress?.optString("state")
+    val turns = detail.json.optJSONArray("turns").objects()
+    Scroll {
+        when (state) {
+            null -> Dim("No review yet.")
+            "generating" -> Dim("Writing the review…")
+            "failed" -> Text("No summary: " + progress.getString("error"), color = p.bad)
+            "ready" -> {
+                val doc = progress.getJSONObject("doc")
+                Text(doc.getString("title"), style = MaterialTheme.typography.titleMedium)
+                Text(doc.getString("lead"), style = MaterialTheme.typography.titleLarge)
+                for (example in doc.getJSONArray("examples").objects()) {
+                    HorizontalDivider(color = p.line)
+                    val tested = example.getJSONObject("evidence").getString("type") == "tested"
+                    Text(example.getString("input"), style = Code)
+                    Dim(if (tested) "tested" else "inferred")
+                    Text(AnnotatedString("Before: ") + marked(example.getJSONObject("before"), p.del))
+                    Text(AnnotatedString("After: ") + marked(example.getJSONObject("after"), p.add))
+                    val code = example.getJSONArray("code").objects()
+                    if (code.isNotEmpty()) Fold("Code: " + example.getString("input")) { Lines(code) }
+                }
+                for ((title, key) in listOf("Unchanged" to "unchanged", "Not sure" to "unsure")) {
+                    val points = doc.getJSONArray(key).strings()
+                    if (points.isNotEmpty()) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        points.forEach { Text("•  $it") }
+                    }
+                }
+                doc.getJSONArray("steps").objects().forEachIndexed { i, step ->
+                    Fold("${i + 1}. ${step.getString("title")}") {
+                        Dim(step.getString("reason"))
+                        step.getJSONArray("files").objects().forEach { Diff(it) }
+                    }
+                }
+            }
+        }
+        // The turns are the plain diff when there is no summary.
+        turns.forEachIndexed { i, turn ->
+            Fold("Turn ${i + 1}: " + (turn.str("summary") ?: turn.getString("prompt")).take(80), start = false) {
+                if (!turn.isNull("shared_with") && turn.getJSONArray("shared_with").length() > 0) {
+                    Dim("Other agents share this directory; some edits may be theirs.")
+                }
+                val files = turn.optJSONArray("files").objects()
+                if (files.isEmpty()) Dim("No files changed.")
+                files.forEach { Diff(it) }
+            }
+        }
+    }
+    val verdict = review?.str("verdict")
+    val asked = store.asks.any { it.agent == node.id && it.type == "review" }
+    if (verdict != null) {
+        Dim(if (verdict == "accepted") "Accepted" else "Sent back", Modifier.padding(12.dp))
+    } else if (state == "ready" || state == "failed" || asked) {
+        var note by rememberSaveable { mutableStateOf("") }
+        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), placeholder = { Text("Note for the agent") }, maxLines = 4)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ store.send(Commands.decide(node.id, true, note.ifBlank { null })) }) { Text("Accept") }
+                OutlinedButton({ store.send(Commands.decide(node.id, false, note.ifBlank { null })) }) { Text("Send back") }
+            }
+        }
+    }
+}
