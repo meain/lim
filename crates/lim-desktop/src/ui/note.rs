@@ -10,6 +10,7 @@ use lim_proto::{Actor, Anchor, NodeKind};
 
 use super::{App, hint, replica};
 use crate::blocks;
+use crate::mermaid;
 use crate::view_state::{Col, Writing};
 
 impl App {
@@ -127,6 +128,7 @@ impl App {
                         (SharedString::from(id.to_string()), j),
                         source.to_string(),
                     )
+                    .markdown_extensions(mermaid::extensions(self.dark))
                     .selectable(true)
                     .into_any_element(),
                 };

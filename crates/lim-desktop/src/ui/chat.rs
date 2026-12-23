@@ -10,6 +10,7 @@ use gpui_kit::*;
 use lim_proto::{Item, ItemBody, ItemId, LineKind, NodeId, Role, ToolContent, ToolStatus};
 
 use super::{App, hint, replica};
+use crate::mermaid;
 use crate::selection::{Pos, Selection};
 use crate::view_state::{Col, View};
 
@@ -296,7 +297,11 @@ impl App {
             .text_size(px(14.))
             .line_height(px(22.))
             .font_family(self.read_font())
-            .child(TextView::new(&text).selectable(false));
+            .child(
+                TextView::new(&text)
+                    .markdown_extensions(mermaid::extensions(self.dark))
+                    .selectable(false),
+            );
         if role == Role::User {
             row.pt(px(8.)).pb(px(12.)).child(
                 prose

@@ -3,6 +3,7 @@ mod blocks;
 mod config;
 mod fixture;
 mod keys;
+mod mermaid;
 mod notify;
 mod overlay;
 mod persist;

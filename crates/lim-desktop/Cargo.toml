@@ -20,6 +20,7 @@ uuid.workspace = true
 gpui-kit = "=1.1.0"
 serde.workspace = true
 toml = "0.9"
+merman = { version = "0.14", features = ["parity-svg"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }

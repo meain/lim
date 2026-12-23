@@ -8,6 +8,7 @@ use lim_proto::{NodeId, NodeKind, Widget, WidgetBlock};
 
 use super::column::button;
 use super::{App, hint, icon, kind_icon, replica};
+use crate::mermaid;
 use crate::view_state::{Col, ViewState};
 
 impl App {
@@ -20,49 +21,51 @@ impl App {
     ) -> Div {
         let p = self.palette;
         let mut pressed = 0;
-        let blocks: Vec<Div> =
-            widget
-                .blocks
-                .iter()
-                .enumerate()
-                .filter_map(|(i, block)| {
-                    Some(match block {
-                        WidgetBlock::Markdown { text } => div().child(TextView::markdown(
-                            SharedString::from(format!("{node}-{i}")),
-                            text.clone(),
-                        )),
-                        WidgetBlock::Metric { label, value } => div()
+        let blocks: Vec<Div> = widget
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, block)| {
+                Some(match block {
+                    WidgetBlock::Markdown { text } => div().child(
+                        TextView::markdown(SharedString::from(format!("{node}-{i}")), text.clone())
+                            .markdown_extensions(mermaid::extensions(self.dark)),
+                    ),
+                    WidgetBlock::Metric { label, value } => div()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.ink2)
+                                .child(label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .line_height(px(28.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(value.clone()),
+                        ),
+                    WidgetBlock::Progress { label, value } => {
+                        let value = value.clamp(0., 1.) as f32;
+                        div()
                             .child(
                                 div()
+                                    .flex()
+                                    .justify_between()
                                     .text_size(px(12.))
                                     .text_color(p.ink2)
-                                    .child(label.clone()),
+                                    .child(label.clone())
+                                    .child(format!("{:.0}%", value * 100.)),
                             )
                             .child(
-                                div()
-                                    .text_size(px(20.))
-                                    .line_height(px(28.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(value.clone()),
-                            ),
-                        WidgetBlock::Progress { label, value } => {
-                            let value = value.clamp(0., 1.) as f32;
-                            div()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .justify_between()
-                                        .text_size(px(12.))
-                                        .text_color(p.ink2)
-                                        .child(label.clone())
-                                        .child(format!("{:.0}%", value * 100.)),
-                                )
-                                .child(div().mt(px(4.)).h(px(6.)).rounded_full().bg(p.sel).child(
+                                div().mt(px(4.)).h(px(6.)).rounded_full().bg(p.sel).child(
                                     div().h_full().rounded_full().bg(p.ink2).w(relative(value)),
-                                ))
-                        }
-                        WidgetBlock::Table { headers, rows } => {
-                            let row = |cells: &[String]| {
+                                ),
+                            )
+                    }
+                    WidgetBlock::Table { headers, rows } => {
+                        let row =
+                            |cells: &[String]| {
                                 div()
                                     .flex()
                                     .gap(px(8.))
@@ -73,37 +76,37 @@ impl App {
                                         div().flex_1().min_w_0().truncate().child(c.clone())
                                     }))
                             };
-                            div()
-                                .child(row(headers).text_size(px(12.)).text_color(p.ink2))
-                                .children(rows.iter().map(|r| row(r)))
-                        }
-                        WidgetBlock::Buttons { buttons } => div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .children(buttons.iter().map(|b| {
-                                let n = pressed;
-                                pressed += 1;
-                                let node = node.clone();
-                                button(
-                                    SharedString::from(format!("{node}-button-{n}")),
-                                    b.label.clone(),
-                                    (n + 1).to_string(),
-                                    cursor == Some(n),
-                                    p,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        let effects =
-                                            ViewState::widget_button(replica!(this), &node, n);
-                                        this.run(effects, window, cx);
-                                    },
-                                ))
-                            })),
-                        WidgetBlock::Unknown => return None,
-                    })
+                        div()
+                            .child(row(headers).text_size(px(12.)).text_color(p.ink2))
+                            .children(rows.iter().map(|r| row(r)))
+                    }
+                    WidgetBlock::Buttons { buttons } => div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(buttons.iter().map(|b| {
+                            let n = pressed;
+                            pressed += 1;
+                            let node = node.clone();
+                            button(
+                                SharedString::from(format!("{node}-button-{n}")),
+                                b.label.clone(),
+                                (n + 1).to_string(),
+                                cursor == Some(n),
+                                p,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    let effects =
+                                        ViewState::widget_button(replica!(this), &node, n);
+                                    this.run(effects, window, cx);
+                                },
+                            ))
+                        })),
+                    WidgetBlock::Unknown => return None,
                 })
-                .collect();
+            })
+            .collect();
         div().flex().flex_col().gap(px(12.)).children(blocks)
     }
 
