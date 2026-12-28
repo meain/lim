@@ -1,6 +1,7 @@
 //! A note or task: rendered markdown with margin comments, or its source in the
 //! editor. Files and artifacts are shown here too, read only.
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
@@ -8,6 +9,7 @@ use gpui_kit::*;
 
 use lim_proto::{Actor, Anchor, NodeKind};
 
+use super::menu::Target;
 use super::{App, hint, replica};
 use crate::blocks;
 use crate::mermaid;
@@ -144,6 +146,7 @@ impl App {
                 let writing = matches!(self.writing(),
                     Some(Writing::Block { node, block }) if *node == id && *block == j);
                 let col = col.clone();
+                let asked = col.clone();
                 let text = div()
                     .id(("para", j))
                     .flex_1()
@@ -160,6 +163,15 @@ impl App {
                         cx.listener(move |this, _, _, cx| {
                             this.view.state_mut(&col).cursor = j;
                             cx.notify();
+                        }),
+                    )
+                    .test_support()
+                    .debug_selector(move || format!("para-{j}"))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            let target = Target::Block(asked.clone(), j);
+                            this.open_menu(target, event.position, window, cx);
                         }),
                     )
                     .child(block)

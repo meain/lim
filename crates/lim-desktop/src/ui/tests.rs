@@ -457,3 +457,69 @@ fn a_maximized_column_stays_on_screen(cx: &mut TestAppContext) {
         "close button is off screen at {right:?}"
     );
 }
+
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    frame(cx);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    frame(cx);
+}
+
+#[gpui_kit::test]
+fn a_row_is_managed_from_its_menu_without_opening_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l");
+    let before = view.read_with(cx, |app, _| (app.view.act, app.view.cur));
+    right_click(cx, "row-1");
+    click(cx, "menu-rename");
+    view.read_with(cx, |app, _| {
+        assert!(app.menu.is_none());
+        assert!(matches!(
+            app.view.overlay.as_ref().map(|o| &o.kind),
+            Some(crate::overlay::Kind::Rename(_))
+        ));
+        assert_eq!((app.view.act, app.view.cur), before);
+    });
+    keys(cx, "escape");
+    right_click(cx, "row-1");
+    keys(cx, "escape");
+    view.read_with(cx, |app, _| assert!(app.menu.is_none()));
+    assert_eq!(cols(&view, cx).len(), 3, "a right click opens nothing");
+}
+
+#[gpui_kit::test]
+fn the_more_button_of_a_row_toggles_its_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    for expected in [true, false, true] {
+        let at = cx.debug_bounds("row-0").unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        frame(cx);
+        click(cx, "row-more-0");
+        view.read_with(cx, |app, _| assert_eq!(app.menu.is_some(), expected));
+    }
+    assert!(cols(&view, cx).is_empty(), "the row did not open");
+}
+
+#[gpui_kit::test]
+fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    right_click(cx, "para-1");
+    click(cx, "menu-comment");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.view.act, Some(1));
+        assert!(matches!(
+            app.view.writing,
+            Some(crate::view_state::Writing::Block { block: 1, .. })
+        ));
+    });
+    keys(cx, "escape");
+    right_click(cx, "para-1");
+    click(cx, "menu-copy");
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert!(copied.is_some_and(|t| !t.is_empty()));
+    right_click(cx, "more-1");
+    click(cx, "menu-close");
+    assert_eq!(cols(&view, cx), ["a1", "a7"]);
+}

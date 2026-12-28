@@ -11,7 +11,8 @@
 #   scripts/debug stop             quit both
 #
 # Elements are named row-N and ask-N (tree and inbox), close-N and more-N
-# (column N), menu-<action> (an open column menu), choice-N and tab-N.
+# (column N), row-more-N and add-N (buttons of a tree row), menu-<action> (an
+# open menu; "click id:row-1 right" opens one), choice-N and tab-N.
 # State lives in $LIM_DEBUG_DIR, port in $LIM_DEBUG_PORT.
 set -euo pipefail
 cd "$(dirname "$0")/.."

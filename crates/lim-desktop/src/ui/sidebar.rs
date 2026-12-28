@@ -1,11 +1,13 @@
 //! The pinned "needs you" inbox and the tree under it.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use lim_proto::{AgentStatus, NodeId, NodeKind};
 
+use super::menu::Target;
 use super::{App, age, icon, kind_icon, replica};
 use crate::notify::plain;
 use crate::theme::Palette;
@@ -125,6 +127,46 @@ impl App {
             .collect()
     }
 
+    /// "Add inside" and "more", over the right end of the row under the pointer.
+    fn row_tools(&self, row: usize, id: &NodeId, holds: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let tool = |name: &'static str, glyph: IconName, target: Target| {
+            div()
+                .id((name, row))
+                .test_support()
+                .debug_selector(move || format!("{name}-{row}"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded(px(4.))
+                .hover(move |d| d.bg(p.surface))
+                .child(icon(glyph, p.ink2))
+                // Or the press starts dragging the row.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    // The row under the button does not also open.
+                    cx.stop_propagation();
+                    // Clear of the button, so that it can be pressed again.
+                    let at = event.position() + point(px(0.), px(20.));
+                    this.toggle_menu(target.clone(), Some(at), event, cx);
+                }))
+        };
+        let add = holds.then(|| tool("add", IconName::Plus, Target::Add(id.clone())));
+        let more = tool("row-more", IconName::Ellipsis, Target::Row(id.clone()));
+        div()
+            .absolute()
+            .right(px(2.))
+            .top(px(3.))
+            .flex()
+            .rounded(px(4.))
+            .bg(p.sel)
+            .invisible()
+            .group_hover("row", |s| s.visible())
+            .children(add)
+            .child(more)
+    }
+
     fn inbox(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let replica = replica!(self);
@@ -157,6 +199,13 @@ impl App {
                 .when(cur, |d| d.bg(p.sel))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| this.open_row(i, window, cx)))
+                .on_mouse_down(MouseButton::Right, {
+                    let agent = a.agent.clone();
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu(Target::Ask(agent.clone()), event.position, window, cx);
+                    })
+                })
                 .child(
                     div()
                         .flex()
@@ -245,9 +294,16 @@ impl App {
                 let fold = n.id.clone();
                 let waiting = replica.ask_of(&n.id).is_some();
                 let done = matches!(n.kind, NodeKind::Task { done: true });
+                let menu_on = matches!(
+                    self.menu_target(),
+                    Some(Target::Row(id) | Target::Add(id)) if *id == n.id
+                );
+                let id = n.id.clone();
+                let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
                 div()
                     .id(("row", row))
                     .test_support()
+                    .debug_selector(move || format!("row-{row}"))
                     .relative()
                     .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                     .flex()
@@ -264,7 +320,15 @@ impl App {
                     } else {
                         transparent_black()
                     })
-                    .when(cur, |d| d.bg(p.sel))
+                    .when(cur || menu_on, |d| d.bg(p.sel))
+                    .group("row")
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(Target::Row(id.clone()), event.position, window, cx);
+                        }),
+                    )
                     .when(depth == 0 && row > 0, |d| d.mt(px(8.)))
                     .cursor_pointer()
                     .on_click(
@@ -308,6 +372,8 @@ impl App {
                     })
                     .children(agent.and_then(|a| dot(&a.status, waiting, p)))
                     .children(std::mem::take(&mut zones[row]))
+                    // Over the drop zones, so that they take their clicks.
+                    .child(tools)
             })
             .collect();
         div()
@@ -320,6 +386,13 @@ impl App {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.tree_scroll)
+            // Rows and the inbox keep their own right clicks to themselves.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(Target::Tree, event.position, window, cx);
+                }),
+            )
             .child(inbox)
             .children(rows)
     }

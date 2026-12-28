@@ -248,6 +248,16 @@ impl Keymap {
             .unwrap_or_default()
     }
 
+    /// The keys of the shortest binding, for menus.
+    pub fn shortest(&self, act: Act) -> String {
+        self.bindings
+            .iter()
+            .filter(|(_, a)| *a == act)
+            .min_by_key(|(k, _)| k.len())
+            .map(|(k, _)| k.iter().map(|k| pretty(k)).collect::<Vec<_>>().join(" "))
+            .unwrap_or_default()
+    }
+
     /// The next keys after `pending`, for the which-key popup: the key and
     /// either the action it runs or what it leads to.
     pub fn next(&self, ctx: Ctx, pending: &[String]) -> Vec<(String, String)> {

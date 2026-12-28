@@ -3,6 +3,7 @@
 
 mod chat;
 mod column;
+mod menu;
 mod note;
 mod overlay;
 mod review;
@@ -91,10 +92,11 @@ pub struct App {
     which_key_timer: Task<()>,
     streaming: Task<()>,
 
-    /// The column whose "more" menu is open.
-    menu: Option<Col>,
-    /// The pointer is on a "more" button, which toggles the menu itself.
-    on_more: bool,
+    /// The open menu of actions.
+    menu: Option<menu::Menu>,
+    /// The menu a press outside just closed, and where the press was, so that
+    /// the button of that menu does not open it again.
+    dismissed: Option<(menu::Target, Point<Pixels>)>,
 
     strip: ScrollHandle,
     /// Of each column of an overflowing strip.
@@ -184,7 +186,7 @@ impl App {
         });
         let mut app = Self {
             menu: None,
-            on_more: false,
+            dismissed: None,
             backend: Backend::Starting,
             source,
             empty: Replica::new(),
@@ -672,6 +674,10 @@ impl App {
                     }
                 }
                 Effect::Pair => self.pair(window, cx),
+                Effect::Copy(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.show_toast("Copied", false, cx);
+                }
                 Effect::Reconnect => match &self.backend {
                     Backend::Live(client) if self.connected => client.retry_now(),
                     Backend::Starting => {}
@@ -916,7 +922,7 @@ impl App {
             return;
         }
         let key = key_name(stroke);
-        // A key dismisses an open column menu; Escape does only that.
+        // A key dismisses an open menu; Escape does only that.
         if self.menu.take().is_some() {
             cx.notify();
             if key == "escape" {
@@ -1437,6 +1443,7 @@ impl Render for App {
                     ),
             )
             .child(self.status_line())
+            .children(self.floating_menu(cx))
             .children(which_key)
             .children(overlay)
     }

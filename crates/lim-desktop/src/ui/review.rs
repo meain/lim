@@ -11,6 +11,7 @@ use lim_proto::{
 };
 
 use super::column::button;
+use super::menu::Target;
 use super::{App, hint, kbd, replica};
 use crate::keys::Act;
 use crate::view_state::{CodeLine, Col, Writing, code_lines, review_doc, review_page};
@@ -108,10 +109,20 @@ impl App {
                 let l = &lines[at];
                 let n = at;
                 let col2 = col.clone();
+                let asked = col.clone();
                 let cur = cursor == Some(n);
                 rows.push(
                     div()
                         .id(("line", n))
+                        .test_support()
+                        .debug_selector(move || format!("line-{n}"))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                let target = Target::Line(asked.clone(), n);
+                                this.open_menu(target, event.position, window, cx);
+                            }),
+                        )
                         .border_l_2()
                         .border_color(if cur { p.here } else { transparent_black() })
                         .on_click(cx.listener(move |this, _, _, cx| {

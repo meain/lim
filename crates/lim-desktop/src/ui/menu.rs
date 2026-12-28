@@ -1,0 +1,428 @@
+//! The menus of actions: on a right click, on a row's buttons and on a column's
+//! "more". Every entry has an icon and, where there is one, its key.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use lim_proto::{AgentStatus, AskKind, NodeId, NodeKind};
+
+use super::{App, icon, replica};
+use crate::keys::Act;
+use crate::view_state::{Col, ColumnKind, Effect, View, code_lines, column_kind, review_page};
+
+/// What a menu is about.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Target {
+    /// A row of the tree.
+    Row(NodeId),
+    /// The "add inside" button of a row.
+    Add(NodeId),
+    /// The empty part of the tree.
+    Tree,
+    /// An entry of the inbox.
+    Ask(NodeId),
+    /// A column's header.
+    Head(Col),
+    /// A column's "more" button: everything the column can do.
+    More(Col),
+    /// A paragraph of a note.
+    Block(Col, usize),
+    /// A line of a diff.
+    Line(Col, usize),
+}
+
+pub(super) struct Menu {
+    pub target: Target,
+    /// Where it was asked for; `None` hangs under the column's button.
+    pub at: Option<Point<Pixels>>,
+}
+
+#[derive(Clone)]
+enum Run {
+    Act(Act),
+    Open,
+    Copy(String),
+}
+
+#[derive(Clone)]
+struct Entry {
+    run: Run,
+    label: &'static str,
+    icon: IconName,
+}
+
+fn entry(act: Act, label: &'static str, icon: IconName) -> Entry {
+    Entry {
+        run: Run::Act(act),
+        label,
+        icon,
+    }
+}
+
+fn new_entries() -> Vec<Entry> {
+    vec![
+        entry(Act::NewTask, "New task", IconName::SquareCheck),
+        entry(Act::NewNote, "New note", IconName::NotebookText),
+        entry(Act::NewAgent, "Start an agent", IconName::Bot),
+    ]
+}
+
+impl App {
+    /// Opens the menu of `target` at the pointer.
+    pub(super) fn open_menu(
+        &mut self,
+        target: Target,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // So that Escape reaches it, whatever was being typed in.
+        window.focus(&self.focus, cx);
+        self.menu = Some(Menu {
+            target,
+            at: Some(at),
+        });
+        cx.notify();
+    }
+
+    /// Opens or closes the menu of a button. The press on the button has
+    /// already dismissed the menu if it was this one, which is not reopened.
+    pub(super) fn toggle_menu(
+        &mut self,
+        target: Target,
+        at: Option<Point<Pixels>>,
+        event: &ClickEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let pressed = match event {
+            ClickEvent::Mouse(e) => Some(e.down.position),
+            _ => None,
+        };
+        let dismissed = self.dismissed.take();
+        let same_press = dismissed.is_some_and(|(t, p)| t == target && Some(p) == pressed);
+        let open = self.menu.as_ref().is_some_and(|m| m.target == target);
+        self.menu = (!open && !same_press).then_some(Menu { target, at });
+        cx.notify();
+    }
+
+    pub(super) fn menu_target(&self) -> Option<&Target> {
+        self.menu.as_ref().map(|m| &m.target)
+    }
+
+    fn column_of(&self, col: &Col) -> Option<usize> {
+        self.view.cols.iter().position(|c| c == col)
+    }
+
+    /// The groups of a menu, drawn with a line between them.
+    fn entries(&self, target: &Target) -> Vec<Vec<Entry>> {
+        let replica = replica!(self);
+        let pin = |id: &NodeId| {
+            if replica.node(id).is_some_and(|n| n.pinned) {
+                entry(Act::Pin, "Unpin", IconName::PinOff)
+            } else {
+                entry(Act::Pin, "Pin to dashboard", IconName::Pin)
+            }
+        };
+        let rename = entry(Act::Rename, "Rename", IconName::Pencil);
+        let move_node = entry(Act::MoveNode, "Move to...", IconName::FolderInput);
+        let archive = entry(Act::Archive, "Archive", IconName::Archive);
+        let delete = entry(Act::Delete, "Delete", IconName::Trash);
+        // What only this kind of node can do.
+        let own = |id: &NodeId| match replica.node(id).map(|n| &n.kind) {
+            Some(NodeKind::Agent(agent)) => {
+                let mut own = vec![entry(Act::Review, "Review the change", IconName::FileDiff)];
+                match agent.status {
+                    AgentStatus::Starting | AgentStatus::Running | AgentStatus::Waiting => {
+                        own.push(entry(Act::Interrupt, "Stop the agent", IconName::Square))
+                    }
+                    AgentStatus::Failed { .. } | AgentStatus::Interrupted => {
+                        own.push(entry(Act::Resume, "Resume the agent", IconName::Play))
+                    }
+                    AgentStatus::Idle => {}
+                }
+                own
+            }
+            Some(NodeKind::Task { done }) => vec![
+                entry(
+                    Act::ToggleDone,
+                    if *done { "Mark not done" } else { "Mark done" },
+                    IconName::SquareCheck,
+                ),
+                entry(Act::NewNote, "Add note inside", IconName::Plus),
+                entry(Act::NewAgent, "Start agent on this task", IconName::Bot),
+            ],
+            _ => Vec::new(),
+        };
+        match target {
+            Target::Row(id) if replica.node(id).is_some() => vec![
+                vec![rename, move_node, pin(id)],
+                own(id),
+                vec![archive, delete],
+            ],
+            Target::Row(_) => Vec::new(),
+            Target::Add(_) => vec![new_entries()],
+            Target::Tree => vec![
+                new_entries(),
+                vec![entry(Act::Archived, "Archived items", IconName::Archive)],
+            ],
+            Target::Ask(id) => {
+                let mut answers = Vec::new();
+                match replica.ask_of(id).map(|a| &a.kind) {
+                    Some(AskKind::Permission { options, .. }) => {
+                        if options.iter().any(|o| o.kind.allows()) {
+                            answers.push(entry(Act::Approve, "Approve", IconName::Check));
+                        }
+                        if options.iter().any(|o| !o.kind.allows()) {
+                            answers.push(entry(Act::Reject, "Reject", IconName::Close));
+                        }
+                    }
+                    Some(AskKind::Review { .. }) => answers.extend([
+                        entry(Act::Approve, "Accept", IconName::Check),
+                        entry(Act::Reject, "Send back", IconName::Close),
+                    ]),
+                    // A question is answered in its chat.
+                    _ => {}
+                }
+                let open = Entry {
+                    run: Run::Open,
+                    label: "Open the agent",
+                    icon: IconName::ArrowRight,
+                };
+                vec![answers, vec![open]]
+            }
+            Target::Head(col) | Target::More(col) => {
+                let Some(i) = self.column_of(col) else {
+                    return Vec::new();
+                };
+                let more = matches!(target, Target::More(_));
+                let mut place = vec![if self.view.wide.as_ref() == Some(col) {
+                    entry(Act::Wide, "Restore width", IconName::Minimize2)
+                } else {
+                    entry(Act::Wide, "Maximize", IconName::Maximize2)
+                }];
+                if i > 0 {
+                    place.push(entry(Act::MoveLeft, "Move left", IconName::ArrowLeft));
+                }
+                if i + 1 < self.view.cols.len() {
+                    place.push(entry(Act::MoveRight, "Move right", IconName::ArrowRight));
+                }
+                // A review shares its node with the chat, which is where the node is managed.
+                let main = col.view == View::Main;
+                if !more {
+                    let node = if main {
+                        vec![rename, archive]
+                    } else {
+                        Vec::new()
+                    };
+                    let close = entry(Act::CloseColumn, "Close column", IconName::Close);
+                    return vec![place, node, vec![close]];
+                }
+                let kind = column_kind(replica, col);
+                let node = replica.node(&col.node);
+                let mut content = Vec::new();
+                match (kind, node.map(|n| &n.kind)) {
+                    (ColumnKind::Chat, Some(NodeKind::Agent(_))) => {
+                        content = own(&col.node);
+                        content.extend([
+                            entry(Act::SetModel, "Change model", IconName::Cpu),
+                            entry(Act::SetMode, "Change mode", IconName::SlidersHorizontal),
+                            entry(Act::Details, "Show details", IconName::Info),
+                            entry(Act::Expand, "Show tool details", IconName::ChevronsUpDown),
+                        ]);
+                    }
+                    (ColumnKind::Note, kind) => {
+                        content.push(entry(Act::EditNote, "Edit markdown", IconName::Pencil));
+                        if matches!(kind, Some(NodeKind::Task { .. })) {
+                            content.push(entry(
+                                Act::ToggleDone,
+                                "Toggle task done",
+                                IconName::SquareCheck,
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+                let manage = if main {
+                    vec![pin(&col.node), rename, move_node, archive, delete]
+                } else {
+                    Vec::new()
+                };
+                vec![place, content, manage]
+            }
+            Target::Block(col, block) => {
+                let Some(source) = self.block_source(col, *block) else {
+                    return Vec::new();
+                };
+                let copy = Entry {
+                    run: Run::Copy(source),
+                    label: "Copy paragraph",
+                    icon: IconName::Copy,
+                };
+                vec![
+                    vec![copy],
+                    vec![
+                        entry(Act::Comment, "Comment", IconName::MessageSquare),
+                        entry(Act::EditNote, "Edit markdown", IconName::Pencil),
+                    ],
+                ]
+            }
+            Target::Line(col, line) => {
+                let st = self.view.state(col);
+                let text = review_page(replica, &col.node, st.tab, st.page)
+                    .and_then(|p| code_lines(p.files).get(*line).map(|l| l.text.clone()));
+                let Some(text) = text else {
+                    return Vec::new();
+                };
+                let copy = Entry {
+                    run: Run::Copy(text),
+                    label: "Copy line",
+                    icon: IconName::Copy,
+                };
+                vec![
+                    vec![copy],
+                    vec![entry(Act::Comment, "Comment", IconName::MessageSquare)],
+                ]
+            }
+        }
+    }
+
+    fn block_source(&self, col: &Col, block: usize) -> Option<String> {
+        let markdown = &replica!(self).note(&col.node)?.markdown;
+        let range = crate::blocks::body(markdown).get(block)?.clone();
+        Some(markdown[range].to_owned())
+    }
+
+    fn run_entry(&mut self, target: Target, run: Run, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let act = match run {
+            Run::Copy(text) => return self.run(vec![Effect::Copy(text)], window, cx),
+            Run::Open => {
+                if let Target::Ask(id) = target {
+                    let before = self.position();
+                    let effects = self.view.show_need(id, replica!(self));
+                    self.run(effects, window, cx);
+                    self.reveal(before);
+                }
+                return;
+            }
+            Run::Act(act) => act,
+        };
+        let on = match target {
+            Target::Row(id) | Target::Add(id) | Target::Ask(id) => Some(id),
+            Target::Tree => None,
+            Target::Head(col) | Target::More(col) => {
+                if let Some(i) = self.column_of(&col) {
+                    self.act_in(i, act, window, cx);
+                }
+                return;
+            }
+            Target::Block(col, block) => {
+                if let Some(i) = self.column_of(&col) {
+                    self.view.state_mut(&col).cursor = block;
+                    self.act_in(i, act, window, cx);
+                }
+                return;
+            }
+            Target::Line(col, line) => {
+                if let Some(i) = self.column_of(&col) {
+                    self.view.state_mut(&col).line = line;
+                    self.act_in(i, act, window, cx);
+                }
+                return;
+            }
+        };
+        let before = self.position();
+        let effects = self.view.run_on(on, act, replica!(self), &self.keymap);
+        window.focus(&self.focus, cx);
+        self.run(effects, window, cx);
+        self.reveal(before);
+    }
+
+    /// The open menu, drawn. `None` when there is nothing left to offer.
+    pub(super) fn menu_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let p = self.palette;
+        let target = self.menu_target()?.clone();
+        let groups: Vec<_> = self
+            .entries(&target)
+            .into_iter()
+            .filter(|g| !g.is_empty())
+            .collect();
+        if groups.is_empty() {
+            return None;
+        }
+        let mut rows = Vec::new();
+        for (g, group) in groups.into_iter().enumerate() {
+            if g > 0 {
+                rows.push(div().my(px(4.)).h(px(1.)).bg(p.line).into_any_element());
+            }
+            for Entry {
+                run,
+                label,
+                icon: glyph,
+            } in group
+            {
+                let (name, key) = match &run {
+                    Run::Act(act) => (act.name(), self.keymap.shortest(*act)),
+                    Run::Open => ("open", "Enter".to_owned()),
+                    Run::Copy(_) => ("copy", String::new()),
+                };
+                let bad = matches!(run, Run::Act(Act::Delete));
+                let target = target.clone();
+                let row = div()
+                    .id(SharedString::from(format!("menu-{name}")))
+                    .test_support()
+                    .debug_selector(move || format!("menu-{name}"))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .when(bad, |d| d.text_color(p.bad))
+                    .hover(move |d| d.bg(p.sel))
+                    .child(icon(glyph, if bad { p.bad } else { p.ink2 }))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(div().text_size(px(12.)).text_color(p.ink3).child(key))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.run_entry(target.clone(), run.clone(), window, cx);
+                    }));
+                rows.push(row.into_any_element());
+            }
+        }
+        let shown = target;
+        Some(
+            div()
+                .id("menu")
+                .test_support()
+                .occlude()
+                .w(px(250.))
+                .p(px(4.))
+                .bg(p.surface)
+                .text_color(p.ink)
+                .font_weight(FontWeight::NORMAL)
+                .border_1()
+                .border_color(p.edge)
+                .rounded(px(8.))
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.dismissed = Some((shown.clone(), event.position));
+                    this.menu = None;
+                    cx.notify();
+                }))
+                .children(rows),
+        )
+    }
+
+    /// The menu that hangs where it was asked for, over everything else.
+    pub(super) fn floating_menu(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        let at = self.menu.as_ref()?.at?;
+        let menu = self.menu_box(cx)?;
+        Some(deferred(
+            anchored().position(at).snap_to_window().child(menu),
+        ))
+    }
+}

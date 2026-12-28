@@ -207,6 +207,8 @@ pub enum Effect {
     CycleFont,
     Pair,
     Reconnect,
+    /// To the clipboard.
+    Copy(String),
     Toast(String),
     /// `open` shows the node the command makes.
     Send {
@@ -271,6 +273,9 @@ pub struct ViewState {
     pub recent: Vec<NodeId>,
     /// What the server can start.
     pub start: StartOptions,
+    /// While a menu's action runs, the node it is about in place of the one the
+    /// keyboard is on; `Some(None)` is no node at all.
+    on: Option<Option<NodeId>>,
 }
 
 impl ViewState {
@@ -333,6 +338,9 @@ impl ViewState {
 
     /// The node the keyboard is on: the active column, or the row under the cursor.
     pub fn focused_id(&self, replica: &Replica) -> Option<NodeId> {
+        if let Some(on) = &self.on {
+            return on.clone();
+        }
         if self.dashboard {
             return Self::pinned(replica).get(self.dash).map(|n| n.id.clone());
         }
@@ -476,6 +484,20 @@ impl ViewState {
                 had.then(Vec::new)
             }
         }
+    }
+
+    /// Runs `act` on `node` without moving the keyboard to it, as a menu does.
+    pub fn run_on(
+        &mut self,
+        node: Option<NodeId>,
+        act: Act,
+        replica: &Replica,
+        keymap: &Keymap,
+    ) -> Vec<Effect> {
+        self.on = Some(node);
+        let effects = self.run(act, replica, keymap);
+        self.on = None;
+        effects
     }
 
     /// Where a new node goes: under the focused task or note, else beside the
@@ -680,7 +702,8 @@ impl ViewState {
             return Vec::new();
         };
         let allow = act == Act::Approve;
-        let reviewing = self.ctx(replica) == Ctx::Review;
+        // A menu names its node, whatever column the keyboard is in.
+        let reviewing = self.on.is_none() && self.ctx(replica) == Ctx::Review;
         let ask = replica.ask_of(&id);
         let reply = |ask: &Ask, option: &str| {
             vec![send(Command::Answer {
