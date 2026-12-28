@@ -2,10 +2,11 @@
 //! under a chat that waits.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, AskKind, NodeId};
+use lim_proto::{AgentStatus, AskKind, NodeId, NodeKind};
 
 use super::sidebar::dot;
 use super::{App, hint, icon, kind_icon, replica};
@@ -77,10 +78,12 @@ impl App {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.position();
         self.view.act = Some(column);
         let effects = self.view.run(act, replica!(self), &self.keymap);
         window.focus(&self.focus, cx);
         self.run(effects, window, cx);
+        self.reveal(before);
     }
 
     pub(super) fn column(
@@ -150,7 +153,8 @@ impl App {
                     .text_size(px(12.))
                     .text_color(p.ink3)
                     .child(m)
-            }));
+            }))
+            .child(self.column_tools(i, &col, kind, on, cx));
 
         let body = match kind {
             ColumnKind::Note | ColumnKind::File => self.note(&col, on, cx),
@@ -163,6 +167,8 @@ impl App {
         let mut column = div()
             // Named by node and view, so that element state moves with the column.
             .id(name)
+            .test_support()
+            .group("column")
             .drag_over::<DragColumn>(move |style, _, _, _| style.bg(p.raised))
             .on_drop(cx.listener(move |this, drag: &DragColumn, _, cx| {
                 if let Some(from) = this.view.cols.iter().position(|c| *c == drag.col) {
@@ -201,6 +207,171 @@ impl App {
             }
         };
         column.into_any_element()
+    }
+
+    /// "More" and close, on the focused or hovered column.
+    fn column_tools(
+        &self,
+        i: usize,
+        col: &Col,
+        kind: ColumnKind,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let tool = |id: &'static str, name: IconName| {
+            div()
+                .id((id, i))
+                .test_support()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.sel))
+                .child(icon(name, p.ink2))
+        };
+        let shown = col.clone();
+        let more = tool("more", IconName::Ellipsis)
+            .debug_selector(move || format!("more-{i}"))
+            .on_hover(cx.listener(|this, over, _, _| this.on_more = *over))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.view.act = Some(i);
+                let open = this.menu.as_ref() == Some(&shown);
+                this.menu = (!open).then(|| shown.clone());
+                cx.notify();
+            }));
+        let close = tool("close", IconName::Close)
+            .debug_selector(move || format!("close-{i}"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.menu = None;
+                this.act_in(i, Act::CloseColumn, window, cx);
+                // Or the column underneath takes the click as its own.
+                cx.stop_propagation();
+            }));
+        let menu = (self.menu.as_ref() == Some(col)).then(|| {
+            deferred(
+                anchored()
+                    .snap_to_window()
+                    .child(self.column_menu(i, col, kind, cx)),
+            )
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .ml_auto()
+            .mr(px(-16.))
+            .font_weight(FontWeight::NORMAL)
+            .when(!on, |d| {
+                d.invisible().group_hover("column", |s| s.visible())
+            })
+            .child(div().child(more).children(menu))
+            .child(close)
+    }
+
+    /// Everything else a column can do, each with its key.
+    fn column_menu(
+        &self,
+        i: usize,
+        col: &Col,
+        kind: ColumnKind,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let node = replica!(self).node(&col.node);
+        let wide = self.view.wide.as_ref() == Some(col);
+        let mut items = vec![(if wide { "Restore width" } else { "Maximize" }, Act::Wide)];
+        if i > 0 {
+            items.push(("Move left", Act::MoveLeft));
+        }
+        if i + 1 < self.view.cols.len() {
+            items.push(("Move right", Act::MoveRight));
+        }
+        match (kind, node.map(|n| &n.kind)) {
+            (ColumnKind::Chat, Some(NodeKind::Agent(agent))) => {
+                items.push(("Review the change", Act::Review));
+                match agent.status {
+                    AgentStatus::Starting | AgentStatus::Running | AgentStatus::Waiting => {
+                        items.push(("Stop the agent", Act::Interrupt))
+                    }
+                    AgentStatus::Failed { .. } | AgentStatus::Interrupted => {
+                        items.push(("Resume the agent", Act::Resume))
+                    }
+                    AgentStatus::Idle => {}
+                }
+                items.extend([
+                    ("Change model", Act::SetModel),
+                    ("Change mode", Act::SetMode),
+                    ("Show details", Act::Details),
+                    ("Show tool details", Act::Expand),
+                ]);
+            }
+            (ColumnKind::Note, kind) => {
+                items.push(("Edit markdown", Act::EditNote));
+                if matches!(kind, Some(NodeKind::Task { .. })) {
+                    items.push(("Toggle task done", Act::ToggleDone));
+                }
+            }
+            _ => {}
+        }
+        // A review shares its node with the chat, which is where the node is managed.
+        if col.view == View::Main {
+            items.extend([
+                ("Pin to dashboard", Act::Pin),
+                ("Rename", Act::Rename),
+                ("Move to...", Act::MoveNode),
+                ("Archive", Act::Archive),
+                ("Delete", Act::Delete),
+            ]);
+        }
+        let rows = items.into_iter().map(|(label, act)| {
+            div()
+                .id(SharedString::from(format!("menu-{}", act.name())))
+                .test_support()
+                .debug_selector(move || format!("menu-{}", act.name()))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.sel))
+                .child(label)
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.ink3)
+                        .child(self.keymap.shown(act)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.menu = None;
+                    this.act_in(i, act, window, cx);
+                    cx.stop_propagation();
+                }))
+        });
+        div()
+            .id("menu")
+            .test_support()
+            .occlude()
+            .w(px(230.))
+            .p(px(4.))
+            .bg(p.surface)
+            .text_color(p.ink)
+            .border_1()
+            .border_color(p.edge)
+            .rounded(px(8.))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.on_more {
+                    this.menu = None;
+                    cx.notify();
+                }
+            }))
+            .children(rows)
     }
 
     /// The request pinned under a chat that is waiting.

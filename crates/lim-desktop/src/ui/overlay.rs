@@ -1,5 +1,6 @@
 //! The floating list-and-field, and the leader menu.
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Input, InputEvent, Textarea};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -96,6 +97,7 @@ impl App {
                 let cur = i == sel;
                 div()
                     .id(("choice", i))
+                    .test_support()
                     .flex()
                     .flex_none()
                     .items_center()

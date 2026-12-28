@@ -1,5 +1,6 @@
 //! The review column: how behaviour changes, then the code.
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -386,6 +387,7 @@ impl App {
                     let act = [Act::Tab1, Act::Tab2, Act::Tab3][i];
                     div()
                         .id(("tab", i))
+                        .test_support()
                         .flex()
                         .gap(px(5.))
                         .pb(px(4.))

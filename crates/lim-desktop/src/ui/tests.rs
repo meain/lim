@@ -411,3 +411,49 @@ fn an_overflowing_strip_has_equal_columns(cx: &mut TestAppContext) {
         assert_eq!(width, (1440. - 256.) / 2.);
     });
 }
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    frame(cx);
+    cx.simulate_click(at, Modifiers::default());
+    frame(cx);
+}
+
+#[gpui_kit::test]
+fn a_column_closes_and_maximizes_by_mouse(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l");
+    click(cx, "more-0");
+    click(cx, "menu-wide");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.view.wide.as_ref(), Some(&app.view.cols[0]));
+        assert!(app.menu.is_none());
+    });
+    click(cx, "more-0");
+    click(cx, "more-0");
+    view.read_with(cx, |app, _| assert!(app.menu.is_none()));
+    click(cx, "more-0");
+    keys(cx, "escape");
+    view.read_with(cx, |app, _| {
+        assert!(app.menu.is_none());
+        assert_eq!(app.view.act, Some(0));
+    });
+    click(cx, "close-0");
+    assert_eq!(cols(&view, cx), ["plan", "a7"]);
+}
+
+#[gpui_kit::test]
+fn a_maximized_column_stays_on_screen(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l l l");
+    view.read_with(cx, |app, _| assert_eq!(app.view.act, Some(2)));
+    click(cx, "more-2");
+    click(cx, "menu-wide");
+    frame(cx);
+    let right = cx.debug_bounds("close-2").unwrap().right();
+    assert!(
+        right <= px(1440.),
+        "close button is off screen at {right:?}"
+    );
+}

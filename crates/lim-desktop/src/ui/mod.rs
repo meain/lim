@@ -91,6 +91,11 @@ pub struct App {
     which_key_timer: Task<()>,
     streaming: Task<()>,
 
+    /// The column whose "more" menu is open.
+    menu: Option<Col>,
+    /// The pointer is on a "more" button, which toggles the menu itself.
+    on_more: bool,
+
     strip: ScrollHandle,
     /// Of each column of an overflowing strip.
     column_width: Option<f32>,
@@ -178,6 +183,8 @@ impl App {
             );
         });
         let mut app = Self {
+            menu: None,
+            on_more: false,
             backend: Backend::Starting,
             source,
             empty: Replica::new(),
@@ -909,6 +916,14 @@ impl App {
             return;
         }
         let key = key_name(stroke);
+        // A key dismisses an open column menu; Escape does only that.
+        if self.menu.take().is_some() {
+            cx.notify();
+            if key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let before = self.position();
         let Some(effects) = self.view.press(&key, replica!(self), &self.keymap) else {
             return;
