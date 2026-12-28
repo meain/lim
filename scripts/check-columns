@@ -104,5 +104,62 @@ run 'wait 1000'
 check "resume" "$(sql 'Add limiter' kind.status.state)" idle
 shot resumed
 
+# Actions that open a prompt or an editor, carried through to the database.
+field() { sqlite3 "$LIM_DEBUG_DIR/data/lim.db" "select $1"; }
+$d stop
+$d start >/dev/null
+run 'click id:row-1' 'click id:row-2' 'wait 600'
+
+# Drag the chat's header onto the note's: the buttons must not get in the way.
+grab() { $d "find id:close-$1" | python3 -I -c 'import json,sys; b=json.load(sys.stdin)["elements"][0]["bounds"]; print(b["x"]-150, b["y"]+b["height"]/2)'; }
+run "drag $(grab 1) to $(grab 0)" 'wait 600'
+check "header drag reorders" "$(column 0), $(column 1)" "Add limiter, Plan"
+menu 0 move_right
+
+# Let the agent run its tool, then unfold it.
+run 'click 1300 500' 'key y' 'wait 2000'
+shot tools-folded
+menu 1 expand
+run 'wait 600'
+shot tools-unfolded
+check "show tool details changes the chat" "$(cmp -s "$out/tools-folded.png" "$out/tools-unfolded.png" && echo same || echo changed)" changed
+menu 1 set_mode
+shot mode
+menu 1 rename
+run 'key cmd-a' 'type Limiter v2' 'key enter' 'wait 600'
+check "rename" "$(field "count(*) from nodes where json_extract(json,'$.title')='Limiter v2'")" 1
+menu 1 move_node
+shot move-to
+run 'click id:choice-0' 'wait 600'
+check "move to the top level" "$(field "parent is null from nodes where json_extract(json,'$.title')='Limiter v2'")" 1
+
+menu 0 edit
+run 'type Edited from the menu. ' 'key escape' 'wait 800'
+check "edit markdown saves" "$(field "instr(markdown,'Edited from the menu.')>0 from notes n join nodes on nodes.id=n.node where json_extract(json,'$.title')='Plan' order by revision desc limit 1")" 1
+shot edited
+
+menu 0 delete
+run 'click id:choice-0' 'wait 600'
+check "delete, keep it" "$(sql Plan type)$(field "count(*) from nodes where json_extract(json,'$.title')='Plan'")" 1
+menu 0 delete
+shot delete-confirm
+run 'click id:choice-1' 'wait 800'
+check "delete, confirmed" "$(field "count(*) from nodes where json_extract(json,'$.title')='Plan'")" 0
+
+run 'key space t' 'wait 600'
+$d tap id:more-0
+shot dark-menu
+run 'key escape'
+
+# A window too narrow for two columns.
+$d stop
+LIM_DEBUG_SIZE=800x600 $d start >/dev/null
+run 'click id:row-1' 'click id:row-2' 'wait 800'
+narrow() { $d "find $1" | python3 -I -c 'import json,sys; b=json.load(sys.stdin)["elements"][0]["bounds"]; print("yes" if b["x"]>=0 and b["x"]+b["width"]<=800 else "no")'; }
+check "narrow window: the new column's close is on screen" "$(narrow id:close-1)" yes
+$d tap id:more-1
+check "narrow window: menu fits" "$(narrow id:menu)" yes
+shot narrow-menu
+
 echo "screenshots in $out"
 exit $failed
