@@ -38,8 +38,30 @@ pkill lim-server
 | `i`, `Esc` | type to the agent, back |
 | `c` | comment on a paragraph or line |
 | `Space c a` / `n` / `t` | start an agent, new note, new task |
-| `Space r`, then `1` `2` `3` | review: behaviour, walkthrough, turns |
+| `Space r`, then `1` `2` `3` | review: behaviour, changes, turns |
+
+In a review:
+
+| Keys | Action |
+|---|---|
+| `j` `k` | line or file down, up |
+| `]` `[` / `J` `K` | next, previous change / file |
+| `f` | find a file |
+| `m` / `z` | mark the file viewed and go on / fold it |
+| `o` | show hidden unchanged lines |
+| `c` / `a` | add a comment to the review / ask the agent now |
+| `V` | select lines, then `c` or `a` (shift-click also works) |
+| `⌘Enter` | in the comment box: ask now |
+| `r` / `v` | reply to, resolve a comment |
+| `}` `{` | next, previous comment |
+| `y` / `x` | accept / send back, choosing which comments go |
+
+Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review. Agents answer in a comment's thread with the `reply_comment` MCP tool; what they say in chat stays in the chat.
 | `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
+
+## Pages
+
+Agents publish HTML pages (reports, mock-ups, dashboards) under their node with the `add_artifact` MCP tool, and replace them with `update_artifact`. A page opens rendered, with JavaScript; it may load from https URLs. In its column, `s` shows the source, `r` reloads, `b` opens it in the browser, and Esc takes the keyboard back after clicking in the page. Rendering inside the column is macOS and Android only.
 
 ## Configure
 
@@ -77,6 +99,8 @@ pkill lim-server
 target/release/lim-server --listen <tailscale-ip> &
 target/release/lim-server pair
 ```
+
+In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 
 Enter the printed URL and token in the app. The connection is plain `ws`, so use Tailscale, not an open network: anyone who can read the token can run code on your machine.
 

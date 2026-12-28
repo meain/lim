@@ -90,6 +90,8 @@ impl Conn {
                 comments: Vec::new(),
                 turns: Vec::new(),
                 review: None,
+                changes: None,
+                viewed: Vec::new(),
             }),
         });
     }

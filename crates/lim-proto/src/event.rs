@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Actor, AgentStatus, Answer, Ask, AskId, Capabilities, CommandId, Comment, CommentId,
+    Actor, AgentStatus, Answer, Ask, AskId, Capabilities, Changes, CommandId, Comment, CommentId,
     EVENT_VERSION, FileDiff, Item, ItemId, Node, NodeId, NoteDoc, Reply, ReviewProgress, Schedule,
     ScheduleId, Seq, StartOptions, Timestamp, Turn, TurnId, Usage, Verdict, Widget,
 };
@@ -159,6 +159,20 @@ pub enum Event {
     ReviewDecided {
         node: NodeId,
         verdict: Verdict,
+    },
+    ChangesChanged {
+        node: NodeId,
+        changes: Changes,
+    },
+    /// `hash` is `None` when the mark was taken off.
+    FileViewed {
+        node: NodeId,
+        path: String,
+        hash: Option<String>,
+    },
+    CommentDelivered {
+        node: NodeId,
+        comment: CommentId,
     },
 
     /// From a newer server; ignored.

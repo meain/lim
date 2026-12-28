@@ -86,9 +86,19 @@ fn size(svg: &str) -> Option<(f32, f32)> {
 }
 
 fn svg(source: &str, dark: bool) -> Option<String> {
-    let config = SourcePresentationConfig::from_value(serde_json::json!({
-        "theme": if dark { "dark" } else { "default" },
-    }));
+    let config = SourcePresentationConfig::from_value(if dark {
+        // The dark theme's own pie slices are all but black, lost on the page.
+        serde_json::json!({
+            "theme": "dark",
+            "themeVariables": {
+                "pie1": "#3b5bdb", "pie2": "#a61e4d", "pie3": "#2b8a3e",
+                "pie4": "#e8590c", "pie5": "#6741d9", "pie6": "#0b7285",
+                "pieStrokeColor": "#adb5bd", "pieOuterStrokeColor": "#adb5bd",
+            },
+        })
+    } else {
+        serde_json::json!({ "theme": "default" })
+    });
     let renderer =
         Renderer::new().with_presentation_engine(MermaidEngine::new().with_site_config(config));
     // Without HTML labels, which GPUI's SVG renderer cannot draw.
@@ -118,6 +128,12 @@ mod tests {
         let out = svg("sequenceDiagram\n A->>B: hi", false).unwrap();
         let (width, height) = size(&out).unwrap();
         assert!(width > 100. && height > 100., "{width}x{height}");
+    }
+
+    #[test]
+    fn colours_dark_pie_slices_to_be_seen() {
+        let out = svg("pie\n \"a\" : 3\n \"b\" : 1", true).unwrap();
+        assert!(out.contains("#3b5bdb") && out.contains("#a61e4d"), "{out}");
     }
 
     #[test]

@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Ask, Choice, Comment, HarnessRef, Item, Node, NodeId, NoteDoc, ReviewState, Schedule, Seq, Turn,
+    Ask, Changes, Choice, Comment, HarnessRef, Item, Node, NodeId, NoteDoc, ReviewState, Schedule,
+    Seq, Turn, Viewed,
 };
 
 /// What every client holds, plus the content of the nodes it subscribes to.
@@ -63,4 +64,8 @@ pub struct NodeDetail {
     pub comments: Vec<Comment>,
     pub turns: Vec<Turn>,
     pub review: Option<ReviewState>,
+    #[serde(default)]
+    pub changes: Option<Changes>,
+    #[serde(default)]
+    pub viewed: Vec<Viewed>,
 }

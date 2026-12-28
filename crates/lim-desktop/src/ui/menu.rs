@@ -10,7 +10,7 @@ use lim_proto::{AgentStatus, AskKind, NodeId, NodeKind};
 
 use super::{App, icon, replica};
 use crate::keys::Act;
-use crate::view_state::{Col, ColumnKind, Effect, View, code_lines, column_kind, review_page};
+use crate::view_state::{Col, ColumnKind, Effect, View, column_kind};
 
 /// What a menu is about.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -242,6 +242,11 @@ impl App {
                             ));
                         }
                     }
+                    (ColumnKind::Page, _) => content.extend([
+                        entry(Act::Source, "Page or source", IconName::Code),
+                        entry(Act::Reload, "Reload the page", IconName::RefreshCw),
+                        entry(Act::Browser, "Open in the browser", IconName::ExternalLink),
+                    ]),
                     _ => {}
                 }
                 let manage = if main {
@@ -269,9 +274,8 @@ impl App {
                 ]
             }
             Target::Line(col, line) => {
-                let st = self.view.state(col);
-                let text = review_page(replica, &col.node, st.tab, st.page)
-                    .and_then(|p| code_lines(p.files).get(*line).map(|l| l.text.clone()));
+                let doc = self.view.doc(replica, col);
+                let text = doc.line_at(*line).map(|l| l.text.clone());
                 let Some(text) = text else {
                     return Vec::new();
                 };
@@ -327,7 +331,8 @@ impl App {
             }
             Target::Line(col, line) => {
                 if let Some(i) = self.column_of(&col) {
-                    self.view.state_mut(&col).line = line;
+                    let at = self.view.doc(replica!(self), &col).at(line);
+                    self.view.state_mut(&col).at = at;
                     self.act_in(i, act, window, cx);
                 }
                 return;

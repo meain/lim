@@ -1,11 +1,12 @@
 //! The reducer the server and every client share. No IO, no clock, no randomness.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use lim_proto::{
-    AgentStatus, Ask, Comment, Envelope, Event, HarnessRef, Item, ItemBody, ItemId, Node,
+    AgentStatus, Ask, Changes, Comment, Envelope, Event, HarnessRef, Item, ItemBody, ItemId, Node,
     NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState, Schedule, Seq, Snapshot,
-    StartOptions, Turn,
+    StartOptions, Turn, Viewed,
 };
 
 /// The content of a node, as far as this replica has it.
@@ -18,6 +19,12 @@ pub struct Content {
     comments: Vec<Comment>,
     turns: Vec<Turn>,
     review: Option<ReviewState>,
+    changes: Option<Changes>,
+    /// Path to the hash it was marked at.
+    viewed: BTreeMap<String, String>,
+    /// Whole files asked for, by path, as they are at `changes.end`. Not part
+    /// of the state the log describes, so not compared.
+    files: BTreeMap<String, Arc<Vec<String>>>,
 }
 
 impl PartialEq for Content {
@@ -29,6 +36,8 @@ impl PartialEq for Content {
             && self.comments == other.comments
             && self.turns == other.turns
             && self.review == other.review
+            && self.changes == other.changes
+            && self.viewed == other.viewed
     }
 }
 
@@ -59,6 +68,21 @@ impl Content {
 
     pub fn review(&self) -> Option<&ReviewState> {
         self.review.as_ref()
+    }
+
+    /// What is up for review.
+    pub fn changes(&self) -> Option<&Changes> {
+        self.changes.as_ref()
+    }
+
+    /// The marks on files that were read: path to hash.
+    pub fn viewed(&self) -> &BTreeMap<String, String> {
+        &self.viewed
+    }
+
+    /// A whole changed file, if it has been asked for.
+    pub fn file(&self, path: &str) -> Option<&Arc<Vec<String>>> {
+        self.files.get(path)
     }
 
     /// Adds the item, or replaces the one with its id.
@@ -147,6 +171,15 @@ impl Replica {
             comments: c.comments.clone(),
             turns: c.turns.clone(),
             review: c.review.clone(),
+            changes: c.changes.clone(),
+            viewed: c
+                .viewed
+                .iter()
+                .map(|(path, hash)| Viewed {
+                    path: path.clone(),
+                    hash: hash.clone(),
+                })
+                .collect(),
         })
     }
 
@@ -159,6 +192,12 @@ impl Replica {
             comments: detail.comments,
             turns: detail.turns,
             review: detail.review,
+            changes: detail.changes,
+            viewed: detail
+                .viewed
+                .into_iter()
+                .map(|v| (v.path, v.hash))
+                .collect(),
             ..Content::default()
         };
         content.reindex();
@@ -173,6 +212,15 @@ impl Replica {
         content.items = items;
         content.more_before = more_before;
         content.reindex();
+    }
+
+    /// Takes in a whole changed file. Dropped if the changes have moved on.
+    pub fn put_file(&mut self, node: &NodeId, path: String, end: &str, lines: Vec<String>) {
+        if let Some(content) = self.content.get_mut(node)
+            && content.changes.as_ref().is_some_and(|c| c.end == end)
+        {
+            content.files.insert(path, Arc::new(lines));
+        }
     }
 
     /// Forgets the content of a node that is no longer subscribed to.
@@ -346,6 +394,23 @@ impl Replica {
             Event::ReviewDecided { node, verdict } => {
                 if let Some(r) = self.content_mut(node).review.as_mut() {
                     r.verdict = Some(*verdict);
+                }
+            }
+            Event::ChangesChanged { node, changes } => {
+                let content = self.content_mut(node);
+                content.files.clear();
+                content.changes = Some(changes.clone());
+            }
+            Event::FileViewed { node, path, hash } => {
+                let viewed = &mut self.content_mut(node).viewed;
+                match hash {
+                    Some(hash) => viewed.insert(path.clone(), hash.clone()),
+                    None => viewed.remove(path),
+                };
+            }
+            Event::CommentDelivered { node, comment } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.sent = true;
                 }
             }
             Event::StartOptionsChanged { options } => self.start_options = options.clone(),

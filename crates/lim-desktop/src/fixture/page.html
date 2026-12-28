@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font:14px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:20px;color:#1c1d1f;background:#fbfaf7}
+h1{font-size:18px}button{font:inherit;padding:4px 12px}
+.bars{display:flex;align-items:flex-end;gap:6px;height:120px}
+.bars i{flex:1;background:#2f5fd0;border-radius:3px 3px 0 0}
+</style>
+</head>
+<body>
+<h1>Burst test report</h1>
+<p>Requests accepted each minute. The bars are drawn by script.</p>
+<div class="bars" id="bars"></div>
+<p><button id="add">Add a minute</button> <span id="count"></span></p>
+<p><a href="https://example.com/">Limits explained</a></p>
+<script>
+const bars = document.getElementById('bars');
+function add(height) {
+  const bar = document.createElement('i');
+  bar.style.height = height + '%';
+  bars.appendChild(bar);
+  document.getElementById('count').textContent = bars.children.length + ' minutes';
+}
+[40, 65, 55, 90, 75].forEach(add);
+document.getElementById('add').onclick = () => add(30 + Math.random() * 70);
+</script>
+</body>
+</html>

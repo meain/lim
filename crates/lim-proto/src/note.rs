@@ -24,6 +24,9 @@ pub struct Comment {
     pub replies: Vec<Reply>,
     #[serde(default)]
     pub resolved: bool,
+    /// An agent has been given it.
+    #[serde(default)]
+    pub sent: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -44,12 +47,29 @@ pub enum Anchor {
         end: usize,
         quote: String,
     },
-    /// A line of a changed file, on an agent node.
+    /// Lines of a changed file, on an agent node.
     Line {
         path: String,
+        /// Of the first line.
         line: u32,
+        /// The lines, joined by newlines.
         quote: String,
+        /// Which side `line` counts in; `None` in older comments.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<DiffSide>,
+        /// The number of the last line, when there is more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<u32>,
     },
+}
+
+/// Which file a line number of a diff counts in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffSide {
+    /// Removed lines.
+    Old,
+    New,
 }
 
 impl Anchor {

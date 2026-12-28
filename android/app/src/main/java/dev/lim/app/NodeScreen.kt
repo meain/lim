@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -56,17 +57,27 @@ fun ColumnScope.NodeScreen(store: Store, id: String) {
     when (node.type) {
         "agent" -> Agent(store, node, detail)
         "widget" -> Scroll { Widget(store, node) }
-        else -> Scroll {
-            when (node.type) {
-                "task" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(node.done, { store.send(Commands.taskDone(id, it)) })
-                    Text(if (node.done) "Done" else "To do")
-                }
-                "file" -> Text(node.kind.optString("path"), style = Code)
-                "artifact" -> Dim(node.kind.optString("mime") + " · " + node.kind.optString("blob"))
-            }
-            Note(store, node, detail)
+        // A page scrolls itself. Until its text is here, it is shown like the rest.
+        else -> if (node.isPage && detail.json.optJSONObject("note") != null) {
+            PageView(detail.json.getJSONObject("note").getString("markdown"), Modifier.weight(1f).fillMaxWidth())
+        } else {
+            Plain(store, node, detail)
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.Plain(store: Store, node: Node, detail: Detail) {
+    Scroll {
+        when (node.type) {
+            "task" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(node.done, { store.send(Commands.taskDone(node.id, it)) })
+                Text(if (node.done) "Done" else "To do")
+            }
+            "file" -> Text(node.kind.optString("path"), style = Code)
+            "artifact" -> Dim(node.kind.optString("mime") + " · " + node.kind.optString("blob"))
+        }
+        Note(store, node, detail)
     }
 }
 
@@ -159,7 +170,8 @@ private fun Comment(store: Store, node: String, comment: JSONObject) {
     }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp).background(p.raised).padding(8.dp)) {
         for (entry in listOf(comment) + comment.optJSONArray("replies").objects()) {
-            Dim(who(entry))
+            val queued = entry === comment && unsent(listOf(comment)).isNotEmpty()
+            Dim(who(entry) + if (queued) " · not yet sent" else "")
             Text(entry.getString("text"))
         }
         Row {
@@ -341,6 +353,9 @@ private fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
     val progress = review?.getJSONObject("progress")
     val state = progress?.optString("state")
     val turns = detail.json.optJSONArray("turns").objects()
+    val changes = detail.json.optJSONObject("changes")
+    val comments = detail.json.optJSONArray("comments").objects()
+    val waiting = unsent(comments)
     Scroll {
         when (state) {
             null -> Dim("No review yet.")
@@ -375,6 +390,7 @@ private fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
                 }
             }
         }
+        if (changes != null) Changes(store, node, detail, changes, comments)
         // The turns are the plain diff when there is no summary.
         turns.forEachIndexed { i, turn ->
             Fold("Turn ${i + 1}: " + (turn.str("summary") ?: turn.getString("prompt")).take(80), start = false) {
@@ -393,12 +409,121 @@ private fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
         Dim(if (verdict == "accepted") "Accepted" else "Sent back", Modifier.padding(12.dp))
     } else if (state == "ready" || state == "failed" || asked) {
         var note by rememberSaveable { mutableStateOf("") }
+        var accepting by rememberSaveable { mutableStateOf(false) }
+        // The snapshot on screen, so that nothing unseen is accepted.
+        val end = changes?.str("end")
+        fun decide(accept: Boolean, send: List<String>? = null) =
+            store.send(Commands.decide(node.id, accept, note.ifBlank { null }, end, send))
         Column(Modifier.fillMaxWidth().padding(8.dp)) {
+            if (waiting.isNotEmpty()) Dim("${waiting.size} comments not yet sent")
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), placeholder = { Text("Note for the agent") }, maxLines = 4)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ store.send(Commands.decide(node.id, true, note.ifBlank { null })) }) { Text("Accept") }
-                OutlinedButton({ store.send(Commands.decide(node.id, false, note.ifBlank { null })) }) { Text("Send back") }
+                Button({ if (waiting.isEmpty()) decide(true) else accepting = true }) { Text("Accept") }
+                OutlinedButton({ decide(false) }) { Text("Send back") }
             }
+        }
+        if (accepting) AlertDialog(
+            onDismissRequest = { accepting = false },
+            text = { Text("Accept with ${waiting.size} unsent comments?") },
+            confirmButton = { TextButton({ decide(true, waiting); accepting = false }) { Text("Send them") } },
+            dismissButton = { TextButton({ decide(true, emptyList()); accepting = false }) { Text("Drop them") } },
+        )
+    }
+}
+
+/** Everything changed since the last accept, a fold per file. */
+@Composable
+private fun Changes(store: Store, node: Node, detail: Detail, changes: JSONObject, comments: List<JSONObject>) {
+    val files = changes.optJSONArray("files").objects()
+    val viewed = detail.json.optJSONArray("viewed").objects().associate { it.getString("path") to it.getString("hash") }
+    val open = comments.filter { it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("resolved") }
+    fun seen(file: JSONObject) = file.optString("hash").let { it.isNotEmpty() && viewed[file.getString("path")] == it }
+    Text("Changes", style = MaterialTheme.typography.titleMedium)
+    Dim("${files.count(::seen)} of ${files.size} files viewed")
+    val placed = mutableSetOf<String>()
+    for (file in files) {
+        val path = file.getString("path")
+        val hunks = remember(file.toString()) { codeLines(file) }
+        val here = open.filter { it.getJSONObject("anchor").getString("path") == path }
+        // Under which line of the file, counting across hunks, each goes.
+        val all = hunks.flatten()
+        val at = here.mapNotNull { c -> placeOf(c.getJSONObject("anchor"), all)?.let { it to c } }
+        placed += at.map { it.second.getString("id") }
+        val added = all.count { it.kind == "add" }
+        val removed = all.count { it.kind == "remove" }
+        Row(verticalAlignment = Alignment.Top) {
+            Checkbox(
+                seen(file),
+                { store.send(Commands.setViewed(node.id, path, if (it) file.getString("hash") else null)) },
+                enabled = file.optString("hash").isNotEmpty(),
+            )
+            Column(Modifier.weight(1f)) {
+                Fold("$path  +$added −$removed" + if (here.isEmpty()) "" else "  · ${here.size} comments") {
+                    if (hunks.isEmpty()) Dim("Binary file")
+                    FileLines(store, node.id, path, hunks, at.groupBy({ it.first }, { it.second }))
+                }
+            }
+        }
+    }
+    val lost = open.filter { it.getString("id") !in placed }
+    if (lost.isNotEmpty()) {
+        Dim("Comments on lines not in this diff")
+        for (comment in lost) {
+            val anchor = comment.getJSONObject("anchor")
+            Text(anchor.getString("path") + ":" + anchor.getInt("line") + "\n" + anchor.getString("quote"), style = Code)
+            Comment(store, node.id, comment)
+        }
+    }
+}
+
+/** A step of lines at a time: a generated file can be thousands long. */
+private const val LINES = 400
+
+/** Numbered lines. Tap one to comment on it or ask about it. */
+@Composable
+private fun FileLines(
+    store: Store, node: String, path: String, hunks: List<List<CodeLine>>, comments: Map<Int, List<JSONObject>>,
+) {
+    val p = LocalPalette.current
+    var shown by rememberSaveable(path) { mutableIntStateOf(LINES) }
+    var picked by rememberSaveable(path) { mutableIntStateOf(-1) }
+    var index = 0
+    for (hunk in hunks) {
+        if (index >= shown) break
+        hunk.firstOrNull()?.let { Dim("@@ -${it.old ?: 0} +${it.new ?: 0}") }
+        for (line in hunk) {
+            val i = index++
+            if (i >= shown) break
+            val (mark, tint) = when (line.kind) {
+                "add" -> "+" to p.add
+                "remove" -> "-" to p.del
+                else -> " " to p.surface
+            }
+            Text(
+                "${line.number.toString().padStart(4)} $mark ${line.text}",
+                Modifier.fillMaxWidth().background(if (picked == i) p.sel else tint)
+                    .clickable { picked = if (picked == i) -1 else i },
+                style = Code,
+            )
+            comments[i]?.forEach { Comment(store, node, it) }
+            if (picked == i) LineComposer { text, ask ->
+                store.send(Commands.lineComment(node, path, line, text, ask))
+                picked = -1
+            }
+        }
+    }
+    val more = hunks.sumOf { it.size } - shown
+    if (more > 0) TextButton({ shown += LINES }) { Text("$more more lines") }
+}
+
+@Composable
+private fun LineComposer(send: (String, Boolean) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Comment on this line") }, maxLines = 6)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ send(text.trim(), false) }, enabled = text.isNotBlank()) { Text("Add to review") }
+            Button({ send(text.trim(), true) }, enabled = text.isNotBlank()) { Text("Ask now") }
         }
     }
 }

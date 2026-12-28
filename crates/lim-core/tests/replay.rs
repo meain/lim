@@ -64,7 +64,7 @@ fn event(rng: &mut Rng) -> Event {
             text: text.clone(),
         },
     };
-    match rng.below(24) {
+    match rng.below(27) {
         0..=3 => Event::NodeAdded {
             node: node(n, other, rng.below(5)),
             index,
@@ -140,12 +140,15 @@ fn event(rng: &mut Rng) -> Event {
                     path: "a".into(),
                     line: 1,
                     quote: text.clone(),
+                    side: None,
+                    end: None,
                 },
                 author: Actor::User,
                 text,
                 at: Timestamp(1),
                 replies: vec![],
                 resolved: false,
+                sent: false,
             },
         },
         17 => Event::CommentReplied {
@@ -184,6 +187,19 @@ fn event(rng: &mut Rng) -> Event {
             node: n,
             verdict: Verdict::Accepted,
         },
+        23 => Event::ChangesChanged {
+            node: n,
+            changes: Changes {
+                end: text,
+                files: vec![],
+            },
+        },
+        24 => Event::FileViewed {
+            node: n,
+            path: "a".into(),
+            hash: (rng.below(2) == 0).then_some(text),
+        },
+        25 => Event::CommentDelivered { node: n, comment },
         _ if rng.below(2) == 0 => Event::ScheduleRemoved { schedule },
         _ => Event::ScheduleSaved {
             schedule: Schedule {

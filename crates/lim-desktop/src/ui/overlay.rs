@@ -112,6 +112,11 @@ impl App {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(o) = &mut this.view.overlay {
                             o.sel = i;
+                            if o.ticks() {
+                                o.tick();
+                                cx.notify();
+                                return;
+                            }
                         }
                         let effects = this.view.submit(replica!(this), &this.keymap);
                         if this.view.overlay.is_none() {

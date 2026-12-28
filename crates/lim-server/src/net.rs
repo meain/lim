@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::net::{SocketAddr, TcpListener as StdListener};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +12,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+use crate::git;
 
 use crate::{Inner, content_node, error, internal};
 
@@ -272,6 +275,23 @@ async fn connection(
     result
 }
 
+/// A file of an agent's changes: only those, so that a client cannot read
+/// whatever else the snapshot holds.
+fn file(inner: &Inner, node: &NodeId, path: &str) -> Result<Option<(String, Vec<String>)>, String> {
+    let (cwd, changes) = {
+        let state = inner.state();
+        let cwd = state.replica.node(node).and_then(Node::agent);
+        let cwd = cwd.ok_or("that is not an agent")?.cwd.clone();
+        let changes = state.store.changes(node).map_err(|e| e.to_string())?;
+        (cwd, changes.ok_or("there are no changes")?)
+    };
+    if !changes.files.iter().any(|f| f.path == path) {
+        return Err(format!("{path} is not among the changes"));
+    }
+    let lines = git::file(inner, Path::new(&cwd), &changes.end, path)?;
+    Ok(lines.map(|lines| (changes.end, lines)))
+}
+
 async fn handle(
     inner: &Arc<Inner>,
     client: u64,
@@ -321,6 +341,16 @@ async fn handle(
                     s.nodes.remove(&node);
                 }
             }
+            ClientFrame::File { node, path } => match file(&inner, &node, &path) {
+                Ok(Some((end, lines))) => reply(ServerFrame::File {
+                    node,
+                    path,
+                    end,
+                    lines,
+                }),
+                Ok(None) => {}
+                Err(e) => eprintln!("lim-server: file: {e}"),
+            },
             ClientFrame::Page {
                 node,
                 before,

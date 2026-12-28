@@ -28,8 +28,6 @@ pub(crate) enum Msg {
 pub(crate) struct Prompt {
     pub(crate) turn: TurnId,
     pub(crate) text: String,
-    /// The comment this delivers; the agent's answer becomes a reply to it.
-    pub(crate) comment: Option<(NodeId, CommentId)>,
 }
 
 /// The queue of an agent's thread, started if needed.
@@ -75,7 +73,6 @@ pub(crate) fn stop(inner: &Inner, state: &mut State, node: &NodeId) {
 struct Active {
     id: TurnId,
     start_tree: Option<String>,
-    comment: Option<(NodeId, CommentId)>,
 }
 
 struct Actor_ {
@@ -292,7 +289,6 @@ impl Actor_ {
         self.turn = Some(Active {
             id: prompt.turn,
             start_tree,
-            comment: prompt.comment,
         });
         let session = self.session.as_mut().expect("ensured above");
         if let Err(e) = session.prompt(&prompt.text) {
@@ -507,6 +503,10 @@ impl Actor_ {
                 Path::new(&info.cwd),
                 turn.start_tree.as_deref(),
             );
+            let base = review_base(&self.inner.state(), &self.node);
+            let review = end_tree
+                .as_deref()
+                .and_then(|end| up_for_review(&self.inner, Path::new(&info.cwd), base?, end));
             let mut state = self.inner.state();
             let mut events = Vec::new();
             let said = last_message(&state, &self.node, &turn.id);
@@ -519,6 +519,10 @@ impl Actor_ {
                 &mut events,
             );
             withdraw(&state, &self.node, &mut events);
+            events.extend(review.map(|changes| Event::ChangesChanged {
+                node: self.node.clone(),
+                changes,
+            }));
             if let Some(Event::TurnFinished { files, .. }) = events.first()
                 && !files.is_empty()
             {
@@ -538,21 +542,6 @@ impl Actor_ {
                         agent: self.node.clone(),
                         at: now(),
                         kind: AskKind::Review { summary },
-                    },
-                });
-            }
-            if let (Some((node, comment)), Some(text)) = (turn.comment, said)
-                && state.replica.node(&node).is_some()
-            {
-                events.push(Event::CommentReplied {
-                    node,
-                    comment,
-                    reply: Reply {
-                        author: Actor::Agent {
-                            node: self.node.clone(),
-                        },
-                        text,
-                        at: now(),
                     },
                 });
             }
@@ -615,6 +604,30 @@ fn shared(state: &State, node: &NodeId, cwd: &Path) -> (Vec<Event>, Vec<NodeId>)
         }
     }
     (events, with)
+}
+
+/// Where the review of an agent's changes starts: the last accept, else its
+/// first turn.
+pub(crate) fn review_base(state: &State, node: &NodeId) -> Option<String> {
+    let accepted = state.store.agent(node).ok()?.review_base;
+    accepted.or_else(|| {
+        let turns = state.store.turns(node).ok()?;
+        turns.into_iter().find_map(|t| t.start_tree)
+    })
+}
+
+/// The changes between `base` and `end`; `None` if they cannot be read.
+pub(crate) fn up_for_review(inner: &Inner, cwd: &Path, base: String, end: &str) -> Option<Changes> {
+    match git::diff(inner, cwd, &base, end) {
+        Ok(files) => Some(Changes {
+            end: end.to_owned(),
+            files,
+        }),
+        Err(e) => {
+            eprintln!("lim-server: no diff of {}: {e}", cwd.display());
+            None
+        }
+    }
 }
 
 /// The end snapshot of a turn and what changed since its start.
@@ -766,6 +779,11 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
             );
             closed.push((row.turn.id, end, files));
         }
+        let last = closed.iter().rev().find_map(|(_, end, _)| end.clone());
+        let base = review_base(&inner.state(), &node);
+        let review = last
+            .zip(base)
+            .and_then(|(end, base)| up_for_review(inner, Path::new(&info.cwd), base, &end));
         let mut state = inner.state();
         let mut events = close_items(&mut state, &node);
         let mut side = Vec::new();
@@ -783,6 +801,10 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
             ));
         }
         withdraw(&state, &node, &mut events);
+        events.extend(review.map(|changes| Event::ChangesChanged {
+            node: node.clone(),
+            changes,
+        }));
         if changed
             && !state
                 .replica

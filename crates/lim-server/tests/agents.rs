@@ -494,21 +494,35 @@ fn a_review_is_generated_cached_and_decided() {
                 path: "f".into(),
                 line: 1,
                 quote: "1".into(),
+                side: None,
+                end: None,
             },
             text: "why one?".into(),
             to: None,
         },
     );
     assert_eq!(messages(&server, &node).len(), 2);
+    let comment = detail(&server, &node).comments[0].id.clone();
+    run(
+        &server,
+        Command::ReplyComment {
+            node: node.clone(),
+            comment,
+            text: "and name it".into(),
+        },
+    );
     let send_back = Command::DecideReview {
         node: node.clone(),
         verdict: Verdict::SentBack,
         note: Some("try again".into()),
+        end: None,
+        comments: None,
     };
     run(&server, send_back.clone());
     turns(&server, &node, 2);
     let sent = &messages(&server, &node)[2].1;
     assert!(sent.contains("try again") && sent.contains("f:1") && sent.contains("why one?"));
+    assert!(sent.contains("and name it"), "{sent}");
     assert_eq!(
         detail(&server, &node).review.unwrap().verdict,
         Some(Verdict::SentBack)
@@ -549,6 +563,8 @@ fn a_reviewer_that_submits_nothing_or_nonsense_leaves_the_plain_diff() {
             node: node.clone(),
             verdict: Verdict::Accepted,
             note: None,
+            end: None,
+            comments: None,
         },
     );
     assert!(server.replica().asks().is_empty());
@@ -556,10 +572,51 @@ fn a_reviewer_that_submits_nothing_or_nonsense_leaves_the_plain_diff() {
     assert_eq!(fail(&server, open), ErrorCode::Invalid, "all accepted");
 }
 
+fn reply(spec: &SessionSpec, comment: &CommentId, text: &str) -> Result<Value, String> {
+    let args = json!({"comment": comment.as_str(), "text": text});
+    mcp(spec, Some("reply_comment"), args)
+}
+
+#[test]
+fn an_agent_replies_only_to_comments_it_was_sent() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let node = agent(&server, &w.work, None);
+    wait_status(&server, &node, AgentStatus::Idle);
+    let other = agent(&server, &w.work, None);
+    wait_status(&server, &other, AgentStatus::Idle);
+    run(&server, comment(&node, "kept", None));
+    run(&server, comment(&node, "sent", Some(other.clone())));
+    turns(&server, &other, 1);
+    let comments = detail(&server, &node).comments;
+    let (kept, sent) = (&comments[0].id, &comments[1].id);
+    let specs = harness.specs.lock().unwrap().clone();
+    let [mine, theirs] = &specs[..] else {
+        panic!("two sessions");
+    };
+    for (spec, id, text) in [
+        (mine, sent, "not mine"),
+        (theirs, kept, "not sent"),
+        (theirs, &CommentId::new("nothing"), "no such"),
+        (theirs, sent, "  "),
+    ] {
+        assert!(reply(spec, id, text).is_err(), "{text}");
+    }
+    assert!(
+        detail(&server, &node)
+            .comments
+            .iter()
+            .all(|c| c.replies.is_empty())
+    );
+    reply(theirs, sent, "yes").unwrap();
+    assert_eq!(detail(&server, &node).comments[1].replies[0].text, "yes");
+    assert_eq!(messages(&server, &other).len(), 2, "a reply starts no turn");
+}
+
 #[test]
 fn comments_reach_the_agent_and_get_its_answer() {
     let w = world();
-    let (server, _) = w.open(vec![vec![say("because")]]);
+    let (server, harness) = w.open(vec![vec![say("done")]]);
     let plan = add(
         &server,
         None,
@@ -585,9 +642,28 @@ fn comments_reach_the_agent_and_get_its_answer() {
         },
     );
     turns(&server, &node, 1);
-    assert!(messages(&server, &node)[0].1.contains("why?"));
     let comment = detail(&server, &plan).comments.remove(0);
-    assert_eq!(comment.replies[0].text, "because");
+    let asked = &messages(&server, &node)[0].1;
+    assert!(
+        asked.contains("why?") && asked.contains("reply_comment"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains(&format!("[comment {}]", comment.id)),
+        "{asked}"
+    );
+    assert!(
+        comment.replies.is_empty(),
+        "chat is not copied into the thread"
+    );
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    reply(&spec, &comment.id, "because").unwrap();
+    let answered = detail(&server, &plan).comments.remove(0);
+    assert_eq!(answered.replies[0].text, "because");
+    assert_eq!(
+        answered.replies[0].author,
+        Actor::Agent { node: node.clone() }
+    );
     run(
         &server,
         Command::ReplyComment {
@@ -597,7 +673,13 @@ fn comments_reach_the_agent_and_get_its_answer() {
         },
     );
     turns(&server, &node, 2);
-    assert_eq!(detail(&server, &plan).comments[0].replies.len(), 3);
+    assert_eq!(detail(&server, &plan).comments[0].replies.len(), 2);
+    let said = messages(&server, &node);
+    let followed = &said.iter().rfind(|m| m.0 == Role::User).unwrap().1;
+    assert!(
+        followed.contains(&format!("Reply on [comment {}]", comment.id)),
+        "{followed}"
+    );
     run(
         &server,
         Command::ResolveComment {
@@ -723,6 +805,107 @@ fn agents_write_only_below_their_own_node() {
     until("the token to go", || {
         call("read_tree", json!({})).is_err().then_some(())
     });
+}
+
+#[test]
+fn agents_publish_pages_under_their_node() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let other = note(&server, None, "private");
+    let node = agent(&server, &w.work, None);
+    wait_status(&server, &node, AgentStatus::Idle);
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    let call = |tool: &str, args: Value| mcp(&spec, Some(tool), args);
+    let made = |reply: Value| {
+        let text = reply.as_str().unwrap().to_owned();
+        NodeId::new(text.split(": ").nth(1).unwrap())
+    };
+    let kind = |id: &NodeId| server.replica().node(id).unwrap().kind.clone();
+    let content = |id: &NodeId| detail(&server, id).note.unwrap();
+    let mime = |id: &NodeId| match kind(id) {
+        NodeKind::Artifact { mime, .. } => mime,
+        other => panic!("{other:?}"),
+    };
+
+    // The mime comes from the content, the path or the caller.
+    let page = "<!DOCTYPE html><title>t</title>";
+    let inline = made(call("add_artifact", json!({"title": "p", "content": page})).unwrap());
+    assert_eq!(mime(&inline), "text/html");
+    assert!(kind(&inline).is_page());
+    let plain = made(call("add_artifact", json!({"title": "n", "content": "# hi"})).unwrap());
+    assert_eq!(mime(&plain), "text/markdown");
+    assert!(!kind(&plain).is_page());
+
+    std::fs::write(w.work.join("report.html"), "<p>from a file</p>").unwrap();
+    let from_file =
+        made(call("add_artifact", json!({"title": "r", "path": "report.html"})).unwrap());
+    assert_eq!(mime(&from_file), "text/html");
+    assert_eq!(content(&from_file).markdown, "<p>from a file</p>");
+
+    // Under a note of its own.
+    let group = made(call("add_node", json!({"kind": "note", "title": "Pages"})).unwrap());
+    let nested = made(
+        call(
+            "add_artifact",
+            json!({"title": "c", "content": page, "parent": group.as_str()}),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        server.replica().node(&nested).unwrap().parent.as_ref(),
+        Some(&group)
+    );
+
+    call(
+        "update_artifact",
+        json!({"node": inline.as_str(), "title": "p2", "content": "<p>two</p>"}),
+    )
+    .unwrap();
+    assert_eq!(content(&inline).markdown, "<p>two</p>");
+    assert_eq!(content(&inline).revision, 2);
+    assert_eq!(server.replica().node(&inline).unwrap().title, "p2");
+    assert_eq!(mime(&inline), "text/html");
+    let tree = call("read_tree", json!({})).unwrap();
+    assert!(tree.as_str().unwrap().contains("p2 [artifact text/html]"));
+
+    let big = "x".repeat((2 << 20) + 1);
+    std::fs::write(w.work.join("big.txt"), &big).unwrap();
+    let before = server.replica().snapshot([]);
+    for (tool, args) in [
+        // Outside the working and temp directories.
+        ("add_artifact", json!({"title": "x", "path": "/etc/hosts"})),
+        (
+            "add_artifact",
+            json!({"title": "x", "path": "missing.html"}),
+        ),
+        ("add_artifact", json!({"title": "x", "path": "big.txt"})),
+        ("add_artifact", json!({"title": "x", "content": big})),
+        ("add_artifact", json!({"title": "x"})),
+        (
+            "add_artifact",
+            json!({"title": "x", "content": "a", "path": "report.html"}),
+        ),
+        (
+            "add_artifact",
+            json!({"title": "x", "content": "a", "parent": other.as_str()}),
+        ),
+        (
+            "add_artifact",
+            json!({"title": "x", "content": "a", "parent": inline.as_str()}),
+        ),
+        (
+            "update_artifact",
+            json!({"node": group.as_str(), "content": "a"}),
+        ),
+        (
+            "update_artifact",
+            json!({"node": other.as_str(), "content": "a"}),
+        ),
+    ] {
+        let said = call(tool, args);
+        assert!(said.is_err(), "{tool}: {said:?}");
+    }
+    assert_eq!(server.replica().snapshot([]), before);
 }
 
 #[test]
@@ -941,4 +1124,233 @@ fn archiving_stops_the_agents_inside_and_restoring_allows_prompts_again() {
     run(&server, archive(false));
     assert_eq!(server.replica().live().count(), 1);
     prompt(&server, &node, "more");
+}
+
+/// A line comment on `f`, sent now if `to` is given.
+fn comment(node: &NodeId, text: &str, to: Option<NodeId>) -> Command {
+    Command::AddComment {
+        node: node.clone(),
+        anchor: Anchor::Line {
+            path: "f".into(),
+            line: 1,
+            quote: "1".into(),
+            side: Some(DiffSide::New),
+            end: None,
+        },
+        text: text.into(),
+        to,
+    }
+}
+
+fn accept(node: &NodeId, end: Option<String>, comments: Option<Vec<CommentId>>) -> Command {
+    Command::DecideReview {
+        node: node.clone(),
+        verdict: Verdict::Accepted,
+        note: None,
+        end,
+        comments,
+    }
+}
+
+fn changes(server: &Server, node: &NodeId) -> Changes {
+    until("the changes", || detail(server, node).changes)
+}
+
+fn review_asks(server: &Server) -> usize {
+    let asks = server.replica().asks().to_vec();
+    let reviews = asks.iter();
+    reviews
+        .filter(|a| matches!(a.kind, AskKind::Review { .. }))
+        .count()
+}
+
+#[test]
+fn the_changes_are_everything_since_the_last_accept() {
+    let w = world();
+    std::fs::write(w.work.join("f"), "0\n").unwrap();
+    let (server, _) = w.open(vec![
+        vec![write("f", "1\n")],
+        vec![write("g", "2\n")],
+        vec![write("h", "3\n")],
+    ]);
+    let node = agent(&server, &w.work, Some("one"));
+    turns(&server, &node, 1);
+    prompt(&server, &node, "two");
+    turns(&server, &node, 2);
+    let paths = |c: &Changes| c.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+    let both = changes(&server, &node);
+    assert_eq!(paths(&both), ["f", "g"]);
+    assert!(both.files.iter().all(|f| f.hash.len() == 16));
+
+    let stale = accept(&node, Some("something older".into()), None);
+    assert_eq!(fail(&server, stale), ErrorCode::Conflict);
+    run(&server, accept(&node, Some(both.end.clone()), None));
+    prompt(&server, &node, "three");
+    turns(&server, &node, 3);
+    assert_eq!(paths(&changes(&server, &node)), ["h"]);
+}
+
+#[test]
+fn asking_about_a_line_leaves_the_change_in_review() {
+    let w = world();
+    let (server, harness) = w.open(vec![vec![write("f", "1\n")], vec![say("done")]]);
+    let node = agent(&server, &w.work, Some("go"));
+    turns(&server, &node, 1);
+    assert_eq!(review_asks(&server), 1);
+    run(&server, comment(&node, "why?", Some(node.clone())));
+    assert_eq!(review_asks(&server), 1, "still ready while it answers");
+    turns(&server, &node, 2);
+    wait_status(&server, &node, AgentStatus::Idle);
+    assert_eq!(review_asks(&server), 1);
+    let asked = &messages(&server, &node)[1].1;
+    assert!(
+        asked.contains("do not edit") && asked.contains("f:1"),
+        "{asked}"
+    );
+    let answered = detail(&server, &node).comments.remove(0);
+    assert!(answered.sent && answered.replies.is_empty());
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    reply(&spec, &answered.id, "because").unwrap();
+    let replies = detail(&server, &node).comments.remove(0).replies;
+    assert_eq!(replies[0].text, "because");
+    assert_eq!(review_asks(&server), 1);
+
+    // A reply in the thread does not take it out of review either.
+    run(
+        &server,
+        Command::ReplyComment {
+            node: node.clone(),
+            comment: answered.id,
+            text: "ok".into(),
+        },
+    );
+    assert_eq!(review_asks(&server), 1);
+}
+
+#[test]
+fn a_question_asked_while_busy_waits_its_turn() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![write("f", "1\n"), permission()]]);
+    let node = agent(&server, &w.work, Some("go"));
+    let open = ask(&server, &node);
+    run(&server, comment(&node, "why?", Some(node.clone())));
+    assert_eq!(status(&server, &node), AgentStatus::Waiting);
+    run(
+        &server,
+        Command::Answer {
+            ask: open.id,
+            answer: Answer::Option { id: "allow".into() },
+        },
+    );
+    let done = turns(&server, &node, 2);
+    assert!(done[1].prompt.contains("why?"));
+}
+
+#[test]
+fn accepting_sends_or_drops_the_unsent_comments() {
+    let w = world();
+    let (server, _) = w.open(vec![
+        vec![write("f", "1\n")],
+        vec![write("f", "1\nmore\n")],
+        vec![say("done")],
+    ]);
+    let node = agent(&server, &w.work, Some("go"));
+    turns(&server, &node, 1);
+    run(&server, comment(&node, "drop me", None));
+    run(&server, accept(&node, None, Some(Vec::new())));
+    let dropped = detail(&server, &node).comments.remove(0);
+    assert!(dropped.resolved && !dropped.sent);
+    assert_eq!(messages(&server, &node).len(), 1, "nothing was sent");
+
+    prompt(&server, &node, "again");
+    turns(&server, &node, 2);
+    run(&server, comment(&node, "send me", None));
+    let id = detail(&server, &node).comments.remove(1).id;
+    run(&server, accept(&node, None, Some(vec![id])));
+    turns(&server, &node, 3);
+    assert!(detail(&server, &node).comments[1].sent);
+    let said = messages(&server, &node);
+    let follow_up = &said.iter().rfind(|m| m.0 == Role::User).unwrap().1;
+    assert!(follow_up.contains("I accepted") && follow_up.contains("send me"));
+    assert!(!follow_up.contains("drop me"));
+}
+
+#[test]
+fn viewed_marks_and_changes_survive_a_restart() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![write("f", "1\n")]]);
+    let node = agent(&server, &w.work, Some("go"));
+    turns(&server, &node, 1);
+    let hash = changes(&server, &node).files[0].hash.clone();
+    let mark = |hash: Option<String>| Command::SetViewed {
+        node: node.clone(),
+        path: "f".into(),
+        hash,
+    };
+    run(&server, mark(Some(hash.clone())));
+    run(&server, comment(&node, "sent", Some(node.clone())));
+    turns(&server, &node, 2);
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    let after = detail(&server, &node);
+    assert_eq!(after.viewed[0].hash, hash);
+    assert_eq!(after.changes.unwrap().files[0].path, "f");
+    assert!(after.comments[0].sent);
+    run(&server, mark(None));
+    assert!(detail(&server, &node).viewed.is_empty());
+}
+
+#[test]
+fn a_changed_file_can_be_read_whole_and_no_other() {
+    let w = world();
+    std::fs::write(w.work.join("untouched"), "secret\n").unwrap();
+    let (server, _) = w.open(vec![vec![write("f", "1\n2\n3\n")]]);
+    let net = server.start_net().unwrap();
+    let node = agent(&server, &w.work, Some("go"));
+    turns(&server, &node, 1);
+    let end = changes(&server, &node).end;
+    let mut client = Client::connect(&net, None);
+    client.snapshot();
+    let ask = |client: &mut Client, path: &str| {
+        client.send(ClientFrame::File {
+            node: node.clone(),
+            path: path.into(),
+        })
+    };
+    // Refused without an answer, so the next one answered is the second.
+    ask(&mut client, "untouched");
+    ask(&mut client, "f");
+    let (path, at, lines) = client.find(|f| match f {
+        ServerFrame::File {
+            path, end, lines, ..
+        } => Some((path, end, lines)),
+        _ => None,
+    });
+    assert_eq!((path.as_str(), at), ("f", end));
+    assert_eq!(lines, ["1", "2", "3"]);
+}
+
+#[test]
+fn a_database_from_before_marks_sent_comments_as_sent() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![write("f", "1\n")]]);
+    let node = agent(&server, &w.work, Some("go"));
+    turns(&server, &node, 1);
+    run(&server, comment(&node, "old", Some(node.clone())));
+    turns(&server, &node, 2);
+    server.shutdown();
+    // As an older server left it: delivered, with no `sent` in the JSON.
+    let db = rusqlite::Connection::open(w.data().join("lim.db")).unwrap();
+    db.execute_batch(
+        "UPDATE comments SET json = json_remove(json, '$.sent');
+         DROP TABLE changes; DROP TABLE viewed;",
+    )
+    .unwrap();
+    drop(db);
+    let (server, _) = w.open(Vec::new());
+    assert!(detail(&server, &node).comments[0].sent);
+    // The changes are worked out again when the review is opened.
+    assert!(detail(&server, &node).changes.is_none());
+    run(&server, Command::OpenReview { node: node.clone() });
+    assert_eq!(changes(&server, &node).files[0].path, "f");
 }

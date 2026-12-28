@@ -121,7 +121,10 @@ pub(crate) fn content_node(event: &Event) -> Option<&NodeId> {
         | Event::TurnStarted { node, .. }
         | Event::TurnFinished { node, .. }
         | Event::ReviewChanged { node, .. }
-        | Event::ReviewDecided { node, .. } => Some(node),
+        | Event::ReviewDecided { node, .. }
+        | Event::ChangesChanged { node, .. }
+        | Event::FileViewed { node, .. }
+        | Event::CommentDelivered { node, .. } => Some(node),
         Event::CommentAdded { comment } => Some(&comment.node),
         _ => None,
     }

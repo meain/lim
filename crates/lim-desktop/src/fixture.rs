@@ -161,7 +161,12 @@ impl Fixture {
                     self.user_said(node, said),
                 ]
             }
-            Command::DecideReview { node, verdict, .. } => {
+            Command::DecideReview {
+                node,
+                verdict,
+                comments,
+                ..
+            } => {
                 let status = match verdict {
                     Verdict::Accepted => AgentStatus::Idle,
                     Verdict::SentBack => AgentStatus::Running,
@@ -175,6 +180,16 @@ impl Fixture {
                     answer: None,
                     by: Actor::User,
                 }));
+                let unsent = replica.content(&node).map_or(&[][..], |c| c.comments());
+                for c in unsent.iter().filter(|c| !c.sent && !c.resolved) {
+                    let chosen = comments.as_ref().is_none_or(|ids| ids.contains(&c.id));
+                    let (node, comment) = (node.clone(), c.id.clone());
+                    if chosen && (verdict == Verdict::SentBack || comments.is_some()) {
+                        events.push(Event::CommentDelivered { node, comment });
+                    } else if verdict == Verdict::Accepted && comments.is_some() {
+                        events.push(Event::CommentResolved { node, comment });
+                    }
+                }
                 events.push(Event::AgentStatusChanged { node, status });
                 events
             }
@@ -194,6 +209,7 @@ impl Fixture {
                     at: now(),
                     replies: Vec::new(),
                     resolved: false,
+                    sent: to.is_some(),
                 };
                 let mut events = vec![Event::CommentAdded { comment }];
                 events.extend(to.map(|agent| {
@@ -248,6 +264,9 @@ impl Fixture {
                 node,
                 status: AgentStatus::Running,
             }],
+            Command::SetViewed { node, path, hash } => {
+                vec![Event::FileViewed { node, path, hash }]
+            }
             Command::ResolveComment { node, comment } => {
                 vec![Event::CommentResolved { node, comment }]
             }
@@ -384,6 +403,7 @@ impl Fixture {
         }
         events.extend(plan(ago(30)));
         events.push(widget(ago(5)));
+        events.extend(page(ago(2)));
         events.extend(review(ago(25)));
         events.extend(asks(ago));
         events
@@ -632,6 +652,34 @@ fn widget(at: Timestamp) -> Event {
     }
 }
 
+/// An HTML page the chat's agent published.
+fn page(at: Timestamp) -> [Event; 2] {
+    let added = Event::NodeAdded {
+        node: Node {
+            id: "report".into(),
+            parent: Some("a1".into()),
+            title: "Burst report".into(),
+            kind: NodeKind::Artifact {
+                blob: String::new(),
+                mime: "text/html".into(),
+            },
+            created_at: at,
+            pinned: false,
+            archived: false,
+        },
+        index: None,
+    };
+    let content = Event::NoteRevised {
+        node: "report".into(),
+        note: NoteDoc {
+            revision: 1,
+            markdown: include_str!("fixture/page.html").into(),
+        },
+        by: Actor::Agent { node: "a1".into() },
+    };
+    [added, content]
+}
+
 const PLAN_TITLE: &str = "Invite rate limiting";
 
 /// One markdown block per entry, so that comments can be anchored to it.
@@ -668,6 +716,7 @@ fn plan(at: Timestamp) -> Vec<Event> {
             at,
         }],
         resolved: false,
+        sent: true,
     };
     vec![
         Event::NoteRevised {
@@ -784,11 +833,15 @@ fn lines(code: &[(char, &str)]) -> Vec<DiffLine> {
         .collect()
 }
 
+/// The file each example is about.
+const FILES: [&str; 3] = ["telemetry.go", "client.go", "main.go"];
+
 fn changed(example: usize) -> Vec<FileDiff> {
     vec![FileDiff {
-        path: "telemetry.go".into(),
+        path: FILES[example].into(),
         old_path: None,
         change: FileChange::Modified,
+        hash: format!("example-{example}"),
         hunks: vec![Hunk {
             old_start: 1,
             new_start: 1,
@@ -855,6 +908,13 @@ fn review(at: Timestamp) -> Vec<Event> {
             })
             .collect(),
     };
+    events.push(Event::ChangesChanged {
+        node: node.clone(),
+        changes: Changes {
+            end: "fixture".into(),
+            files: (0..FILES.len()).flat_map(changed).collect(),
+        },
+    });
     events.push(Event::ReviewChanged {
         node,
         progress: ReviewProgress::Ready { doc: Box::new(doc) },

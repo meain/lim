@@ -120,6 +120,33 @@ fn outer_ignores(work: &Path) -> String {
     rules
 }
 
+/// A file of a snapshot as text; `None` if it is binary or too large to show.
+pub(crate) fn file(
+    inner: &Inner,
+    cwd: &Path,
+    tree: &str,
+    path: &str,
+) -> Result<Option<Vec<String>>, String> {
+    const MOST: usize = 2 << 20;
+    let (repo, lock) = repo(inner, cwd);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let object = format!("{tree}:{path}");
+    let size = repo.git(&["cat-file", "-s", &object])?;
+    let size: usize = String::from_utf8_lossy(&size)
+        .trim()
+        .parse()
+        .map_err(|e| format!("{path}: {e}"))?;
+    if size > MOST {
+        return Ok(None);
+    }
+    let bytes = repo.git(&["cat-file", "blob", &object])?;
+    if bytes.contains(&0) {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(Some(text.lines().map(str::to_owned).collect()))
+}
+
 /// Records the directory as it is now and returns the tree's hash.
 pub(crate) fn snapshot(inner: &Inner, cwd: &Path) -> Result<String, String> {
     let home = config::expand("~");
@@ -157,7 +184,20 @@ pub(crate) fn diff(
     let mut args = common.to_vec();
     args.extend(["-p", "--no-color", from, to]);
     let patch = repo.git(&args)?;
-    Ok(parse(&names, &String::from_utf8_lossy(&patch)))
+    let mut files = parse(&names, &String::from_utf8_lossy(&patch));
+    for file in &mut files {
+        // A binary file shows no lines, so only the snapshot tells versions apart.
+        let shown = if file.hunks.is_empty() {
+            to.to_owned()
+        } else {
+            serde_json::to_string(&file.hunks).map_err(|e| e.to_string())?
+        };
+        let mut digest = Sha256::new();
+        digest.update(format!("{:?}\0{}\0", file.change, file.path));
+        digest.update(shown);
+        file.hash = hex(&digest.finalize())[..16].to_owned();
+    }
+    Ok(files)
 }
 
 fn parse(names: &[u8], patch: &str) -> Vec<FileDiff> {
@@ -188,6 +228,7 @@ fn parse(names: &[u8], patch: &str) -> Vec<FileDiff> {
             old_path,
             change,
             hunks,
+            hash: String::new(),
         });
     }
     files

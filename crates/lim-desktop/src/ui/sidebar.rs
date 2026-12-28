@@ -362,11 +362,13 @@ impl App {
                             .when(done, |d| d.line_through().text_color(p.ink3))
                             .child(n.title.clone()),
                     )
-                    .when(cur && self.view.details, |d| {
+                    .when(n.kind.is_page() || (cur && self.view.details), |d| {
                         d.child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(p.ink2)
+                                // The row's buttons take its place.
+                                .group_hover("row", |s| s.invisible())
                                 .child(age(n.created_at)),
                         )
                     })

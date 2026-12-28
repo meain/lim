@@ -30,6 +30,12 @@ pub enum ClientFrame {
     Unsubscribe {
         node: NodeId,
     },
+    /// A changed file as it is in the node's [`crate::Changes`], to show the
+    /// lines a diff leaves out. Answered by [`ServerFrame::File`].
+    File {
+        node: NodeId,
+        path: String,
+    },
     /// Older transcript items.
     Page {
         node: NodeId,
@@ -65,6 +71,13 @@ pub enum ServerFrame {
         node: NodeId,
         items: Vec<Item>,
         more_before: bool,
+    },
+    File {
+        node: NodeId,
+        path: String,
+        /// The snapshot the lines are from.
+        end: String,
+        lines: Vec<String>,
     },
     Done {
         command: CommandId,

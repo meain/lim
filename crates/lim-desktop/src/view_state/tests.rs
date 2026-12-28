@@ -112,8 +112,8 @@ fn a_change_is_sent_back_with_a_note_and_line_comments() {
     let Some(Writing::Line { line, ref path, .. }) = s.view.writing else {
         panic!("{:?}", s.view.writing);
     };
-    assert_eq!((path.as_str(), line), ("telemetry.go", 2));
-    let effects = s.view.add_comment("keep the flush", &s.replica);
+    assert_eq!((path.as_str(), line), ("main.go", 2));
+    let effects = s.view.add_comment("keep the flush", false, &s.replica);
     s.run(effects);
     assert!(matches!(
         s.sent.last(),
@@ -137,7 +137,7 @@ fn collapse_parent_and_expand() {
     assert_eq!(s.focused(), "ship");
     let rows = s.view.visible(&s.replica).len();
     s.press("h");
-    assert_eq!(s.view.visible(&s.replica).len(), rows - 5);
+    assert_eq!(s.view.visible(&s.replica).len(), rows - 6);
     s.press("l");
     assert_eq!(s.view.visible(&s.replica).len(), rows);
     // h on a leaf goes to its parent.
@@ -254,13 +254,58 @@ fn starting_an_agent_asks_harness_directory_and_message() {
     else {
         panic!("{:?}", s.sent);
     };
-    // Beside the agent the cursor was on, not under it.
-    assert_eq!(parent, &Some("ship".into()));
+    // Inside the agent the cursor was on.
+    assert_eq!(parent, &Some("a1".into()));
     assert_eq!(
         (agent.harness.as_str(), agent.cwd.as_str()),
         ("opencode", "/tmp/work")
     );
     assert_eq!(agent.prompt.as_deref(), Some("Fix the build"));
+}
+
+#[test]
+fn agents_hold_nodes_made_or_moved_by_hand() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+
+    // A new note goes inside the agent, and comments on it go to that agent,
+    // not to a sub-agent beside the note.
+    s.view.put_cursor(&"a1".into(), &s.replica);
+    s.press("space c n");
+    s.enter("Findings");
+    let note = s.node("Findings").id.clone();
+    assert_eq!(s.node("Findings").parent, Some("a1".into()));
+    s.view.act = None;
+
+    // "Move to..." offers agents.
+    s.view.put_cursor(&"a2".into(), &s.replica);
+    s.press("space m");
+    s.enter("Add limiter");
+    assert_eq!(
+        s.replica.node(&"a2".into()).unwrap().parent,
+        Some("a1".into())
+    );
+    assert_eq!(
+        ViewState::comment_target(&s.replica, &note),
+        Some("a1".into())
+    );
+
+    // So does dropping a row on one.
+    let effects = s
+        .view
+        .drop_node("a3".into(), &"a2".into(), Place::Inside, &s.replica);
+    s.run(effects);
+    assert_eq!(
+        s.replica.node(&"a3".into()).unwrap().parent,
+        Some("a2".into())
+    );
+
+    // But not into its own subtree.
+    let effects = s
+        .view
+        .drop_node("a1".into(), &"a3".into(), Place::Inside, &s.replica);
+    assert!(effects.is_empty());
 }
 
 #[test]
@@ -331,7 +376,7 @@ fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
             block: 1
         })
     );
-    let effects = s.view.add_comment("shorter window?", &s.replica);
+    let effects = s.view.add_comment("shorter window?", false, &s.replica);
     s.run(effects);
     let comments = s.replica.content(&"plan".into()).unwrap().comments();
     assert_eq!(comments.len(), 2);
@@ -416,27 +461,6 @@ fn removed_nodes_leave_their_columns() {
 }
 
 #[test]
-fn diff_lines_are_numbered() {
-    let file = FileDiff {
-        path: "a".into(),
-        old_path: None,
-        change: FileChange::Modified,
-        hunks: vec![Hunk {
-            old_start: 10,
-            new_start: 20,
-            lines: [LineKind::Context, LineKind::Remove, LineKind::Add]
-                .map(|kind| DiffLine {
-                    kind,
-                    text: String::new(),
-                })
-                .into(),
-        }],
-    };
-    let numbers: Vec<_> = code_lines([&file]).iter().map(|l| l.line).collect();
-    assert_eq!(numbers, [20, 11, 21]);
-}
-
-#[test]
 fn a_long_directory_keeps_its_end() {
     use super::short_path;
     assert_eq!(short_path("/home/a/src/lim", "/home/a"), "~/src/lim");
@@ -494,4 +518,347 @@ fn a_dropped_row_goes_above_below_or_inside() {
         &s.replica,
     );
     assert!(effects.is_empty());
+}
+
+/// The review of the fixture's agent, on its changes tab.
+fn reviewing() -> Sim {
+    let mut s = Sim::new();
+    s.view.act = Some(2);
+    s.press("2");
+    s
+}
+
+/// The path and new line number under the diff cursor.
+fn here(s: &Sim) -> (String, Option<u32>) {
+    let col = col("a7", View::Review);
+    let doc = s.view.doc(&s.replica, &col);
+    let stop = doc.resolve(s.view.state(&col).at.as_ref());
+    let path = doc.files[doc.file_at(stop).unwrap()].path.clone();
+    (path, doc.line_at(stop).and_then(|l| l.new))
+}
+
+fn apply(s: &mut Sim, event: Event) {
+    let envelope = s.fixture.stamp(event);
+    s.replica.apply(&envelope);
+}
+
+/// One modified file with a change at line 10 and another at line 30, out of 40.
+fn two_hunks(end: &str) -> Event {
+    let line = |kind, text: &str| DiffLine {
+        kind,
+        text: text.into(),
+    };
+    let hunk = |at: u32, new: &str| Hunk {
+        old_start: at - 3,
+        new_start: at - 3,
+        lines: (at - 3..at)
+            .map(|n| line(LineKind::Context, &format!("line {n}")))
+            .chain([
+                line(LineKind::Remove, "let limit = 100;"),
+                line(LineKind::Add, new),
+            ])
+            .chain((at + 1..at + 4).map(|n| line(LineKind::Context, &format!("line {n}"))))
+            .collect(),
+    };
+    Event::ChangesChanged {
+        node: "a7".into(),
+        changes: Changes {
+            end: end.into(),
+            files: vec![FileDiff {
+                path: "limit.rs".into(),
+                old_path: None,
+                change: FileChange::Modified,
+                hunks: vec![hunk(10, "let limit = 20;"), hunk(30, "let limit = 5;")],
+                hash: end.into(),
+            }],
+        },
+    }
+}
+
+#[test]
+fn the_diff_is_one_document_moved_through_by_change_file_and_step() {
+    let mut s = reviewing();
+    // Steps in the walkthrough's order.
+    assert_eq!(here(&s), ("main.go".into(), Some(1)));
+    s.press("J");
+    assert_eq!(here(&s).0, "telemetry.go");
+    s.press("J");
+    assert_eq!(here(&s).0, "client.go");
+    s.press("J");
+    assert_eq!(here(&s).0, "client.go", "there is no fourth file");
+    s.press("K");
+    assert_eq!(here(&s).0, "telemetry.go");
+    s.press(",");
+    assert_eq!(here(&s).0, "main.go");
+    s.press(".");
+    assert_eq!(here(&s).0, "telemetry.go");
+    s.press("g ]");
+    // The first change of main.go is at its first line, so this is the next.
+    assert_eq!(here(&s).0, "telemetry.go");
+    s.press("[");
+    assert_eq!(here(&s).0, "main.go");
+    s.press("G");
+    assert_eq!(here(&s).0, "client.go");
+}
+
+#[test]
+fn marking_a_file_viewed_folds_it_and_goes_to_the_next() {
+    let mut s = reviewing();
+    s.press("m");
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::SetViewed { path, hash: Some(_), .. }) if path == "main.go"
+    ));
+    assert_eq!(here(&s).0, "telemetry.go");
+    let doc = s.view.doc(&s.replica, &col("a7", View::Review));
+    assert!(doc.files[0].viewed && doc.files[0].folded);
+    // Its header can still be reached, unfolded and unmarked.
+    s.press("K");
+    assert_eq!(here(&s), ("main.go".into(), None));
+    s.press("z");
+    s.press("j");
+    assert_eq!(here(&s).0, "main.go");
+    s.press("m");
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::SetViewed { hash: None, .. })
+    ));
+}
+
+#[test]
+fn a_mark_lapses_when_the_file_changes() {
+    let mut s = reviewing();
+    apply(&mut s, two_hunks("one"));
+    s.press("m");
+    let col = col("a7", View::Review);
+    assert!(s.view.doc(&s.replica, &col).files[0].viewed);
+    apply(&mut s, two_hunks("two"));
+    assert!(!s.view.doc(&s.replica, &col).files[0].viewed);
+}
+
+#[test]
+fn a_selection_is_commented_as_a_range_and_can_be_asked_now() {
+    let mut s = reviewing();
+    s.press("j V k c");
+    let effects = s.view.add_comment("why both?", false, &s.replica);
+    s.run(effects);
+    let Some(Command::AddComment {
+        anchor: Anchor::Line {
+            line, end, quote, ..
+        },
+        to: None,
+        ..
+    }) = s.sent.last()
+    else {
+        panic!("{:?}", s.sent.last());
+    };
+    assert_eq!((*line, *end, quote.lines().count()), (1, Some(2), 2));
+    // The selection is gone, and the cursor finds the comment from either end.
+    assert!(s.view.state(&col("a7", View::Review)).mark.is_none());
+    assert!(s.view.comment_at_cursor(&s.replica).is_some());
+    s.press("j");
+    assert!(s.view.comment_at_cursor(&s.replica).is_some());
+    s.press("g }");
+    assert!(s.view.comment_at_cursor(&s.replica).is_some());
+
+    s.press("G a");
+    let effects = s.view.add_comment("why?", false, &s.replica);
+    s.run(effects);
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::AddComment { to: Some(to), .. }) if to.as_str() == "a7"
+    ));
+}
+
+#[test]
+fn escape_drops_a_selection_before_leaving_the_column() {
+    let mut s = reviewing();
+    s.press("V escape");
+    assert_eq!(s.view.act, Some(2));
+    s.press("escape");
+    assert_eq!(s.view.act, None);
+}
+
+#[test]
+fn send_back_sends_only_the_ticked_comments() {
+    let mut s = reviewing();
+    for text in ["keep", "nit"] {
+        s.press("c");
+        let effects = s.view.add_comment(text, false, &s.replica);
+        s.run(effects);
+        s.press("j");
+    }
+    s.press("x");
+    let overlay = s.view.overlay.as_mut().unwrap();
+    assert_eq!(overlay.items.len(), 2);
+    overlay.step(true);
+    overlay.tick();
+    s.enter("two things");
+    let Some(Command::DecideReview {
+        comments: Some(ids),
+        end: Some(end),
+        ..
+    }) = s.sent.last()
+    else {
+        panic!("{:?}", s.sent.last());
+    };
+    assert_eq!((ids.len(), end.as_str()), (1, "fixture"));
+    let left = diff::unsent(&s.replica, &"a7".into());
+    assert_eq!(left.iter().map(|c| &*c.text).collect::<Vec<_>>(), ["nit"]);
+}
+
+#[test]
+fn accepting_with_unsent_comments_asks_what_to_do_with_them() {
+    let mut s = reviewing();
+    s.press("c");
+    let effects = s.view.add_comment("later", false, &s.replica);
+    s.run(effects);
+    s.press("y");
+    let items = &s.view.overlay.as_ref().expect("asked").items;
+    assert_eq!(items.len(), 3);
+    s.view.overlay.as_mut().unwrap().step(true);
+    s.enter("");
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::DecideReview { verdict: Verdict::Accepted, comments: Some(c), .. })
+            if c.is_empty()
+    ));
+    assert!(diff::line_comments(&s.replica, &"a7".into()).is_empty());
+}
+
+#[test]
+fn changes_that_moved_are_not_accepted_unseen() {
+    let mut s = reviewing();
+    apply(&mut s, two_hunks("one"));
+    s.press("j");
+    apply(&mut s, two_hunks("two"));
+    let col = col("a7", View::Review);
+    assert!(s.view.moved_on(&col, &s.replica));
+    s.press("y");
+    assert!(
+        s.sent
+            .iter()
+            .all(|c| !matches!(c, Command::DecideReview { .. }))
+    );
+    assert!(s.toasts.last().unwrap().contains("moved"));
+    s.press("y");
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::DecideReview { end: Some(end), .. }) if end == "two"
+    ));
+}
+
+#[test]
+fn hidden_lines_open_once_the_file_is_read() {
+    let mut s = reviewing();
+    apply(&mut s, two_hunks("one"));
+    let col = col("a7", View::Review);
+    let gaps = |s: &Sim| {
+        let doc = s.view.doc(&s.replica, &col);
+        let rows = doc.rows.iter();
+        rows.filter_map(|r| match r {
+            diff::Row::Gap { hidden, .. } => Some(*hidden),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    // Above the first change, between the two, and whatever is below.
+    assert_eq!(gaps(&s), [Some(6), Some(13), None]);
+    s.press("] o");
+    let file: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
+    s.replica
+        .put_file(&"a7".into(), "limit.rs".into(), "one", file);
+    assert_eq!(gaps(&s), [Some(13), Some(7)]);
+    // The cursor stayed on the line it was on.
+    assert_eq!(here(&s), ("limit.rs".into(), None));
+}
+
+#[test]
+fn a_comment_on_a_line_that_changed_is_listed_as_outdated() {
+    let mut s = reviewing();
+    apply(&mut s, two_hunks("one"));
+    s.press("] j c");
+    let effects = s.view.add_comment("too low", false, &s.replica);
+    s.run(effects);
+    let col = col("a7", View::Review);
+    assert!(s.view.doc(&s.replica, &col).outdated.is_empty());
+    let Event::ChangesChanged { node, mut changes } = two_hunks("two") else {
+        unreachable!()
+    };
+    changes.files[0].hunks[0].lines[4].text = "let limit = 50;".into();
+    apply(&mut s, Event::ChangesChanged { node, changes });
+    let doc = s.view.doc(&s.replica, &col);
+    assert_eq!(doc.outdated.len(), 1);
+    // It can still be reached and resolved.
+    s.press("g k k k {");
+    s.press("v");
+    assert!(matches!(
+        s.sent.last(),
+        Some(Command::ResolveComment { .. })
+    ));
+}
+
+#[test]
+fn the_finder_jumps_to_a_file() {
+    let mut s = reviewing();
+    s.press("f");
+    s.enter("client");
+    assert_eq!(here(&s).0, "client.go");
+}
+
+#[test]
+fn a_diff_of_thousands_of_lines_is_whole() {
+    let mut s = reviewing();
+    let lines = (0..5_000)
+        .map(|n| DiffLine {
+            kind: LineKind::Add,
+            text: format!("line {n}"),
+        })
+        .collect();
+    apply(
+        &mut s,
+        Event::ChangesChanged {
+            node: "a7".into(),
+            changes: Changes {
+                end: "big".into(),
+                files: vec![FileDiff {
+                    path: "big.rs".into(),
+                    old_path: None,
+                    change: FileChange::Added,
+                    hunks: vec![Hunk {
+                        old_start: 0,
+                        new_start: 1,
+                        lines,
+                    }],
+                    hash: "big".into(),
+                }],
+            },
+        },
+    );
+    s.press("G");
+    assert_eq!(here(&s), ("big.rs".into(), Some(5_000)));
+}
+
+#[test]
+fn a_page_has_its_own_keys_and_reads_as_source_on_request() {
+    let mut s = Sim::new();
+    s.view.show("report".into());
+    let col = col("report", View::Main);
+    assert_eq!(column_kind(&s.replica, &col), ColumnKind::Page);
+    assert_eq!(s.view.ctx(&s.replica), Ctx::Page);
+
+    s.press("s");
+    assert!(s.view.state(&col).source);
+    s.press("s");
+    assert!(!s.view.state(&col).source);
+
+    let mut press = |key| s.view.press(key, &s.replica, &s.keymap).unwrap();
+    assert_eq!(press("r"), vec![Effect::ReloadPage(col.clone())]);
+    assert_eq!(press("b"), vec![Effect::OpenInBrowser(col.clone())]);
+    assert_eq!(press("G"), vec![Effect::ScrollEnd(true)]);
+    assert_eq!(press("j"), vec![Effect::Scroll(60.)]);
+
+    // There is no editor for a page.
+    s.press("e");
+    assert!(s.view.editing.is_none());
 }

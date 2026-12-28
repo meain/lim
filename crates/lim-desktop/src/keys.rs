@@ -13,6 +13,8 @@ pub enum Ctx {
     Note,
     Review,
     Widget,
+    /// A rendered HTML page, or its source.
+    Page,
     Dashboard,
 }
 
@@ -91,9 +93,13 @@ actions! {
     SiblingDown "sibling_down" ["J"] [Tree] "Move node down";
 
     Input "type" ["i"] [Chat] "Type a message";
-    Top "top" ["g"] [Chat, Note, Review] "To the start";
-    Bottom "bottom" ["G"] [Chat, Note, Review] "To the end";
-    Expand "expand" ["o"] [Chat] "Show tool details";
+    Top "top" ["g"] [Chat, Note, Review, Page] "To the start";
+    Bottom "bottom" ["G"] [Chat, Note, Review, Page] "To the end";
+    Expand "expand" ["o"] [Chat, Review] "Show tool details or hidden lines";
+
+    Source "source" ["s"] [Page] "Page or source";
+    Reload "reload" ["r"] [Page] "Reload the page";
+    Browser "browser" ["b"] [Page] "Open in the browser";
 
     EditNote "edit" ["e", "i"] [Note] "Edit markdown";
     Comment "comment" ["c"] [Note, Review] "Comment";
@@ -101,10 +107,21 @@ actions! {
     Resolve "resolve" ["v"] [Note, Review] "Resolve comment";
 
     Tab1 "behaviour" ["1"] [Review] "Behaviour tab";
-    Tab2 "walkthrough" ["2"] [Review] "Walkthrough tab";
+    Tab2 "changes" ["2"] [Review] "Changes tab";
     Tab3 "turns" ["3"] [Review] "Turns tab";
     PrevPage "previous_page" [","] [Review] "Previous step or turn";
     NextPage "next_page" ["."] [Review] "Next step or turn";
+    NextChange "next_change" ["]"] [Review] "Next change";
+    PrevChange "previous_change" ["["] [Review] "Previous change";
+    NextFile "next_file" ["J"] [Review] "Next file";
+    PrevFile "previous_file" ["K"] [Review] "Previous file";
+    NextComment "next_comment" ["}"] [Review] "Next comment";
+    PrevComment "previous_comment" ["{"] [Review] "Previous comment";
+    FindFile "find_file" ["f"] [Review] "Find a file";
+    Viewed "viewed" ["m"] [Review] "Mark file viewed, go to the next";
+    FoldFile "fold_file" ["z"] [Review] "Fold or unfold file";
+    Select "select_lines" ["V"] [Review] "Select lines";
+    AskNow "ask_now" ["a"] [Review] "Ask the agent about the line now";
 }
 
 impl Act {

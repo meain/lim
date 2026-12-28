@@ -9,8 +9,8 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget. Nests freely.
 - A "needs you" inbox pinned above the tree.
 - A horizontal strip of columns. Opening always appends at the far right; an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
-- Columns: agent chat, markdown note with margin comments that go to the agent, change review.
-- Review has three tabs: behaviour (before/after examples, unchanged, not sure), walkthrough (riskiest first), turns (per-turn diffs).
+- Columns: agent chat, markdown note with margin comments that go to the agent, change review with comments on lines, rendered HTML page.
+- Review has three tabs: behaviour (before/after examples, unchanged, not sure), changes (one scroll of everything since the last accept, riskiest first when a review is written), turns (per-turn diffs).
 - Leader key with which-key hints; everything keyboard driven.
 - Customisation: config, keys, themes, fonts. No plugins.
 - Desktop notifications, menu bar status, status line, agent widgets, pinned dashboard, quick notes, scheduled agents, agents starting agents, cost and context meters.
@@ -41,11 +41,14 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Process life:** the server is its own process, started by the desktop if absent, so agents survive closing the window. After a crash, running agents are marked interrupted and can be resumed.
 - **Outside the event log:** snapshot, node detail and transcript pages load the replica directly; stream chunks are unsequenced events (`Envelope.seq` is none).
 - **Server binary:** `lim-server` ships in the `lim-server` crate; `lim-server mcp` is the MCP shim. The desktop starts it if nothing is listening.
+- **Pages:** an artifact with mime `text/html`, or a `.html` file node; no node kind of its own. Agents publish with `add_artifact` and replace with `update_artifact` (a `NoteRevised`; the node's blob hash is not updated, and nothing reads it). The desktop draws one in a native web view (`wry`, macOS only; elsewhere it opens in the browser) and the phone in a `WebView`. Script runs; https is allowed, while http, sockets, frames, forms and navigation are refused. The native view covers anything GPUI draws, so it is hidden while a menu or overlay is open or its column is partly off screen.
 - **Columns** are identified by (node, view), so an agent's chat and its review can both be open.
 - **Harnesses:** ACP over stdio (`agent-client-protocol` crate) to `claude-agent-acp` and `opencode acp`. Capabilities are data; the UI never checks harness names. Adapter versions are pinned in the flake.
-- **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node".
+- **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node". Comments are answered only through `reply_comment`: prompts carry the comment's id, and an agent may reply only to comments sent to it. Nothing is read out of its chat messages.
 - **Per-turn diffs:** snapshot the working directory at turn start and end into a Lim-owned bare git dir (its own `GIT_DIR` and index, respecting ignores), never touching the user's repo or jj state. ACP diff content is only a hint, since it misses shell edits. Agents sharing a directory are labelled as such.
 - **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, task note and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
+- **Changes under review:** at the end of each turn the server records the diff from the last accept to the new snapshot (`ChangesChanged`), so reading it needs no model. Accept and send back name the snapshot the reader saw and fail if it moved on. Each file has a hash of its change; a viewed mark is stored on the server and lapses when the hash changes. Unchanged lines are read on demand (`File` frame), only for paths in the changes.
+- **Line comments:** anchored to path, side, line range and the quoted text; one whose text is gone is listed as outdated. A comment waits for the verdict. Asking now prompts the agent at once (queued if busy), tells it to answer without editing (an instruction, not enforced), and keeps the change up for review.
 
 ## Stages
 

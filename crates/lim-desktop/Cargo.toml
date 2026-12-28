@@ -28,3 +28,7 @@ gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 [features]
 # In-process input and screenshots (GPUI_KIT_DRIVER=socket:...), only for checking the UI.
 driver = ["gpui-kit/driver-in-release"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Draws HTML pages: a native view inside the window.
+wry = { version = "0.53", default-features = false, features = ["protocol"] }

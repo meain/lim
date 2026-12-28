@@ -1,6 +1,8 @@
 //! The one floating layer: a filtered list, a line or a few of text, or both.
 //! The palette, every "pick a node" and each step of starting an agent use it.
 
+use std::collections::HashSet;
+
 use lim_proto::{CommentId, NodeId};
 
 /// What has been chosen so far about an agent to start.
@@ -20,7 +22,10 @@ pub enum Kind {
     Help,
     Jump,
     Move(NodeId),
-    Title { task: bool, parent: Option<NodeId> },
+    Title {
+        task: bool,
+        parent: Option<NodeId>,
+    },
     Rename(NodeId),
     Delete(NodeId),
     Archived,
@@ -35,7 +40,11 @@ pub enum Kind {
     SetModel(NodeId),
     SetMode(NodeId),
     Reply(NodeId, CommentId),
-    SendBack(NodeId),
+    /// With the end of the changes it is about.
+    SendBack(NodeId, Option<String>),
+    /// Accept with comments still unsent: the changes' end and the comments.
+    Accept(NodeId, Option<String>, Vec<CommentId>),
+    FindFile(NodeId),
     Info,
 }
 
@@ -80,6 +89,8 @@ pub struct Overlay {
     /// Index into [`Overlay::filtered`].
     pub sel: usize,
     pub query: String,
+    /// Values of the items unticked, in a list of things to tick.
+    pub off: HashSet<String>,
 }
 
 impl Overlay {
@@ -91,6 +102,7 @@ impl Overlay {
             items: Vec::new(),
             sel: 0,
             query: String::new(),
+            off: HashSet::new(),
         }
     }
 
@@ -122,19 +134,23 @@ impl Overlay {
                 | ScheduleTitle(_)
                 | Cron(_)
                 | Reply(..)
-                | SendBack(_)
+                | SendBack(..)
         )
     }
 
     /// Several lines, with Shift-Enter for a new one.
     pub fn multiline(&self) -> bool {
         use Kind::*;
-        matches!(self.kind, QuickNote | Prompt(_) | Reply(..) | SendBack(_))
+        matches!(self.kind, QuickNote | Prompt(_) | Reply(..) | SendBack(..))
     }
 
     /// The items that match every word typed. A free-text field lists all its
     /// suggestions until it narrows them.
     pub fn filtered(&self) -> Vec<&Choice> {
+        // What is typed there is the note, not a filter.
+        if self.ticks() {
+            return self.items.iter().collect();
+        }
         let words: Vec<String> = self
             .query
             .to_lowercase()
@@ -153,6 +169,25 @@ impl Overlay {
         // What is named comes before what only mentions the words.
         found.sort_by_key(|c| !has_all(&c.label));
         found
+    }
+
+    /// Whether the items are ticked and unticked rather than picked.
+    pub fn ticks(&self) -> bool {
+        matches!(self.kind, Kind::SendBack(..))
+    }
+
+    /// Ticks or unticks the highlighted item.
+    pub fn tick(&mut self) {
+        let Some(value) = self.selected().map(|c| c.value.clone()) else {
+            return;
+        };
+        if !self.off.remove(&value) {
+            self.off.insert(value.clone());
+        }
+        let off = self.off.contains(&value);
+        if let Some(item) = self.items.iter_mut().find(|c| c.value == value) {
+            item.keys = if off { "\u{2610}" } else { "\u{2611}" }.into();
+        }
     }
 
     pub fn selected(&self) -> Option<&Choice> {

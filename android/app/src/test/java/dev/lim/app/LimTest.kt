@@ -21,6 +21,19 @@ class LimTest {
     }
 
     @Test
+    fun pagesAreToldApartAndGetTheirPolicyFirst() {
+        fun of(kind: String) = node(JSONObject("""{"id":"n","parent":null,"title":"n","kind":$kind}"""))
+        assertEquals(true, of("""{"type":"artifact","mime":"text/html","blob":""}""").isPage)
+        assertEquals(true, of("""{"type":"file","path":"/tmp/A.HTML"}""").isPage)
+        assertEquals(false, of("""{"type":"artifact","mime":"text/markdown","blob":""}""").isPage)
+        assertEquals(false, of("""{"type":"note"}""").isPage)
+        val page = withPolicy("<!DOCTYPE html><script>x()</script>")
+        assertEquals(true, page.startsWith("<!DOCTYPE html><meta http-equiv=\"Content-Security-Policy\""))
+        assertEquals(true, page.endsWith("<script>x()</script>"))
+        assertEquals(true, withPolicy("<p>hi</p>").startsWith("<meta "))
+    }
+
+    @Test
     fun blockOffsetsAreBytes() {
         val source = "# Né\n\ntwo\nlines\n\n- [x] done\n```\ncode\n```"
         val parsed = blocks(source)
@@ -71,5 +84,24 @@ class LimTest {
         assertEquals(listOf("Run?", "Which?", "Ready"), parsed.map { it.title })
         assertNull(parsed[0].detail)
         assertEquals("allow_once", parsed[0].options[0].kind)
+    }
+
+    @Test
+    fun diffLinesAreNumberedAndCommentsPlaced() {
+        val file = JSONObject(
+            """{"path":"a","hunks":[{"old_start":3,"new_start":3,"lines":[
+               {"kind":"context","text":"a"},{"kind":"remove","text":"b"},
+               {"kind":"add","text":"B"},{"kind":"add","text":"C"},{"kind":"context","text":"d"}]}]}""",
+        )
+        val lines = codeLines(file).single()
+        assertEquals(listOf(3, 4, 4, 5, 6), lines.map { it.number })
+        assertEquals(listOf("new", "old", "new", "new", "new"), lines.map { it.side })
+        fun anchor(line: Int, side: String, quote: String) =
+            JSONObject().put("type", "line").put("line", line).put("side", side).put("quote", quote)
+        assertEquals(1, placeOf(anchor(4, "old", "b"), lines))
+        assertEquals(2, placeOf(anchor(4, "new", "B"), lines))
+        // A range goes under its last line, over the other side's lines.
+        assertEquals(3, placeOf(anchor(3, "new", "a\nB\nC"), lines))
+        assertNull(placeOf(anchor(4, "new", "changed"), lines))
     }
 }

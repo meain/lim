@@ -169,6 +169,11 @@ impl App {
             ColumnKind::Review => self.review(&col, i, on, cx),
             ColumnKind::Chat => self.chat(&col, i, window, cx),
             ColumnKind::Widget => self.widget_column(&col, on, cx),
+            ColumnKind::Page if self.view.state(&col).source => {
+                self.pages.borrow_mut().hide(&col);
+                self.note(&col, on, cx)
+            }
+            ColumnKind::Page => self.page(&col, window, cx),
         };
 
         let name = SharedString::from(format!("{id}:{:?}", col.view));
@@ -208,7 +213,10 @@ impl App {
             _ if wide => column.w_full(),
             Some(width) => column.w(px(width)),
             None => {
-                let large = matches!(kind, ColumnKind::Note | ColumnKind::Review);
+                let large = matches!(
+                    kind,
+                    ColumnKind::Note | ColumnKind::Review | ColumnKind::Page
+                );
                 column = column.flex_basis(px(wanted_width(kind)));
                 column.style().flex_grow = Some(if large { 1.4 } else { 1. });
                 column
@@ -262,6 +270,28 @@ impl App {
             .font_weight(FontWeight::NORMAL)
             .when(!on, |d| {
                 d.invisible().group_hover("column", |s| s.visible())
+            })
+            .when(column_kind(replica!(self), col) == ColumnKind::Page, |d| {
+                let source = self.view.state(col).source;
+                let glyph = if source {
+                    IconName::Globe
+                } else {
+                    IconName::Code
+                };
+                let act = |name: &'static str, glyph, act: Act| {
+                    tool(name, glyph)
+                        .debug_selector(move || format!("{name}-{i}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            this.act_in(i, act, window, cx);
+                            cx.stop_propagation();
+                        }))
+                };
+                d.child(act("source", glyph, Act::Source))
+                    .when(!source, |d| {
+                        d.child(act("reload", IconName::RefreshCw, Act::Reload))
+                    })
+                    .child(act("browser", IconName::ExternalLink, Act::Browser))
             })
             .child(div().child(more).children(menu))
             .child(close)
@@ -402,7 +432,7 @@ impl App {
 /// What a column of this kind asks for.
 pub(super) fn wanted_width(kind: ColumnKind) -> f32 {
     match kind {
-        ColumnKind::Note | ColumnKind::Review => 560.,
+        ColumnKind::Note | ColumnKind::Review | ColumnKind::Page => 560.,
         _ => 440.,
     }
 }

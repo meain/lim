@@ -433,6 +433,7 @@ fn file_diff(diff: &acp::Diff) -> FileDiff {
         })
         .collect();
     FileDiff {
+        hash: String::new(),
         path: diff.path.to_string_lossy().into_owned(),
         old_path: None,
         change: if diff.old_text.is_none() {

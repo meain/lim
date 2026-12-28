@@ -6,12 +6,14 @@ mod column;
 mod menu;
 mod note;
 mod overlay;
+mod page;
 mod review;
 mod sidebar;
 mod widget;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -38,7 +40,7 @@ use crate::persist::Saved;
 use crate::scroll::{self, AxisLock};
 use crate::selection::Selection;
 use crate::theme::{self, Palette};
-use crate::view_state::{Col, Effect, View, ViewState, Writing, column_kind};
+use crate::view_state::{Col, ColumnKind, Effect, View, ViewState, Writing, column_kind};
 
 const WHICH_KEY_DELAY: Duration = Duration::from_millis(300);
 /// Quiet time after which a scroll counts as over.
@@ -98,6 +100,10 @@ pub struct App {
     /// the button of that menu does not open it again.
     dismissed: Option<(menu::Target, Point<Pixels>)>,
 
+    /// The web views of HTML columns.
+    pages: page::SharedPages,
+    page_events: page::PageSender,
+    _page_events: Task<()>,
     strip: ScrollHandle,
     /// Of each column of an overflowing strip.
     column_width: Option<f32>,
@@ -109,6 +115,10 @@ pub struct App {
     /// Sideways scroll of code blocks, made as they are first shown.
     code_scroll: RefCell<HashMap<String, ScrollHandle>>,
     scroll_lock: AxisLock,
+    /// The diff of each review column.
+    diffs: HashMap<Col, review::DiffView>,
+    /// The width each review column was last laid out at.
+    review_widths: Rc<RefCell<HashMap<Col, f32>>>,
     lists: HashMap<NodeId, chat::Transcript>,
     inputs: HashMap<NodeId, Entity<TextareaState>>,
     comment: Entity<InputState>,
@@ -151,12 +161,9 @@ impl App {
         let editor = cx.new(|cx| TextareaState::new(window, cx).rows(20));
         let mut subscriptions = vec![
             cx.subscribe_in(&comment, window, |this, input, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let text = input.read(cx).value();
-                    input.update(cx, |i, cx| i.set_value("", window, cx));
-                    let effects = this.view.add_comment(&text, replica!(this));
-                    window.focus(&this.focus, cx);
-                    this.run(effects, window, cx);
+                if let InputEvent::PressEnter { secondary, .. } = event {
+                    let _ = input;
+                    this.submit_comment(*secondary, window, cx);
                 }
             }),
             cx.subscribe_in(&line, window, |this, input, event, window, cx| {
@@ -178,6 +185,16 @@ impl App {
 
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let (page_events, mut from_pages) = unbounded();
+        let page_task = cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = from_pages.next().await {
+                let taken =
+                    this.update_in(cx, |this, window, cx| this.page_event(event, window, cx));
+                if taken.is_err() {
+                    break;
+                }
+            }
+        });
         window.on_next_frame(move |_, _| {
             eprintln!(
                 "lim: first frame after {} ms",
@@ -215,6 +232,9 @@ impl App {
             which_key: false,
             which_key_timer: Task::ready(()),
             streaming: Task::ready(()),
+            pages: Default::default(),
+            page_events,
+            _page_events: page_task,
             strip: ScrollHandle::new(),
             column_width: None,
             tree_scroll: ScrollHandle::new(),
@@ -223,6 +243,8 @@ impl App {
             scrolls: HashMap::new(),
             code_scroll: RefCell::default(),
             scroll_lock: AxisLock::default(),
+            diffs: HashMap::new(),
+            review_widths: Rc::default(),
             lists: HashMap::new(),
             inputs: HashMap::new(),
             comment,
@@ -240,6 +262,15 @@ impl App {
         app.start(window, cx);
         app.desktop(window, cx);
         app
+    }
+
+    /// Sends what is in the comment field; `now` asks the agent at once.
+    fn submit_comment(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.comment.read(cx).value();
+        self.comment.update(cx, |i, cx| i.set_value("", window, cx));
+        let effects = self.view.add_comment(&text, now, replica!(self));
+        window.focus(&self.focus, cx);
+        self.run(effects, window, cx);
     }
 
     /// Connects, or loads the fixture.
@@ -630,6 +661,7 @@ impl App {
         }
         self.subscribed = wanted;
         self.scrolls.retain(|c, _| self.view.cols.contains(c));
+        self.diffs.retain(|c, _| self.view.cols.contains(c));
         if matches!(self.backend, Backend::Demo(_)) {
             self.poll(window, cx);
         }
@@ -674,6 +706,9 @@ impl App {
                     }
                 }
                 Effect::Pair => self.pair(window, cx),
+                Effect::ReadFile { node, path } => self.backend.file(&node, &path),
+                Effect::ReloadPage(col) => self.pages.borrow().reload(&col),
+                Effect::OpenInBrowser(col) => self.open_in_browser(&col, cx),
                 Effect::Copy(text) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.show_toast("Copied", false, cx);
@@ -749,7 +784,19 @@ impl App {
         self.scrolls.entry(col.clone()).or_default().clone()
     }
 
+    /// The active column, when a web view is what it shows.
+    fn active_page(&self) -> Option<Col> {
+        let col = self.view.active()?;
+        let drawn =
+            column_kind(replica!(self), col) == ColumnKind::Page && !self.view.state(col).source;
+        drawn.then(|| col.clone())
+    }
+
     fn scroll_active(&mut self, by: f32) {
+        if let Some(col) = self.active_page() {
+            let script = format!("window.scrollBy(0, {by})");
+            return self.pages.borrow().script(&col, &script);
+        }
         if self.view.dashboard {
             return;
         }
@@ -768,6 +815,15 @@ impl App {
     }
 
     fn scroll_end(&mut self, end: bool) {
+        if let Some(col) = self.active_page() {
+            let to = if end {
+                "document.body.scrollHeight"
+            } else {
+                "0"
+            };
+            let script = format!("window.scrollTo(0, {to})");
+            return self.pages.borrow().script(&col, &script);
+        }
         let Some(col) = self.view.active() else {
             return;
         };
@@ -856,6 +912,11 @@ impl App {
             } else if name == "escape" {
                 self.view.overlay = None;
                 window.focus(&self.focus, cx);
+                Vec::new()
+            } else if name == "tab" && self.view.overlay.as_ref().is_some_and(|o| o.ticks()) {
+                if let Some(o) = &mut self.view.overlay {
+                    o.tick();
+                }
                 Vec::new()
             } else if name == "tab" {
                 self.view.overlay_to_top(replica!(self));
@@ -958,18 +1019,18 @@ impl App {
     }
 
     /// What decides where to scroll to after a change.
-    fn position(&self) -> (Option<usize>, usize, usize, Option<(usize, usize)>) {
+    fn position(&self) -> (Option<usize>, usize, usize, Option<usize>) {
         let st = self.view.active().map(|c| self.view.state(c));
         (
             self.view.act,
             self.view.cur,
             self.view.dash,
-            st.map(|s| (s.cursor, s.line)),
+            st.map(|s| s.cursor),
         )
     }
 
     /// Keeps whatever the keyboard just moved to on screen.
-    fn reveal(&mut self, before: (Option<usize>, usize, usize, Option<(usize, usize)>)) {
+    fn reveal(&mut self, before: (Option<usize>, usize, usize, Option<usize>)) {
         let now = self.position();
         let opened = std::mem::take(&mut self.view.opened);
         if (opened || before.0 != now.0)
@@ -999,7 +1060,7 @@ impl App {
             && before.3 != now.3
             && let Some(col) = self.view.active()
             && let Some(handle) = self.scrolls.get(col)
-            && let Some((cursor, _)) = now.3
+            && let Some(cursor) = now.3
             && col.view == View::Main
         {
             // Child 0 of a note is its title.
@@ -1316,6 +1377,7 @@ pub fn kind_icon(kind: &NodeKind) -> IconName {
         NodeKind::Task { done: false } => IconName::Square,
         NodeKind::Note => IconName::NotebookText,
         NodeKind::Agent(_) => IconName::Bot,
+        kind if kind.is_page() => IconName::Globe,
         NodeKind::File { .. } | NodeKind::Artifact { .. } => IconName::FileCode,
         NodeKind::Widget(_) => IconName::LayoutDashboard,
     }
@@ -1376,6 +1438,8 @@ impl Render for App {
         self.column_width = scroll::column_width(&wanted, strip);
         let width = self.column_width;
         let p = self.palette;
+        let blank = !self.view.dashboard && self.blank().is_some();
+        self.arrange_pages(blank, cx);
         let body = if self.view.dashboard {
             self.dashboard(cx).into_any_element()
         } else {

@@ -24,6 +24,9 @@ pub struct Palette {
     pub bad: Hsla,
     pub del: Hsla,
     pub add: Hsla,
+    /// The words that changed, inside a `del` or `add` line.
+    pub delw: Hsla,
+    pub addw: Hsla,
 }
 
 impl Palette {
@@ -46,6 +49,8 @@ impl Palette {
             bad: c(0xb42318, 0xff8a80),
             del: c(0xfbe3e1, 0x47211f),
             add: c(0xddf1e1, 0x1c3a26),
+            delw: c(0xf3b9b3, 0x7a3531),
+            addw: c(0xa9dcb5, 0x2e6b41),
         }
     }
 }

@@ -6,9 +6,12 @@ use std::collections::{HashMap, HashSet};
 use lim_core::Replica;
 use lim_proto::*;
 
+pub mod diff;
+
 use crate::blocks;
 use crate::keys::{Act, Ctx, Keymap, Match};
 use crate::overlay::{AgentFlow, Choice as Item_, Kind, Overlay};
+use diff::{At, Doc, Row, Shape};
 
 /// How a node is shown: an agent's chat and its review can both be open.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -31,6 +34,8 @@ pub enum ColumnKind {
     Widget,
     /// Files and artifacts: read only.
     File,
+    /// Those that are HTML: rendered, or read as source.
+    Page,
 }
 
 pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
@@ -40,6 +45,7 @@ pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
     match replica.node(&col.node).map(|n| &n.kind) {
         Some(NodeKind::Agent(_)) => ColumnKind::Chat,
         Some(NodeKind::Widget(_)) => ColumnKind::Widget,
+        Some(kind) if kind.is_page() => ColumnKind::Page,
         Some(NodeKind::File { .. } | NodeKind::Artifact { .. }) => ColumnKind::File,
         _ => ColumnKind::Note,
     }
@@ -53,125 +59,49 @@ pub fn review_doc<'a>(replica: &'a Replica, id: &NodeId) -> Option<&'a ReviewDoc
     }
 }
 
-/// One line of a diff, with what a comment on it needs.
-#[derive(Clone, PartialEq, Debug)]
-pub struct CodeLine {
-    pub path: String,
-    /// In the new file, or in the old one for a removed line.
-    pub line: u32,
-    pub kind: LineKind,
-    pub text: String,
-}
-
-pub fn code_lines<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> Vec<CodeLine> {
-    let mut out = Vec::new();
-    for file in files {
-        for hunk in &file.hunks {
-            let (mut old, mut new) = (hunk.old_start, hunk.new_start);
-            for l in &hunk.lines {
-                let line = if l.kind == LineKind::Remove { old } else { new };
-                if l.kind != LineKind::Add {
-                    old += 1;
-                }
-                if l.kind != LineKind::Remove {
-                    new += 1;
-                }
-                out.push(CodeLine {
-                    path: file.path.clone(),
-                    line,
-                    kind: l.kind,
-                    text: l.text.clone(),
-                });
-            }
-        }
-    }
-    out
-}
-
-/// What the walkthrough or turns tab shows.
-pub struct Page<'a> {
-    pub noun: &'static str,
-    pub index: usize,
-    pub count: usize,
-    pub title: String,
-    pub why: String,
-    pub files: Vec<&'a FileDiff>,
-    /// Other agents whose edits may be in this turn.
-    pub shared_with: &'a [NodeId],
-}
-
-/// The page of tab 2 or 3. Without a written review the walkthrough is every
-/// change of every turn.
-pub fn review_page<'a>(
-    replica: &'a Replica,
-    node: &NodeId,
-    tab: usize,
-    page: usize,
-) -> Option<Page<'a>> {
-    let turns = replica.content(node).map_or(&[][..], |c| c.turns());
-    let steps = review_doc(replica, node).map_or(&[][..], |d| &d.steps);
-    if tab == 3 {
-        let index = page.min(turns.len().checked_sub(1)?);
-        let t = &turns[index];
-        return Some(Page {
-            noun: "Turn",
-            index,
-            count: turns.len(),
-            title: format!("You asked: {}", t.prompt),
-            why: t.summary.clone().unwrap_or_default(),
-            files: t.files.iter().collect(),
-            shared_with: &t.shared_with,
-        });
-    }
-    if steps.is_empty() {
-        let files: Vec<_> = turns.iter().flat_map(|t| &t.files).collect();
-        return (!files.is_empty()).then(|| Page {
-            noun: "All changes",
-            index: 0,
-            count: 1,
-            title: "The diff".into(),
-            why: String::new(),
-            files,
-            shared_with: &[],
-        });
-    }
-    let index = page.min(steps.len() - 1);
-    let s = &steps[index];
-    Some(Page {
-        noun: "Step",
-        index,
-        count: steps.len(),
-        title: s.title.clone(),
-        why: s.reason.clone(),
-        files: s.files.iter().collect(),
-        shared_with: &[],
-    })
-}
-
 /// Cursors of one column.
 #[derive(Clone, Debug)]
 pub struct ColState {
     /// Block of a note, example of a review, or button of a widget.
     pub cursor: usize,
-    /// Line of a diff.
-    pub line: usize,
     pub tab: usize,
-    pub page: usize,
+    /// Where the cursor is in a diff; `None` is its start.
+    pub at: Option<At>,
+    /// The other end of a selection of lines.
+    pub mark: Option<At>,
+    /// Files folded or unfolded by hand; the rest fold once viewed.
+    pub folded: HashMap<String, bool>,
+    /// Gaps opened, by file and number.
+    pub unfolded: HashSet<(String, usize)>,
+    /// The end of the changes as the cursor last saw them.
+    pub seen: Option<String>,
+    /// Counts movements in a diff, so that the view knows to scroll.
+    pub moved: u64,
+    /// The last movement jumped, so the target goes near the top.
+    pub jumped: bool,
     pub open: HashSet<usize>,
     pub expanded: HashSet<ItemId>,
     pub expand_all: bool,
+    /// An HTML page is read as source.
+    pub source: bool,
 }
 
 impl Default for ColState {
     fn default() -> Self {
         Self {
             cursor: 0,
-            line: 0,
             tab: 1,
-            page: 0,
+            at: None,
+            mark: None,
+            folded: HashMap::new(),
+            unfolded: HashSet::new(),
+            seen: None,
+            moved: 0,
+            jumped: false,
             open: HashSet::new(),
             expanded: HashSet::new(),
             expand_all: false,
+            source: false,
         }
     }
 }
@@ -185,10 +115,16 @@ pub enum Writing {
     },
     Line {
         node: NodeId,
-        index: usize,
+        /// The line the field is shown under.
+        at: At,
         path: String,
         line: u32,
+        side: DiffSide,
+        /// The number of the last line of a selection.
+        end: Option<u32>,
         quote: String,
+        /// Enter asks the agent now; otherwise it waits for the verdict.
+        ask: bool,
     },
 }
 
@@ -207,6 +143,13 @@ pub enum Effect {
     CycleFont,
     Pair,
     Reconnect,
+    ReloadPage(Col),
+    OpenInBrowser(Col),
+    /// A changed file in full, to show the lines its diff leaves out.
+    ReadFile {
+        node: NodeId,
+        path: String,
+    },
     /// To the clipboard.
     Copy(String),
     Toast(String),
@@ -241,7 +184,10 @@ pub enum Place {
 
 /// Whether other nodes can be put in this one by hand.
 pub fn holds_nodes(node: &Node) -> bool {
-    matches!(node.kind, NodeKind::Note | NodeKind::Task { .. })
+    matches!(
+        node.kind,
+        NodeKind::Note | NodeKind::Task { .. } | NodeKind::Agent(_)
+    )
 }
 
 /// How many asks the inbox shows.
@@ -360,6 +306,7 @@ impl ViewState {
             Some(ColumnKind::Note | ColumnKind::File) => Ctx::Note,
             Some(ColumnKind::Review) => Ctx::Review,
             Some(ColumnKind::Widget) => Ctx::Widget,
+            Some(ColumnKind::Page) => Ctx::Page,
         }
     }
 
@@ -500,14 +447,15 @@ impl ViewState {
         effects
     }
 
-    /// Where a new node goes: under the focused task or note, else beside the
-    /// focused leaf.
+    /// Where a new node goes: under the focused agent, task or note, else
+    /// beside the focused leaf.
     fn new_parent(&self, replica: &Replica) -> Option<NodeId> {
         let id = self.focused_id(replica)?;
         let node = replica.node(&id)?;
-        match node.kind {
-            NodeKind::Note | NodeKind::Task { .. } => Some(id),
-            _ => node.parent.clone(),
+        if holds_nodes(node) {
+            Some(id)
+        } else {
+            node.parent.clone()
         }
     }
 
@@ -721,17 +669,7 @@ impl ViewState {
                     })
                 ));
         if decide {
-            if allow {
-                return vec![send(Command::DecideReview {
-                    node: id,
-                    verdict: Verdict::Accepted,
-                    note: None,
-                })];
-            }
-            return self.open_overlay(
-                Overlay::new(Kind::SendBack(id), "Send back")
-                    .hint("Say what to change. Enter sends, with your line comments."),
-            );
+            return self.decide(id, allow, reviewing, replica);
         }
         let Some(ask) = ask else {
             return Vec::new();
@@ -750,6 +688,78 @@ impl ViewState {
                 .map_or_else(Vec::new, |o| reply(ask, &o.id)),
             AskKind::Review { .. } => Vec::new(),
         }
+    }
+
+    /// Accept or send back. A review column must have looked at what it is
+    /// deciding on.
+    fn decide(
+        &mut self,
+        node: NodeId,
+        accept: bool,
+        reviewing: bool,
+        replica: &Replica,
+    ) -> Vec<Effect> {
+        let col = Col {
+            node: node.clone(),
+            view: View::Review,
+        };
+        let end = Self::end_of(replica, &node).map(str::to_owned);
+        if reviewing && self.moved_on(&col, replica) {
+            self.state_mut(&col).seen = end;
+            return Self::toast(
+                "The changes moved while you were looking: check, then press again",
+            );
+        }
+        let waiting = diff::unsent(replica, &node);
+        if !accept {
+            let items = waiting
+                .iter()
+                .map(|c| {
+                    let Anchor::Line { path, line, .. } = &c.anchor else {
+                        unreachable!("unsent holds line comments");
+                    };
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    Item_::new(c.id.as_str(), format!("{name}:{line}  {}", c.text)).keys("\u{2611}")
+                })
+                .collect::<Vec<_>>();
+            let hint = if items.is_empty() {
+                "Say what to change. Enter sends."
+            } else {
+                "Say what to change. Enter sends it with the ticked comments; Up, Down and Tab tick."
+            };
+            return self.open_overlay(
+                Overlay::new(Kind::SendBack(node, end), "Send back")
+                    .items(items)
+                    .hint(hint),
+            );
+        }
+        if waiting.is_empty() {
+            return vec![send(Command::DecideReview {
+                node,
+                verdict: Verdict::Accepted,
+                note: None,
+                end,
+                comments: None,
+            })];
+        }
+        let n = waiting.len();
+        let comments = if n == 1 { "comment" } else { "comments" };
+        let ids = waiting.iter().map(|c| c.id.clone()).collect();
+        let items = vec![
+            Item_::new(
+                "send",
+                format!("Accept, and send {n} {comments} to the agent"),
+            ),
+            Item_::new("drop", format!("Accept, and drop {n} {comments}")),
+            Item_::new("", "Not yet"),
+        ];
+        self.open_overlay(
+            Overlay::new(
+                Kind::Accept(node, end, ids),
+                format!("{n} {comments} not sent"),
+            )
+            .items(items),
+        )
     }
 
     /// The nearest agent above a widget, which its buttons talk to.
@@ -801,28 +811,162 @@ impl ViewState {
         let col = self.active()?;
         let st = self.state(col);
         let content = replica.content(&col.node)?;
-        let open = content.comments().iter().filter(|c| !c.resolved);
+        let mut open = content.comments().iter().filter(|c| !c.resolved);
         match self.ctx(replica) {
             Ctx::Note => {
                 let range = blocks::body(&content.note()?.markdown)
                     .get(st.cursor)?
                     .clone();
-                let mut open = open;
                 open.find(
                     |c| matches!(c.anchor, Anchor::Text { start, .. } if range.contains(&start)),
                 )
             }
-            Ctx::Review => {
-                let page = review_page(replica, &col.node, st.tab, st.page)?;
-                let at = code_lines(page.files).get(st.line)?.clone();
-                let mut open = open;
-                open.find(|c| {
-                    matches!(&c.anchor, Anchor::Line { path, line, .. }
-                        if *path == at.path && *line == at.line)
-                })
+            Ctx::Review if self.shown_tab(replica, col) != 1 => {
+                let doc = self.doc(replica, col);
+                let stop = doc.resolve(st.at.as_ref());
+                let id = doc.comments_at(replica, &col.node, stop)?;
+                open.find(|c| c.id == id)
             }
             _ => None,
         }
+    }
+
+    /// The tab whose content a review shows: the behaviour tab falls back to
+    /// the diff while there is no written review to show there.
+    pub fn shown_tab(&self, replica: &Replica, col: &Col) -> usize {
+        let tab = self.state(col).tab;
+        let written = matches!(
+            replica.review(&col.node).map(|r| &r.progress),
+            Some(ReviewProgress::Ready { .. } | ReviewProgress::Generating)
+        );
+        if tab == 1 && !written { 2 } else { tab }
+    }
+
+    /// The diff of a review column as it stands.
+    pub fn doc(&self, replica: &Replica, col: &Col) -> Doc {
+        let st = self.states.get(col);
+        let (folded, unfolded) = (HashMap::new(), HashSet::new());
+        let shape = Shape {
+            tab: self.shown_tab(replica, col),
+            folded: st.map_or(&folded, |s| &s.folded),
+            unfolded: st.map_or(&unfolded, |s| &s.unfolded),
+        };
+        Doc::build(replica, &col.node, &shape)
+    }
+
+    fn end_of<'a>(replica: &'a Replica, node: &NodeId) -> Option<&'a str> {
+        Some(replica.content(node)?.changes()?.end.as_str())
+    }
+
+    /// Records what a review column first showed.
+    pub fn see(&mut self, col: &Col, replica: &Replica) {
+        let end = Self::end_of(replica, &col.node).map(str::to_owned);
+        let st = self.state_mut(col);
+        if st.seen.is_none() {
+            st.seen = end;
+        }
+    }
+
+    /// Whether the changes moved since the cursor last looked at them.
+    pub fn moved_on(&self, col: &Col, replica: &Replica) -> bool {
+        let seen = self.states.get(col).and_then(|s| s.seen.as_deref());
+        seen.is_some_and(|seen| Self::end_of(replica, &col.node).is_some_and(|end| end != seen))
+    }
+
+    /// Puts the cursor on `stop` of the diff. Moving is looking.
+    fn put_at(&mut self, col: &Col, doc: &Doc, stop: usize, jumped: bool, replica: &Replica) {
+        let at = doc.at(stop);
+        let end = Self::end_of(replica, &col.node).map(str::to_owned);
+        let st = self.state_mut(col);
+        st.at = at;
+        st.seen = end;
+        st.moved += 1;
+        st.jumped = jumped;
+    }
+
+    /// Moves the diff cursor to what `pick` chooses among its stops.
+    fn go(
+        &mut self,
+        col: &Col,
+        replica: &Replica,
+        jumped: bool,
+        pick: impl FnOnce(&Doc, usize) -> Option<usize>,
+    ) {
+        let doc = self.doc(replica, col);
+        let here = doc.resolve(self.state(col).at.as_ref());
+        let to = pick(&doc, here).filter(|s| *s < doc.stops.len());
+        self.put_at(col, &doc, to.unwrap_or(here), jumped, replica);
+    }
+
+    /// Puts the diff cursor on a file, by number: its first line, or its
+    /// header while folded.
+    pub fn go_to_file(&mut self, col: &Col, file: usize, replica: &Replica) {
+        self.go(col, replica, true, |doc, _| doc.files.get(file)?.stop);
+    }
+
+    /// Folds or unfolds a file of the diff.
+    pub fn toggle_file(&mut self, col: &Col, file: usize, replica: &Replica) {
+        let doc = self.doc(replica, col);
+        let Some(f) = doc.files.get(file) else { return };
+        let (path, folded, section) = (f.path.clone(), f.folded, f.section);
+        let st = self.state_mut(col);
+        st.folded.insert(path.clone(), !folded);
+        st.mark = None;
+        if !folded {
+            st.at = Some(At::File { section, path });
+        }
+        st.moved += 1;
+        st.jumped = false;
+    }
+
+    /// Marks a file as read, or takes the mark off; having marked the one the
+    /// cursor is in, moves on to the next that is not.
+    pub fn toggle_viewed(&mut self, col: &Col, file: usize, replica: &Replica) -> Vec<Effect> {
+        let doc = self.doc(replica, col);
+        let Some(f) = doc.files.get(file) else {
+            return Vec::new();
+        };
+        if self.shown_tab(replica, col) == 3 {
+            return Self::toast("Files are marked as viewed on the changes tab");
+        }
+        let here = doc.resolve(self.state(col).at.as_ref());
+        let hash = (!f.viewed).then(|| f.hash.clone());
+        let st = self.state_mut(col);
+        // The mark decides the fold again.
+        st.folded.remove(&f.path);
+        st.mark = None;
+        if hash.is_some() && doc.file_at(here) == Some(file) {
+            let after = doc.files.iter().skip(file + 1);
+            let next = after.chain(doc.files.iter().take(file)).find(|f| !f.viewed);
+            match next.and_then(|f| f.stop) {
+                Some(stop) => self.put_at(col, &doc, stop, true, replica),
+                None => {
+                    let st = self.state_mut(col);
+                    st.at = Some(At::File {
+                        section: f.section,
+                        path: f.path.clone(),
+                    });
+                    st.moved += 1;
+                }
+            }
+        }
+        vec![send(Command::SetViewed {
+            node: col.node.clone(),
+            path: f.path.clone(),
+            hash,
+        })]
+    }
+
+    /// Opens a gap of unchanged lines.
+    pub fn unfold(&mut self, col: &Col, path: String, gap: usize) -> Vec<Effect> {
+        let st = self.state_mut(col);
+        st.unfolded.insert((path.clone(), gap));
+        st.moved += 1;
+        st.jumped = false;
+        vec![Effect::ReadFile {
+            node: col.node.clone(),
+            path,
+        }]
     }
 
     fn step_cursor(&mut self, down: bool, replica: &Replica) -> Vec<Effect> {
@@ -852,19 +996,17 @@ impl ViewState {
                 Vec::new()
             }
             ColumnKind::Review => {
-                let st = self.state(&col);
-                if st.tab == 1 {
+                if self.shown_tab(replica, &col) != 1 {
+                    self.go(&col, replica, false, |doc, here| {
+                        Some(step(here, doc.stops.len()))
+                    });
+                } else {
                     let len = review_doc(replica, &col.node).map_or(0, |d| d.examples.len());
                     if len == 0 {
                         return scroll;
                     }
                     let st = self.state_mut(&col);
                     st.cursor = step(st.cursor, len);
-                } else {
-                    let len = review_page(replica, &col.node, st.tab, st.page)
-                        .map_or(0, |p| code_lines(p.files).len());
-                    let st = self.state_mut(&col);
-                    st.line = step(st.line, len);
                 }
                 Vec::new()
             }
@@ -909,7 +1051,7 @@ impl ViewState {
             .and_then(|p| replica.node(p))
             .is_none_or(holds_nodes);
         if !holds && parent != moved.parent {
-            return Self::toast("Only a note or a task can hold that");
+            return Self::toast("Only an agent, a note or a task can hold that");
         }
         // The index counts the siblings without the node being moved.
         let siblings: Vec<_> = replica
@@ -1040,6 +1182,8 @@ impl ViewState {
             Back => {
                 if self.dashboard {
                     self.dashboard = false;
+                } else if let Some(col) = col.filter(|c| self.state(c).mark.is_some()) {
+                    self.state_mut(&col).mark = None;
                 } else {
                     self.act = None;
                 }
@@ -1183,8 +1327,7 @@ impl ViewState {
                 for (_, n) in replica.live() {
                     if n.parent.as_ref().is_some_and(|p| inside.contains(p)) {
                         inside.insert(n.id.clone());
-                    } else if n.id != id && matches!(n.kind, NodeKind::Note | NodeKind::Task { .. })
-                    {
+                    } else if n.id != id && holds_nodes(n) {
                         items.push(
                             Item_::new(n.id.as_str(), &*n.title)
                                 .detail(Self::above(replica, &n.id)),
@@ -1292,7 +1435,31 @@ impl ViewState {
             Reconnect => return vec![Effect::Reconnect],
 
             Input => return vec![Effect::FocusInput],
-            Top | Bottom => return vec![Effect::ScrollEnd(act == Bottom)],
+            Top | Bottom => {
+                if let Some(col) = col.filter(|_| ctx == Ctx::Review)
+                    && self.shown_tab(replica, &col) != 1
+                {
+                    let end = act == Bottom;
+                    self.go(&col, replica, true, |doc, _| {
+                        Some(if end {
+                            doc.stops.len().saturating_sub(1)
+                        } else {
+                            0
+                        })
+                    });
+                } else {
+                    return vec![Effect::ScrollEnd(act == Bottom)];
+                }
+            }
+            Expand if ctx == Ctx::Review => {
+                let Some(col) = col else { return none };
+                let doc = self.doc(replica, &col);
+                let here = doc.resolve(self.state(&col).at.as_ref());
+                return match doc.gap_near(here) {
+                    Some((path, gap)) => self.unfold(&col, path, gap),
+                    None => Self::toast("No hidden lines in this file"),
+                };
+            }
             Expand => {
                 if let Some(col) = col {
                     let st = self.state_mut(&col);
@@ -1300,9 +1467,20 @@ impl ViewState {
                     st.expanded.clear();
                 }
             }
+            Source => {
+                if let Some(col) = col {
+                    let st = self.state_mut(&col);
+                    st.source = !st.source;
+                }
+            }
+            Reload => return col.map(Effect::ReloadPage).into_iter().collect(),
+            Browser => return col.map(Effect::OpenInBrowser).into_iter().collect(),
             EditNote => {
                 let Some(col) = col else { return none };
-                if column_kind(replica, &col) == ColumnKind::File {
+                if matches!(
+                    column_kind(replica, &col),
+                    ColumnKind::File | ColumnKind::Page
+                ) {
                     return Self::toast("Files are read only here");
                 }
                 let Some(note) = replica.note(&col.node) else {
@@ -1340,25 +1518,63 @@ impl ViewState {
                         Tab2 => 2,
                         _ => 3,
                     };
-                    st.page = 0;
-                    st.line = 0;
+                    st.at = None;
+                    st.mark = None;
+                    st.moved += 1;
+                    st.jumped = true;
                 }
             }
-            PrevPage | NextPage => {
-                if let Some(col) = col {
-                    let st = self.state(&col);
-                    let count =
-                        review_page(replica, &col.node, st.tab, st.page).map_or(0, |p| p.count);
-                    let st = self.state_mut(&col);
-                    let page = if act == NextPage {
-                        (st.page + 1).min(count.saturating_sub(1))
-                    } else {
-                        st.page.saturating_sub(1)
+            NextPage | PrevPage | NextFile | PrevFile | NextChange | PrevChange | NextComment
+            | PrevComment => {
+                let Some(col) = col.filter(|c| self.shown_tab(replica, c) != 1) else {
+                    return none;
+                };
+                let down = matches!(act, NextPage | NextFile | NextChange | NextComment);
+                self.go(&col, replica, true, |doc, here| {
+                    let stops: Vec<usize> = match act {
+                        NextPage | PrevPage => {
+                            let first = |section| {
+                                doc.files
+                                    .iter()
+                                    .find(|f| f.section == section)
+                                    .and_then(|f| f.stop)
+                            };
+                            (0..doc.sections.len()).filter_map(first).collect()
+                        }
+                        NextFile | PrevFile => doc.files.iter().filter_map(|f| f.stop).collect(),
+                        NextChange | PrevChange => doc.changes.clone(),
+                        _ => doc.comment_stops(),
                     };
-                    if page != st.page {
-                        st.page = page;
-                        st.line = 0;
+                    if down {
+                        stops.into_iter().find(|s| *s > here)
+                    } else {
+                        stops.into_iter().rev().find(|s| *s < here)
                     }
+                });
+            }
+            Select | Viewed | FoldFile | FindFile | AskNow => {
+                let Some(col) = col.filter(|c| self.shown_tab(replica, c) != 1) else {
+                    return Self::toast("Press 2 for the changes");
+                };
+                let doc = self.doc(replica, &col);
+                let here = doc.resolve(self.state(&col).at.as_ref());
+                match act {
+                    Select => {
+                        let at = doc.line_at(here).and_then(|_| doc.at(here));
+                        let st = self.state_mut(&col);
+                        st.mark = if st.mark.is_some() { None } else { at };
+                    }
+                    Viewed | FoldFile => {
+                        let Some(file) = doc.file_at(here) else {
+                            return Self::toast("No file here");
+                        };
+                        if act == Viewed {
+                            return self.toggle_viewed(&col, file, replica);
+                        }
+                        self.toggle_file(&col, file, replica);
+                    }
+                    FindFile => return self.open_overlay(Self::file_overlay(&doc, col)),
+                    _ => return self.start_line_comment(&col, replica, true),
                 }
             }
         }
@@ -1411,28 +1627,76 @@ impl ViewState {
                 });
             }
             ColumnKind::Review => {
-                if st.tab == 1 {
+                if self.shown_tab(replica, &col) == 1 {
                     return Self::toast("Comments go on lines of code: press 2 or 3");
                 }
-                let line = review_page(replica, &col.node, st.tab, st.page)
-                    .and_then(|p| code_lines(p.files).get(st.line).cloned());
-                let Some(l) = line else {
-                    return Self::toast("No line here");
-                };
-                self.writing = Some(Writing::Line {
-                    node: col.node,
-                    index: st.line,
-                    path: l.path,
-                    line: l.line,
-                    quote: l.text,
-                });
+                return self.start_line_comment(&col, replica, false);
             }
             _ => return Vec::new(),
         }
         vec![Effect::FocusComment]
     }
 
-    /// The agent a comment on `note` is sent to: the first under it, or beside it.
+    /// Opens the field under the cursor's line, or under the selection.
+    fn start_line_comment(&mut self, col: &Col, replica: &Replica, ask: bool) -> Vec<Effect> {
+        let doc = self.doc(replica, col);
+        let st = self.state(col);
+        let here = doc.resolve(st.at.as_ref());
+        let mark = st.mark.as_ref().map(|m| doc.resolve(Some(m)));
+        let (from, to) = match mark {
+            Some(mark) => (here.min(mark), here.max(mark)),
+            None => (here, here),
+        };
+        let index = |stop: usize| match doc.stops.get(stop).map(|r| &doc.rows[*r]) {
+            Some(Row::Line(i)) => Some(*i),
+            _ => None,
+        };
+        let (Some(first), Some(last), Some(at)) = (index(from), index(to), doc.at(to)) else {
+            return Self::toast("No line here");
+        };
+        let lines = &doc.lines[first..=last.max(first)];
+        if lines.iter().any(|l| l.file != doc.lines[first].file) {
+            return Self::toast("A comment stays within one file");
+        }
+        let quote: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let end = (lines.len() > 1).then(|| doc.lines[last].number());
+        self.writing = Some(Writing::Line {
+            node: col.node.clone(),
+            at,
+            path: doc.lines[first].path.clone(),
+            line: doc.lines[first].number(),
+            side: doc.lines[first].side(),
+            end,
+            quote: quote.join("\n"),
+            ask,
+        });
+        vec![Effect::FocusComment]
+    }
+
+    fn file_overlay(doc: &Doc, col: Col) -> Overlay {
+        let items = doc
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let title = &doc.sections[f.section].title;
+                let mut about = Vec::new();
+                if f.comments > 0 {
+                    about.push(format!("{} commented", f.comments));
+                }
+                if f.viewed {
+                    about.push("viewed".to_owned());
+                }
+                Item_::new(i.to_string(), &*f.path)
+                    .detail(title.clone())
+                    .keys(about.join(", "))
+            })
+            .collect();
+        Overlay::new(Kind::FindFile(col.node), "Find a file").items(items)
+    }
+
+    /// The agent a comment on `note` is sent to: the first under it, else the
+    /// one it is in, else the first beside it.
     pub fn comment_target(replica: &Replica, note: &NodeId) -> Option<NodeId> {
         let agent = |parent| {
             replica
@@ -1441,11 +1705,16 @@ impl ViewState {
                 .find(|id| replica.node(id).is_some_and(|n| n.agent().is_some()))
         };
         let parent = replica.node(note).and_then(|n| n.parent.as_ref());
-        agent(Some(note)).or_else(|| agent(parent)).cloned()
+        let above = parent.filter(|p| replica.node(p).is_some_and(|n| n.agent().is_some()));
+        agent(Some(note))
+            .or(above)
+            .or_else(|| agent(parent))
+            .cloned()
     }
 
-    /// Text entered in the comment field.
-    pub fn add_comment(&mut self, text: &str, replica: &Replica) -> Vec<Effect> {
+    /// Text entered in the comment field. `now` sends a line comment to its
+    /// agent at once, whichever way the field was opened.
+    pub fn add_comment(&mut self, text: &str, now: bool, replica: &Replica) -> Vec<Effect> {
         let Some(writing) = self.writing.take() else {
             return Vec::new();
         };
@@ -1481,22 +1750,44 @@ impl ViewState {
                     Effect::Toast(said),
                 ]
             }
-            // Line comments go out together when the change is sent back.
+            // Line comments go out with the verdict, unless asked now.
             Writing::Line {
                 node,
                 path,
                 line,
+                side,
+                end,
                 quote,
+                ask,
                 ..
-            } => vec![
-                send(Command::AddComment {
-                    node,
-                    anchor: Anchor::Line { path, line, quote },
-                    text: text.into(),
-                    to: None,
-                }),
-                Effect::Toast("Goes to the agent when you send the change back".into()),
-            ],
+            } => {
+                let to = (now || ask).then(|| node.clone());
+                let said = if to.is_some() {
+                    "Sent to the agent; the answer lands here"
+                } else {
+                    "Waits for your verdict"
+                };
+                self.state_mut(&Col {
+                    node: node.clone(),
+                    view: View::Review,
+                })
+                .mark = None;
+                vec![
+                    send(Command::AddComment {
+                        node,
+                        anchor: Anchor::Line {
+                            path,
+                            line,
+                            quote,
+                            side: Some(side),
+                            end,
+                        },
+                        text: text.into(),
+                        to,
+                    }),
+                    Effect::Toast(said.into()),
+                ]
+            }
         }
     }
 
@@ -1770,11 +2061,40 @@ impl ViewState {
                 comment,
                 text,
             })],
-            Kind::SendBack(node) => vec![send(Command::DecideReview {
-                node,
-                verdict: Verdict::SentBack,
-                note: (!text.is_empty()).then_some(text),
-            })],
+            Kind::SendBack(node, end) => {
+                let ticked = o.items.iter().filter(|c| !o.off.contains(&c.value));
+                vec![send(Command::DecideReview {
+                    node,
+                    verdict: Verdict::SentBack,
+                    note: (!text.is_empty()).then_some(text),
+                    end,
+                    comments: Some(ticked.map(|c| CommentId::new(c.value.clone())).collect()),
+                })]
+            }
+            Kind::Accept(node, end, ids) => {
+                let comments = match value.as_deref() {
+                    Some("send") => ids,
+                    Some("drop") => Vec::new(),
+                    _ => return Vec::new(),
+                };
+                vec![send(Command::DecideReview {
+                    node,
+                    verdict: Verdict::Accepted,
+                    note: None,
+                    end,
+                    comments: Some(comments),
+                })]
+            }
+            Kind::FindFile(node) => {
+                if let Some(file) = value.and_then(|v| v.parse().ok()) {
+                    let col = Col {
+                        node,
+                        view: View::Review,
+                    };
+                    self.go_to_file(&col, file, replica);
+                }
+                Vec::new()
+            }
             Kind::Info => Vec::new(),
         }
     }

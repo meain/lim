@@ -5,6 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read as _, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::commands::{self, After, Outcome};
-use crate::{Inner, State, git, internal, new_id, now, private_dir, review, subtree};
+use crate::{Inner, State, config, git, internal, new_id, now, private_dir, review, subtree};
 
 /// What a token allows.
 pub(crate) enum Grant {
@@ -30,6 +31,7 @@ pub(crate) struct Review {
 }
 
 const MAX_REQUEST: u64 = 4 << 20;
+const MAX_ARTIFACT: u64 = 2 << 20;
 /// How deep agents may start agents, and how many one may have.
 const MAX_AGENT_DEPTH: usize = 3;
 const MAX_CHILD_AGENTS: usize = 10;
@@ -162,11 +164,29 @@ fn agent_tools() -> Value {
         ),
         tool_spec(
             "add_artifact",
-            "Keep a text document you produced under your node.",
+            "Keep a text document you produced under your node (or a node below it). \
+            Whenever you make something for the user to review (mock-ups, plans, reports), \
+            add it here without being asked, even if you also saved it as a file. \
+            Publish HTML pages (mock-ups, reports, dashboards) this way, with mime text/html: \
+            the user sees them rendered, with JavaScript, and they may load from https URLs. \
+            Frames and http are blocked. Give either content or path.",
             schema(
-                &["title", "content"],
+                &["title"],
                 json!({"title": text, "content": text,
-                "mime": {"type": "string", "description": "a text/ type"}})
+                "path": {"type": "string", "description":
+                "file to read instead of content, under your working directory or a temp directory"},
+                "mime": {"type": "string", "description":
+                "a text/ type; guessed from the path or content if left out"},
+                "parent": node})
+            )
+        ),
+        tool_spec(
+            "update_artifact",
+            "Replace the content of an artifact below your own node. Give either content or path.",
+            schema(
+                &["node"],
+                json!({"node": node, "title": text, "content": text,
+                "path": {"type": "string"}})
             )
         ),
         tool_spec(
@@ -176,6 +196,15 @@ fn agent_tools() -> Value {
                 &["prompt"],
                 json!({"prompt": text, "title": text,
                 "harness": text, "cwd": text})
+            )
+        ),
+        tool_spec(
+            "reply_comment",
+            "Reply in the thread of a comment you were sent. Chat messages do not reach it.",
+            schema(
+                &["comment", "text"],
+                json!({"comment": {"type": "string",
+                "description": "the id in [comment <id>]"}, "text": text})
             )
         ),
         tool_spec(
@@ -200,11 +229,13 @@ struct Args {
     blocks: Option<Vec<WidgetBlock>>,
     pinned: Option<bool>,
     content: Option<String>,
+    path: Option<String>,
     mime: Option<String>,
     prompt: Option<String>,
     harness: Option<String>,
     cwd: Option<String>,
     text: Option<String>,
+    comment: Option<CommentId>,
 }
 
 fn need<T>(value: Option<T>, name: &str) -> Result<T, String> {
@@ -324,8 +355,19 @@ fn call(
         }
         "add_artifact" => {
             let title = need(args.title, "title")?;
-            let content = need(args.content, "content")?;
-            let mime = args.mime.unwrap_or_else(|| "text/markdown".into());
+            let parent = args.parent.unwrap_or_else(|| own.clone());
+            under(state, own, &parent, true)?;
+            if !matches!(
+                state.replica.node(&parent).map(|n| &n.kind),
+                Some(NodeKind::Note | NodeKind::Task { .. } | NodeKind::Agent(_))
+            ) {
+                return Err("that node cannot hold others".into());
+            }
+            let guessed = args.path.as_deref().map(mime_of_path);
+            let content = artifact_content(state, own, args.content, args.path.as_deref())?;
+            let mime = args
+                .mime
+                .unwrap_or_else(|| guessed.unwrap_or_else(|| mime_of_content(&content)).into());
             if !mime.starts_with("text/") {
                 return Err("only text artifacts can be added".into());
             }
@@ -338,7 +380,7 @@ fn call(
             out.events.push(Event::NodeAdded {
                 node: Node {
                     id: id.clone(),
-                    parent: Some(own.clone()),
+                    parent: Some(parent),
                     title,
                     kind: NodeKind::Artifact { blob, mime },
                     created_at: now(),
@@ -358,6 +400,35 @@ fn call(
             });
             out.created = Some(id);
             "Added"
+        }
+        "update_artifact" => {
+            let node = need(args.node, "node")?;
+            under(state, own, &node, false)?;
+            if !matches!(
+                state.replica.node(&node).map(|n| &n.kind),
+                Some(NodeKind::Artifact { .. })
+            ) {
+                return Err("that node is not an artifact".into());
+            }
+            let content = artifact_content(state, own, args.content, args.path.as_deref())?;
+            if let Some(title) = args.title {
+                out.events.push(Event::NodeRenamed {
+                    node: node.clone(),
+                    title,
+                });
+            }
+            let current = state.store.note(&node).map_err(|e| e.to_string())?;
+            if current.as_ref().is_none_or(|n| n.markdown != content) {
+                out.events.push(Event::NoteRevised {
+                    node,
+                    note: NoteDoc {
+                        revision: current.map_or(0, |n| n.revision) + 1,
+                        markdown: content,
+                    },
+                    by: by.clone(),
+                });
+            }
+            "Updated"
         }
         "start_agent" => {
             let depth = state
@@ -397,6 +468,28 @@ fn call(
             .map_err(fail)?;
             "Started"
         }
+        "reply_comment" => {
+            let comment = need(args.comment, "comment")?;
+            let text = need(args.text, "text")?;
+            if text.trim().is_empty() {
+                return Err("text is empty".into());
+            }
+            let node = state
+                .store
+                .delivered_to(&comment, own)
+                .map_err(|e| e.to_string())?
+                .ok_or("no comment with that id was sent to you")?;
+            out.events.push(Event::CommentReplied {
+                node,
+                comment,
+                reply: Reply {
+                    author: by.clone(),
+                    text,
+                    at: now(),
+                },
+            });
+            "Replied"
+        }
         "message_agent" => {
             let node = need(args.node, "node")?;
             if node == *own {
@@ -405,7 +498,7 @@ fn call(
             let text = need(args.text, "text")?;
             let from = state.replica.node(own).map_or("", |n| n.title.as_str());
             let text = format!("Message from the agent \"{from}\" ({own}):\n\n{text}");
-            commands::prompt(state, &mut out, &node, text, None).map_err(fail)?;
+            commands::prompt(state, &mut out, &node, text).map_err(fail)?;
             debug_assert!(out.after.iter().any(|a| matches!(a, After::Actor(..))));
             "Sent"
         }
@@ -418,6 +511,65 @@ fn call(
     })
 }
 
+fn mime_of_path(path: &str) -> &'static str {
+    let extension = Path::new(path).extension().and_then(|e| e.to_str());
+    match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("html" | "htm") => "text/html",
+        Some("md" | "markdown") => "text/markdown",
+        _ => "text/plain",
+    }
+}
+
+fn mime_of_content(content: &str) -> &'static str {
+    let start: String = content.trim_start().chars().take(14).collect();
+    let start = start.to_ascii_lowercase();
+    if start.starts_with("<!doctype html") || start.starts_with("<html") {
+        "text/html"
+    } else {
+        "text/markdown"
+    }
+}
+
+/// The text of an artifact, given inline or as a file. A file is read only from
+/// where the agent works or keeps scratch files, as the server's own reach is
+/// wider than what a harness may allow its agent.
+fn artifact_content(
+    state: &State,
+    own: &NodeId,
+    content: Option<String>,
+    path: Option<&str>,
+) -> Result<String, String> {
+    let too_big = || format!("artifacts are limited to {} bytes", MAX_ARTIFACT);
+    let path = match (content, path) {
+        (Some(content), None) if content.len() as u64 > MAX_ARTIFACT => return Err(too_big()),
+        (Some(content), None) => return Ok(content),
+        (None, Some(path)) => path,
+        _ => return Err("give either content or path".into()),
+    };
+    let info = commands::agent_info(state, own).map_err(|e| e.message)?;
+    let cwd = PathBuf::from(&info.cwd);
+    let failed = |e: std::io::Error| format!("{path}: {e}");
+    let file = cwd
+        .join(config::expand(path))
+        .canonicalize()
+        .map_err(failed)?;
+    let allowed = [cwd, std::env::temp_dir(), PathBuf::from("/tmp")]
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .any(|dir| file.starts_with(dir));
+    if !allowed {
+        return Err("path must be under your working directory or a temp directory".into());
+    }
+    let meta = std::fs::metadata(&file).map_err(failed)?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a regular file"));
+    }
+    if meta.len() > MAX_ARTIFACT {
+        return Err(too_big());
+    }
+    std::fs::read_to_string(&file).map_err(failed)
+}
+
 fn tree(state: &State, own: &NodeId) -> String {
     let mut text = String::new();
     for (depth, node) in state.replica.live() {
@@ -426,7 +578,7 @@ fn tree(state: &State, own: &NodeId) -> String {
             NodeKind::Task { done } => format!("task{}", if *done { ", done" } else { "" }),
             NodeKind::Agent(a) => format!("agent, {:?}", a.status),
             NodeKind::File { path } => format!("file {path}"),
-            NodeKind::Artifact { .. } => "artifact".into(),
+            NodeKind::Artifact { mime, .. } => format!("artifact {mime}"),
             NodeKind::Widget(_) => "widget".into(),
         };
         let you = if node.id == *own { " (you)" } else { "" };
@@ -481,9 +633,9 @@ fn ask_server(addr: &str, token: &str, tool: Option<&str>, args: &Value) -> Resu
     }
 }
 
-/// Hands in a review, for the scripted reviewer.
-pub(crate) fn submit(addr: &str, token: &str, review: &Value) -> Result<(), String> {
-    ask_server(addr, token, Some("submit_review"), review).map(drop)
+/// Calls a tool as a model would, for the scripted agents.
+pub(crate) fn use_tool(addr: &str, token: &str, tool: &str, args: &Value) -> Result<(), String> {
+    ask_server(addr, token, Some(tool), args).map(drop)
 }
 
 /// `lim-server mcp`: MCP over stdio, one JSON-RPC message a line.

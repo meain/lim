@@ -1,23 +1,73 @@
-//! The review column: how behaviour changes, then the code.
+//! The review column: how behaviour changes, then the code, as one continuous
+//! list with an outline beside it when there is room.
 
 use gpui_kit::base::TestSupportExt as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use lim_proto::{
-    Anchor, Comment, DiffLine, Evidence, FileDiff, LineKind, Marked, NodeId, ReviewProgress,
+    Anchor, Comment, CommentId, DiffLine, Evidence, FileChange, LineKind, Marked, ReviewProgress,
     Verdict,
 };
 
 use super::column::button;
 use super::menu::Target;
-use super::{App, hint, kbd, replica};
+use super::{App, hint, replica};
 use crate::keys::Act;
-use crate::view_state::{CodeLine, Col, Writing, code_lines, review_doc, review_page};
+use crate::view_state::diff::{CodeLine, Doc, Row, unsent};
+use crate::view_state::{Col, Writing, review_doc};
 
-/// Lines of one diff page that are drawn.
-const MAX_LINES: usize = 2000;
+/// The narrowest review column with room for the outline.
+const RAIL_FROM: f32 = 720.;
+const RAIL_WIDTH: f32 = 220.;
+
+/// A review column's diff as last drawn.
+pub(super) struct DiffView {
+    pub(super) doc: Rc<Doc>,
+    pub(super) list: ListState,
+    /// What each row was, to tell the list which ones changed.
+    keys: Vec<u64>,
+    /// The movement it has scrolled for.
+    moved: u64,
+    /// The row under the cursor, the rows selected and the one with the field.
+    cursor: Option<usize>,
+    selected: std::ops::RangeInclusive<usize>,
+    writing: Option<usize>,
+}
+
+fn row_key(doc: &Doc, row: &Row, writing: bool) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(row).hash(&mut h);
+    writing.hash(&mut h);
+    match row {
+        Row::OutdatedHead => {}
+        Row::Outdated(id) => id.to_string().hash(&mut h),
+        Row::Section(i) => doc.sections[*i].title.hash(&mut h),
+        Row::File(i) | Row::NoText(i) => {
+            let f = &doc.files[*i];
+            (&f.path, f.section, f.folded).hash(&mut h);
+        }
+        Row::Gap { file, n, .. } => (&doc.files[*file].path, n).hash(&mut h),
+        Row::Line(i) => {
+            let l = &doc.lines[*i];
+            (&l.path, l.old, l.new, &l.text).hash(&mut h);
+            doc.threads.get(i).map_or(0, Vec::len).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+fn counts(added: usize, removed: usize) -> String {
+    match (added, removed) {
+        (a, 0) => format!("+{a}"),
+        (0, r) => format!("\u{2212}{r}"),
+        (a, r) => format!("+{a} \u{2212}{r}"),
+    }
+}
 
 impl App {
     /// A block of rows. Long lines scroll sideways; `name` keeps the position.
@@ -82,115 +132,6 @@ impl App {
             .map(|l| self.code_line(l.kind, &l.text).into_any_element())
             .collect();
         self.code_block(name, rows)
-    }
-
-    /// The files of a page, with a cursor, comments and the comment field.
-    fn diff(
-        &self,
-        col: &Col,
-        files: Vec<&FileDiff>,
-        cursor: Option<usize>,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
-        let p = self.palette;
-        let comments: &[Comment] = replica!(self)
-            .content(&col.node)
-            .map_or(&[], |c| c.comments());
-        let lines: Vec<CodeLine> = code_lines(files.iter().copied())
-            .into_iter()
-            .take(MAX_LINES)
-            .collect();
-        let mut blocks = Vec::new();
-        let mut at = 0;
-        while at < lines.len() {
-            let path = lines[at].path.clone();
-            let mut rows = Vec::new();
-            while at < lines.len() && lines[at].path == path {
-                let l = &lines[at];
-                let n = at;
-                let col2 = col.clone();
-                let asked = col.clone();
-                let cur = cursor == Some(n);
-                rows.push(
-                    div()
-                        .id(("line", n))
-                        .test_support()
-                        .debug_selector(move || format!("line-{n}"))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                let target = Target::Line(asked.clone(), n);
-                                this.open_menu(target, event.position, window, cx);
-                            }),
-                        )
-                        .border_l_2()
-                        .border_color(if cur { p.here } else { transparent_black() })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.view.state_mut(&col2).line = n;
-                            cx.notify();
-                        }))
-                        .child(
-                            self.code_line(l.kind, &l.text)
-                                .when(cur && l.kind == LineKind::Context, |d| d.bg(p.sel)),
-                        )
-                        .into_any_element(),
-                );
-                let here: Vec<_> = comments
-                    .iter()
-                    .filter(|c| !c.resolved)
-                    .filter(|c| {
-                        matches!(&c.anchor, Anchor::Line { path, line, quote }
-                            if *path == l.path && *line == l.line && *quote == l.text)
-                    })
-                    .map(|c| self.thread(c))
-                    .collect();
-                let writing = matches!(self.writing(),
-                    Some(Writing::Line { node, index, .. }) if *node == col.node && *index == n);
-                if !here.is_empty() || writing {
-                    rows.push(
-                        div()
-                            .mx(px(12.))
-                            .my(px(4.))
-                            .max_w(px(440.))
-                            .pl(px(8.))
-                            .border_l_2()
-                            .border_color(p.needdot)
-                            .font_family(SharedString::from(self.config.ui_font.clone()))
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(p.ink2)
-                            .children(here)
-                            .when(writing, |d| d.child(Input::new(&self.comment)))
-                            .into_any_element(),
-                    );
-                }
-                at += 1;
-            }
-            blocks.push(
-                div()
-                    .flex_none()
-                    .mt(px(16.))
-                    .child(
-                        div()
-                            .font_family(self.mono())
-                            .text_size(px(12.))
-                            .text_color(p.ink2)
-                            .child(path.clone()),
-                    )
-                    .child(self.code_block(format!("{}-{path}", col.node), rows)),
-            );
-        }
-        // Binary files and renames have no lines to show.
-        for f in files.iter().filter(|f| f.hunks.is_empty()) {
-            blocks.push(
-                div()
-                    .mt(px(12.))
-                    .text_size(px(12.))
-                    .text_color(p.ink2)
-                    .child(format!("{}: {:?}, no text to show", f.path, f.change)),
-            );
-        }
-        blocks
     }
 
     fn marked(&self, marked: &Marked, color: Hsla) -> StyledText {
@@ -332,51 +273,668 @@ impl App {
             .children(fact("Not sure about", &doc.unsure))
     }
 
-    /// A step of the walkthrough or a turn.
-    fn pages(&self, col: &Col, tab: usize, on: bool, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
-        let st = self.view.state(col);
+    /// Builds the column's document and brings its list in step.
+    fn refresh_diff(&mut self, col: &Col) {
         let replica = replica!(self);
-        let Some(page) = review_page(replica, &col.node, tab, st.page) else {
-            return div().text_color(p.ink2).child("No changes yet.");
+        let doc = self.view.doc(replica, col);
+        let st = self.view.state(col);
+        let here = doc.resolve(st.at.as_ref());
+        let cursor = doc.stops.get(here).copied();
+        let selected = match &st.mark {
+            Some(mark) => {
+                let other = doc.stops.get(doc.resolve(Some(mark))).copied();
+                let (a, b) = (cursor.unwrap_or(0), other.unwrap_or(0));
+                a.min(b)..=a.max(b)
+            }
+            #[allow(clippy::reversed_empty_ranges)]
+            None => 1..=0,
         };
-        let others = page
-            .shared_with
+        let writing = match self.writing() {
+            Some(Writing::Line { node, at, .. }) if *node == col.node => {
+                doc.stops.get(doc.resolve(Some(at))).copied()
+            }
+            _ => None,
+        };
+        let keys: Vec<u64> = doc
+            .rows
             .iter()
-            .filter_map(|id: &NodeId| replica.node(id).map(|n| n.title.clone()))
-            .collect::<Vec<_>>();
-        let cursor = on.then_some(st.line);
+            .enumerate()
+            .map(|(i, r)| row_key(&doc, r, writing == Some(i)))
+            .collect();
+        for path in &doc.wanted {
+            self.backend.file(&col.node, path);
+        }
+        let view = self.diffs.entry(col.clone()).or_insert_with(|| DiffView {
+            doc: Rc::default(),
+            list: ListState::new(0, ListAlignment::Top, px(600.)),
+            keys: Vec::new(),
+            moved: 0,
+            cursor: None,
+            selected: 0..=0,
+            writing: None,
+        });
+        // Only what differs is measured again, so the place is kept.
+        let head = view
+            .keys
+            .iter()
+            .zip(&keys)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let most = view.keys.len().min(keys.len()) - head;
+        let ends = view.keys.iter().rev().zip(keys.iter().rev());
+        let tail = ends.take(most).take_while(|(a, b)| a == b).count();
+        if head + tail < view.keys.len() || head + tail < keys.len() {
+            view.list
+                .splice(head..view.keys.len() - tail, keys.len() - tail - head);
+        }
+        view.keys = keys;
+        if view.moved != st.moved
+            && let Some(row) = cursor
+        {
+            if st.jumped {
+                // With its file's header, and a heading, in view.
+                view.list.scroll_to(ListOffset {
+                    item_ix: row.saturating_sub(2),
+                    offset_in_item: px(0.),
+                });
+            } else {
+                view.list.scroll_to_reveal_item(row);
+                // The stuck file name covers the top: keep the cursor under it.
+                if view.list.logical_scroll_top().item_ix + 1 >= row {
+                    view.list.scroll_to(ListOffset {
+                        item_ix: row.saturating_sub(2),
+                        offset_in_item: px(0.),
+                    });
+                }
+            }
+            view.moved = st.moved;
+        }
+        view.doc = Rc::new(doc);
+        view.cursor = cursor;
+        view.selected = selected;
+        view.writing = writing;
+    }
+
+    fn comment_box(&self, c: &Comment, tag: String) -> Div {
+        let p = self.palette;
         div()
+            .my(px(4.))
+            .max_w(px(520.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(p.edge)
+            .border_l_2()
+            .border_color(if c.sent { p.here } else { p.needdot })
+            .bg(p.surface)
+            .font_family(SharedString::from(self.config.ui_font.clone()))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(p.ink2)
+            .child(div().text_color(p.ink3).child(tag))
+            .child(self.thread(c))
+    }
+
+    fn tag(c: &Comment) -> String {
+        let state = if c.sent { "sent" } else { "not sent" };
+        match &c.anchor {
+            Anchor::Line {
+                line,
+                end: Some(end),
+                ..
+            } => format!("lines {line}\u{2013}{end}, {state}"),
+            Anchor::Line { line, .. } => format!("line {line}, {state}"),
+            Anchor::Text { .. } => state.to_owned(),
+        }
+    }
+
+    fn find_comment(&self, col: &Col, id: &CommentId) -> Option<&Comment> {
+        let content = replica!(self).content(&col.node)?;
+        content.comments().iter().find(|c| c.id == *id)
+    }
+
+    fn code_row(
+        &self,
+        col: &Col,
+        l: &CodeLine,
+        row: usize,
+        cursor: bool,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let number = |n: Option<u32>| {
+            div()
+                .flex_none()
+                .w(px(38.))
+                .pr(px(6.))
+                .text_color(p.ink3)
+                .flex()
+                .justify_end()
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+        let (sign, bg, word) = match l.kind {
+            LineKind::Add => ('+', Some(p.add), p.addw),
+            LineKind::Remove => ('-', Some(p.del), p.delw),
+            LineKind::Context => (' ', None, p.raised),
+        };
+        // Tabs and nothing else would collapse the row.
+        let shown = l.text.replace('\t', "    ");
+        let words = l.words.clone().map(|w| {
+            let at = |to: usize| to + 3 * l.text[..to].matches('\t').count();
+            (
+                at(w.start)..at(w.end),
+                HighlightStyle {
+                    background_color: Some(word),
+                    ..Default::default()
+                },
+            )
+        });
+        let col = col.clone();
+        let asked = col.clone();
+        // Lines are named by their place among the stops.
+        let stop = self
+            .diffs
+            .get(&col)
+            .and_then(|v| v.doc.stops.binary_search(&row).ok())
+            .unwrap_or_default();
+        div()
+            .id(("line", stop))
+            .test_support()
+            .debug_selector(move || format!("line-{stop}"))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let target = Target::Line(asked.clone(), stop);
+                    this.open_menu(target, event.position, window, cx);
+                }),
+            )
+            .flex()
+            .border_l_2()
+            .border_color(if cursor { p.here } else { transparent_black() })
+            .when_some(bg, |d, bg| d.bg(bg))
+            .when(cursor && bg.is_none(), |d| d.bg(p.sel))
+            .when(selected, |d| d.bg(p.here.opacity(0.18)))
+            .child(number(l.old))
+            .child(number(l.new))
+            .child(div().flex_none().w(px(14.)).child(sign.to_string()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr(px(8.))
+                    .child(StyledText::new(shown).with_highlights(words)),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.click_line(&col, row, event.modifiers().shift);
+                cx.notify();
+            }))
+    }
+
+    /// Puts the cursor on a row; with Shift, selects from where it was.
+    fn click_line(&mut self, col: &Col, row: usize, extend: bool) {
+        let Some(view) = self.diffs.get(col) else {
+            return;
+        };
+        let Some(stop) = view.doc.stops.iter().position(|r| *r == row) else {
+            return;
+        };
+        let at = view.doc.at(stop);
+        let st = self.view.state_mut(col);
+        if extend {
+            let from = st.mark.take().or_else(|| st.at.clone());
+            st.mark = from.or_else(|| view.doc.at(view.doc.resolve(None)));
+        } else {
+            st.mark = None;
+        }
+        st.at = at;
+    }
+
+    fn file_row(&self, col: &Col, file: usize, cursor: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let Some(view) = self.diffs.get(col) else {
+            return div();
+        };
+        let f = &view.doc.files[file];
+        let tab = self.view.shown_tab(replica!(self), col);
+        let (col1, col2) = (col.clone(), col.clone());
+        let name = match f.change {
+            FileChange::Added => format!("{}  (new)", f.path),
+            FileChange::Deleted => format!("{}  (deleted)", f.path),
+            FileChange::Renamed => format!("{}  (renamed)", f.path),
+            FileChange::Modified => f.path.clone(),
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .py(px(5.))
+            .px(px(8.))
+            .bg(if cursor { p.sel } else { p.raised })
+            .border_l_2()
+            .border_color(if cursor { p.here } else { transparent_black() })
+            .font_family(self.mono())
+            .text_size(px(12.))
+            .child(
+                div()
+                    .id(("fold", file))
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .child(format!(
+                        "{} {name}",
+                        if f.folded { "\u{25b8}" } else { "\u{25be}" }
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.view.toggle_file(&col1, file, replica!(this));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink3)
+                    .child(counts(f.added, f.removed)),
+            )
+            .when(tab == 2, |d| {
+                d.child(
+                    div()
+                        .id(("viewed", file))
+                        .test_support()
+                        .flex_none()
+                        .cursor_pointer()
+                        .font_family(SharedString::from(self.config.ui_font.clone()))
+                        .text_color(if f.viewed { p.here } else { p.ink3 })
+                        .child(if f.viewed {
+                            "\u{2713} viewed"
+                        } else {
+                            "m: viewed"
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let effects = this.view.toggle_viewed(&col2, file, replica!(this));
+                            this.run(effects, window, cx);
+                        })),
+                )
+            });
+        div().pt(px(12.)).child(head)
+    }
+
+    /// The field for a comment, under its line.
+    fn composer(&self, ask: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let buttons = [
+            ("Add to review", "Enter", false),
+            ("Ask now", "\u{2318}Enter", true),
+        ];
+        div()
+            .mx(px(12.))
+            .my(px(4.))
+            .max_w(px(520.))
+            .font_family(SharedString::from(self.config.ui_font.clone()))
+            .child(Input::new(&self.comment))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .mb(px(12.))
+                    .gap(px(6.))
+                    .mt(px(4.))
+                    .text_size(px(12.))
+                    .children(buttons.into_iter().filter(|(_, _, now)| *now || !ask).map(
+                        |(label, key, now)| {
+                            let key = if ask { "Enter" } else { key };
+                            button(label, label, key, now == ask, p).on_click(cx.listener(
+                                move |this, _, window, cx| this.submit_comment(now, window, cx),
+                            ))
+                        },
+                    )),
+            )
+    }
+
+    fn diff_row(&mut self, col: &Col, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let Some(view) = self.diffs.get(col) else {
+            return div().into_any_element();
+        };
+        let doc = view.doc.clone();
+        let (cursor, selected, writing) = (
+            view.cursor == Some(ix) && self.view.active() == Some(col),
+            view.selected.contains(&ix),
+            view.writing == Some(ix),
+        );
+        let row = div().w_full().px(px(16.));
+        let Some(kind) = doc.rows.get(ix) else {
+            return row.into_any_element();
+        };
+        match kind {
+            Row::OutdatedHead => row
+                .pt(px(8.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Comments on lines that have changed"),
+            Row::Outdated(id) => row
+                .border_l_2()
+                .border_color(if cursor { p.here } else { transparent_black() })
+                .children(self.find_comment(col, id).map(|c| {
+                    let path = match &c.anchor {
+                        Anchor::Line { path, .. } => path.clone(),
+                        Anchor::Text { .. } => String::new(),
+                    };
+                    div()
+                        .child(
+                            div()
+                                .font_family(self.mono())
+                                .text_size(px(12.))
+                                .text_color(p.ink3)
+                                .child(format!("{path}: {}", c.anchor.quote())),
+                        )
+                        .child(self.comment_box(c, format!("outdated, {}", Self::tag(c))))
+                })),
+            Row::Section(i) => {
+                let s = &doc.sections[*i];
+                let replica = replica!(self);
+                let others = s
+                    .shared_with
+                    .iter()
+                    .filter_map(|id| replica.node(id).map(|n| n.title.clone()))
+                    .collect::<Vec<_>>();
+                row.pt(px(16.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(14.))
+                            .child(s.title.clone()),
+                    )
+                    .child(div().text_color(p.ink2).child(s.why.clone()))
+                    .when(!others.is_empty(), |d| {
+                        d.child(div().text_color(p.ink2).child(format!(
+                            "{} worked in the same directory, so some of this may be theirs.",
+                            others.join(", ")
+                        )))
+                    })
+            }
+            Row::File(f) => row.child(self.file_row(col, *f, cursor, cx)),
+            Row::Gap { file, n, hidden } => {
+                let (path, n) = (doc.files[*file].path.clone(), *n);
+                let col = col.clone();
+                let said = match hidden {
+                    Some(1) => "1 unchanged line".to_owned(),
+                    Some(h) => format!("{h} unchanged lines"),
+                    None => "unchanged lines below".to_owned(),
+                };
+                row.child(
+                    div()
+                        .id(("gap", ix))
+                        .test_support()
+                        .px(px(10.))
+                        .bg(p.raised)
+                        .text_size(px(12.))
+                        .text_color(p.ink3)
+                        .cursor_pointer()
+                        .child(format!("\u{22ef} {said}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let effects = this.view.unfold(&col, path.clone(), n);
+                            this.run(effects, window, cx);
+                        })),
+                )
+            }
+            Row::Line(i) => {
+                let line = self.code_row(col, &doc.lines[*i], ix, cursor, selected, cx);
+                let threads: Vec<_> = doc
+                    .threads
+                    .get(i)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| self.find_comment(col, id))
+                    .map(|c| self.comment_box(c, Self::tag(c)).mx(px(12.)))
+                    .collect();
+                let ask = matches!(self.writing(), Some(Writing::Line { ask: true, .. }));
+                row.font_family(self.mono())
+                    .text_size(px(12.5))
+                    .line_height(px(20.))
+                    .child(line)
+                    .children(threads)
+                    .when(writing, |d| d.child(self.composer(ask, cx)))
+            }
+            Row::NoText(f) => {
+                let file = &doc.files[*f];
+                row.py(px(4.))
+                    .text_size(px(12.))
                     .text_color(p.ink2)
-                    .child(format!(
-                        "{} {} of {}",
-                        page.noun,
-                        page.index + 1,
-                        page.count
-                    ))
-                    .when(page.count > 1, |d| d.child(kbd(",", p)).child(kbd(".", p))),
-            )
-            .child(Self::lead(page.title))
-            .child(
+                    .child(format!("{:?}, no text to show", file.change))
+            }
+        }
+        .into_any_element()
+    }
+
+    /// The outline: sections and their files, with what is read and commented.
+    fn rail(&self, col: &Col, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let p = self.palette;
+        let view = self.diffs.get(col)?;
+        let doc = &view.doc;
+        let here = view.cursor.map(|row| {
+            let before = doc.files.iter().take_while(|f| f.row <= row);
+            before.count().saturating_sub(1)
+        });
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut section = None;
+        for (i, f) in doc.files.iter().enumerate() {
+            if section != Some(f.section) {
+                section = Some(f.section);
+                let title = &doc.sections[f.section].title;
+                if !title.is_empty() {
+                    rows.push(
+                        div()
+                            .px(px(10.))
+                            .pt(px(8.))
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(p.ink3)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.clone())
+                            .into_any_element(),
+                    );
+                }
+            }
+            let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_owned();
+            let col = col.clone();
+            rows.push(
                 div()
-                    .max_w(px(480.))
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .child(page.why),
-            )
-            .when(!others.is_empty(), |d| {
-                d.child(div().mt(px(8.)).text_color(p.ink2).child(format!(
-                    "{} worked in the same directory, so some of this may be theirs.",
-                    others.join(", ")
-                )))
-            })
-            .children(self.diff(col, page.files, cursor, cx))
+                    .id(("outline", i))
+                    .test_support()
+                    .flex()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .border_l_2()
+                    .border_color(if here == Some(i) {
+                        p.here
+                    } else {
+                        transparent_black()
+                    })
+                    .when(here == Some(i), |d| d.bg(p.sel))
+                    .cursor_pointer()
+                    .child(div().flex_none().text_color(p.ink3).child(if f.viewed {
+                        "\u{2713}"
+                    } else {
+                        "\u{25cb}"
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(f.viewed, |d| d.text_color(p.ink3))
+                            .child(name),
+                    )
+                    .when(f.comments > 0, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(p.need)
+                                .child(format!("\u{25cf}{}", f.comments)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(p.ink3)
+                            .child(counts(f.added, f.removed)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.view.go_to_file(&col, i, replica!(this));
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        Some(
+            div()
+                .id("rail")
+                .flex_none()
+                .w(px(RAIL_WIDTH))
+                .h_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .border_r_1()
+                .border_color(p.line)
+                .bg(p.raised)
+                .text_size(px(12.))
+                .pb(px(12.))
+                .children(rows),
+        )
+    }
+
+    /// The diff: outline, list and the header of the file being read.
+    fn changes(&mut self, col: &Col, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        self.refresh_diff(col);
+        let wide = self
+            .review_widths
+            .borrow()
+            .get(col)
+            .is_some_and(|w| *w >= RAIL_FROM);
+        let widths = self.review_widths.clone();
+        let app = cx.entity();
+        let measured = col.clone();
+        // The outline needs room, which is only known once laid out.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                let old = widths.borrow_mut().insert(measured, width);
+                if old.is_none_or(|old| (old >= RAIL_FROM) != (width >= RAIL_FROM)) {
+                    cx.defer(move |cx| app.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let body = div().relative().flex_1().min_h_0().flex().child(measure);
+        let Some(view) = self.diffs.get(col) else {
+            return body;
+        };
+        if view.doc.rows.is_empty() {
+            return body.child(
+                div()
+                    .px(px(24.))
+                    .text_color(p.ink2)
+                    .child("No changes to review yet."),
+            );
+        }
+        let top = view.list.logical_scroll_top();
+        // Stays at the top once its own header has scrolled away. A header or
+        // heading that is wholly at the top must not be covered.
+        let at_top = top.offset_in_item == px(0.)
+            && matches!(
+                view.doc.rows.get(top.item_ix),
+                Some(Row::File(_) | Row::Section(_) | Row::OutdatedHead)
+            );
+        let stuck = view
+            .doc
+            .files
+            .iter()
+            .rev()
+            .find(|f| f.row <= top.item_ix)
+            .filter(|f| !at_top && !f.folded)
+            .map(|f| f.path.clone());
+        let list_state = view.list.clone();
+        let app = cx.entity();
+        let drawn = col.clone();
+        // Laying the list out can move it (a jump to a row not yet measured),
+        // after the header above was chosen. Draw again if it did.
+        let (state, again) = (list_state.clone(), app.clone());
+        let settle = canvas(
+            move |_, _, cx| {
+                let now = state.logical_scroll_top();
+                if now.item_ix != top.item_ix || now.offset_in_item != top.offset_in_item {
+                    let again = again.clone();
+                    cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        let rows = list(list_state, move |ix, _, cx| {
+            app.update(cx, |this, cx| this.diff_row(&drawn, ix, cx))
+        })
+        .size_full();
+        body.when(wide, |d| d.children(self.rail(col, cx))).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(rows)
+                .child(settle)
+                .children(stuck.map(|path| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .px(px(24.))
+                        .py(px(4.))
+                        .bg(p.surface)
+                        .border_b_1()
+                        .border_color(p.line)
+                        .font_family(self.mono())
+                        .text_size(px(12.))
+                        .truncate()
+                        .child(path)
+                })),
+        )
+    }
+
+    /// What is waiting, under the diff.
+    fn tray(&self, col: &Col) -> Option<Div> {
+        let p = self.palette;
+        let replica = replica!(self);
+        let mut said = Vec::new();
+        match unsent(replica, &col.node).len() {
+            0 => {}
+            1 => said.push("1 comment waits for your verdict".to_owned()),
+            n => said.push(format!("{n} comments wait for your verdict")),
+        }
+        if let Some(view) = self.diffs.get(col) {
+            match view.doc.outdated.len() {
+                0 => {}
+                1 => said.push("1 comment is on a line that changed".to_owned()),
+                n => said.push(format!("{n} comments are on lines that changed")),
+            }
+        }
+        if self.view.moved_on(col, replica) {
+            said.push("Changed since you looked".to_owned());
+        }
+        (!said.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .px(px(24.))
+                .py(px(6.))
+                .bg(p.needbg)
+                .text_color(p.need)
+                .text_size(px(12.))
+                .child(said.join("  \u{b7}  "))
+        })
     }
 
     pub(super) fn review(
@@ -387,10 +945,12 @@ impl App {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
+        self.view.see(col, replica!(self));
         let scroll = self.scroll_handle(col);
         let tab = self.view.state(col).tab;
-        let tabs = div().flex().flex_none().gap(px(16.)).mb(px(20.)).children(
-            ["Behaviour", "Walkthrough", "Turns"]
+        let shown = self.view.shown_tab(replica!(self), col);
+        let tabs = div().flex().flex_none().gap(px(16.)).children(
+            ["Behaviour", "Changes", "Turns"]
                 .into_iter()
                 .enumerate()
                 .map(|(i, name)| {
@@ -420,25 +980,73 @@ impl App {
                 }),
         );
         let replica = replica!(self);
-        let review = replica.review(&col.node);
-        let has_changes = review_page(replica, &col.node, 3, 0).is_some();
-        let note = |text: String| div().mb(px(12.)).text_color(p.ink2).child(text);
-        let content = match review.map(|r| &r.progress) {
-            _ if replica.content(&col.node).is_none() => div().child(note("Loading...".into())),
-            _ if tab != 1 => self.pages(col, tab, on, cx),
-            Some(ReviewProgress::Ready { .. }) => self.behaviour(col, on, cx),
-            Some(ReviewProgress::Generating) => div().child(note(
-                "Writing the review. The diff is on tabs 2 and 3 meanwhile.".into(),
-            )),
-            Some(ReviewProgress::Failed { error }) => div()
-                .child(note(format!("Could not write the review: {error}")))
-                .child(self.pages(col, 2, on, cx)),
-            None if has_changes => div()
-                .child(note(
-                    "No written review yet: this is the plain diff.".into(),
-                ))
-                .child(self.pages(col, 2, on, cx)),
-            None => div().child(note("No changes to review yet.".into())),
+        let loaded = replica.content(&col.node).is_some();
+        let progress = replica.review(&col.node).map(|r| r.progress.clone());
+        let has_changes = replica.content(&col.node).is_some_and(|c| {
+            c.changes().is_some_and(|c| !c.files.is_empty())
+                || c.turns().iter().any(|t| !t.files.is_empty())
+        });
+        let note = |text: String| {
+            div()
+                .flex_none()
+                .px(px(24.))
+                .pb(px(8.))
+                .text_color(p.ink2)
+                .child(text)
+        };
+        let said = match &progress {
+            Some(ReviewProgress::Generating) if shown == 1 => {
+                Some("Writing the review. The diff is on tabs 2 and 3 meanwhile.".to_owned())
+            }
+            Some(ReviewProgress::Failed { error }) if tab == 1 => {
+                Some(format!("Could not write the review: {error}"))
+            }
+            None if tab == 1 && has_changes => {
+                Some("No written review yet: this is the plain diff.".to_owned())
+            }
+            _ => None,
+        };
+        let diff = (loaded && shown != 1).then(|| self.changes(col, cx));
+        let progress_line = self.diffs.get(col).filter(|_| shown == 2).map(|view| {
+            let files = &view.doc.files;
+            let viewed = files.iter().filter(|f| f.viewed).count();
+            format!("{viewed}/{} viewed, since last accept", files.len())
+        });
+        let top = div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .px(px(24.))
+            .pt(px(12.))
+            .pb(px(12.))
+            .child(tabs)
+            .children(progress_line.map(|l| {
+                div()
+                    .ml_auto()
+                    .text_size(px(12.))
+                    .text_color(p.ink3)
+                    .child(l)
+            }));
+        let content = if !loaded {
+            note("Loading...".into()).into_any_element()
+        } else if let Some(diff) = diff {
+            diff.into_any_element()
+        } else {
+            div()
+                .id("review")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&scroll)
+                .px(px(24.))
+                .pb(px(24.))
+                .children(
+                    matches!(progress, Some(ReviewProgress::Ready { .. }))
+                        .then(|| self.behaviour(col, on, cx)),
+                )
+                .into_any_element()
         };
         let waiting = replica!(self)
             .ask_of(&col.node)
@@ -465,8 +1073,15 @@ impl App {
                         ))
                     }),
                 )
-                .when(tab != 1, |d| {
-                    d.child(div().ml_auto().child(hint("c", "comment on the line", p)))
+                .when(shown != 1, |d| {
+                    d.child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .gap(px(10.))
+                            .child(hint("c", "comment", p))
+                            .child(hint("a", "ask", p)),
+                    )
                 })
         } else {
             let said = match verdict {
@@ -486,20 +1101,10 @@ impl App {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("review")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&scroll)
-                    .px(px(24.))
-                    .pt(px(12.))
-                    .pb(px(24.))
-                    .child(tabs)
-                    .child(content),
-            )
+            .child(top)
+            .children(said.map(note))
+            .child(content)
+            .children((shown != 1).then(|| self.tray(col)).flatten())
             .child(actions)
             .into_any_element()
     }

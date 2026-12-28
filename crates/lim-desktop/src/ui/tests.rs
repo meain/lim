@@ -523,3 +523,92 @@ fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
     click(cx, "menu-close");
     assert_eq!(cols(&view, cx), ["a1", "a7"]);
 }
+
+/// Gives the fixture's reviewed agent one added file of `count` lines.
+fn big_changes(view: &Entity<App>, count: usize, cx: &mut VisualTestContext) {
+    let lines = (0..count)
+        .map(|n| lim_proto::DiffLine {
+            kind: lim_proto::LineKind::Add,
+            text: format!("line {n}"),
+        })
+        .collect();
+    let changes = lim_proto::Changes {
+        end: "big".into(),
+        files: vec![lim_proto::FileDiff {
+            path: "big.rs".into(),
+            old_path: None,
+            change: lim_proto::FileChange::Added,
+            hunks: vec![lim_proto::Hunk {
+                old_start: 0,
+                new_start: 1,
+                lines,
+            }],
+            hash: "big".into(),
+        }],
+    };
+    view.update(cx, |app, cx| {
+        let crate::backend::Backend::Demo(demo) = &mut app.backend else {
+            panic!("the demo backend");
+        };
+        demo.apply_event(lim_proto::Event::ChangesChanged {
+            node: "a7".into(),
+            changes,
+        });
+        cx.notify();
+    });
+}
+
+/// The fixture's review on its changes tab, alone in a wide window.
+fn open_changes(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show_view("a7".into(), View::Review);
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    keys(cx, "2");
+    frame(cx);
+    (view, cx)
+}
+
+#[gpui_kit::test]
+fn the_diff_scrolls_to_the_cursor_through_thousands_of_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open_changes(cx);
+    big_changes(&view, 5_000, cx);
+    frame(cx);
+    keys(cx, "g");
+    frame(cx);
+    assert!(cx.debug_bounds("line-0").is_some());
+    assert!(
+        cx.debug_bounds("line-4999").is_none(),
+        "only what shows is drawn"
+    );
+    keys(cx, "shift-g");
+    frame(cx);
+    assert!(cx.debug_bounds("line-4999").is_some());
+}
+
+#[gpui_kit::test]
+fn command_enter_asks_the_agent_at_once(cx: &mut TestAppContext) {
+    let (view, cx) = open_changes(cx);
+    keys(cx, "j c");
+    cx.simulate_input("why this?");
+    keys(cx, "cmd-enter");
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        let comments = replica.content(&"a7".into()).unwrap().comments();
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].sent, "not held for the verdict");
+        assert!(app.view.writing.is_none());
+    });
+    keys(cx, "c");
+    cx.simulate_input("and this");
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        let comments = replica.content(&"a7".into()).unwrap().comments();
+        assert!(!comments[1].sent);
+    });
+}

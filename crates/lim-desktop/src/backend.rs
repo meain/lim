@@ -148,6 +148,9 @@ impl Demo {
             | Event::CommentReplied { node, .. }
             | Event::CommentResolved { node, .. }
             | Event::ReviewDecided { node, .. }
+            | Event::ChangesChanged { node, .. }
+            | Event::FileViewed { node, .. }
+            | Event::CommentDelivered { node, .. }
             | Event::ReviewChanged { node, .. } => Update::Content { node: node.clone() },
             Event::CommentAdded { comment } => Update::Content {
                 node: comment.node.clone(),
@@ -188,6 +191,13 @@ impl Demo {
             self.reply(&node);
         }
         id
+    }
+
+    /// Puts an event in, as if the server had made it.
+    #[cfg(test)]
+    pub(crate) fn apply_event(&mut self, event: Event) {
+        let envelope = self.fixture.stamp(event);
+        self.apply(&envelope);
     }
 
     /// Starts streaming a reply in a chat.
@@ -252,6 +262,13 @@ impl Backend {
     pub fn page(&mut self, node: &NodeId) {
         if let Self::Live(c) = self {
             c.page(node);
+        }
+    }
+
+    /// Asks for a changed file in full. The fixture has none to give.
+    pub fn file(&mut self, node: &NodeId, path: &str) {
+        if let Self::Live(c) = self {
+            c.file(node, path);
         }
     }
 

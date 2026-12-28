@@ -43,6 +43,22 @@ pub(crate) fn open(state: &mut State, out: &mut Outcome, node: &NodeId) -> Resul
     let turns = state.store.turns(node).map_err(internal)?;
     let row = state.store.agent(node).map_err(internal)?;
     let end = turns.iter().rev().find_map(|t| t.end_tree.clone());
+    // Agents from before changes were recorded, or a turn whose diff failed.
+    if let Some(end) = &end
+        && state
+            .store
+            .changes(node)
+            .map_err(internal)?
+            .is_none_or(|c| c.end != *end)
+        && let Some(base) = agent::review_base(state, node)
+    {
+        out.after.push(After::Changes {
+            node: node.clone(),
+            cwd: PathBuf::from(&info.cwd),
+            base,
+            end: end.clone(),
+        });
+    }
     // Since the last accept, or since the first turn.
     let first = turns.iter().find_map(|t| t.start_tree.clone());
     let base = row.review_base.or(first);
@@ -85,6 +101,36 @@ pub(crate) fn open(state: &mut State, out: &mut Outcome, node: &NodeId) -> Resul
         model: info.model,
     }));
     Ok(())
+}
+
+/// Records what is up for review, off the state lock.
+pub(crate) fn record_changes(
+    inner: &Arc<Inner>,
+    node: NodeId,
+    cwd: PathBuf,
+    base: String,
+    end: String,
+) {
+    let owner = inner.clone();
+    owner.keep(std::thread::spawn({
+        let inner = inner.clone();
+        move || {
+            let Some(changes) = agent::up_for_review(&inner, &cwd, base, &end) else {
+                return;
+            };
+            let mut state = inner.state();
+            // A turn may have ended meanwhile and recorded newer ones.
+            let latest = state.store.turns(&node).ok();
+            let latest = latest.and_then(|t| t.into_iter().rev().find_map(|t| t.end_tree));
+            if inner.stopping() || latest.as_deref() != Some(end.as_str()) {
+                return;
+            }
+            let event = Event::ChangesChanged { node, changes };
+            if let Err(e) = state.commit(vec![event], None, Vec::new()) {
+                eprintln!("lim-server: changes: {}", e.message);
+            }
+        }
+    }));
 }
 
 pub(crate) fn spawn(inner: &Arc<Inner>, job: Job) {

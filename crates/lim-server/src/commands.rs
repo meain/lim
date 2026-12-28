@@ -25,6 +25,12 @@ pub(crate) enum After {
     Actor(NodeId, agent::Msg),
     Stop(NodeId),
     Review(review::Job),
+    Changes {
+        node: NodeId,
+        cwd: std::path::PathBuf,
+        base: String,
+        end: String,
+    },
 }
 
 /// Stores the outcome and starts its work.
@@ -53,6 +59,12 @@ pub(crate) fn finish(
             }
             After::Stop(node) => agent::stop(inner, state, &node),
             After::Review(job) => review::spawn(inner, job),
+            After::Changes {
+                node,
+                cwd,
+                base,
+                end,
+            } => review::record_changes(inner, node, cwd, base, end),
         }
     }
     Ok(outcome.created)
@@ -156,6 +168,30 @@ pub(crate) fn review_summary(state: &State, node: &NodeId, summary: &str) -> Vec
         .collect()
 }
 
+/// Where a line comment is: `path:12`, or `path:12-14`.
+fn place(anchor: &Anchor) -> String {
+    match anchor {
+        Anchor::Line {
+            path,
+            line,
+            end: Some(end),
+            ..
+        } if end != line => format!("{path}:{line}-{end}"),
+        Anchor::Line { path, line, .. } => format!("{path}:{line}"),
+        Anchor::Text { .. } => String::new(),
+    }
+}
+
+/// How a comment is named to the agent that has to answer it.
+pub(crate) fn tag(comment: &CommentId) -> String {
+    format!("[comment {comment}]")
+}
+
+/// Ends every prompt that carries comments.
+const HOW_TO_REPLY: &str = "Answer each comment with the `reply_comment` tool of the `lim` \
+     MCP server, giving the id after \"comment\". What you write in chat does not reach \
+     the comment thread.";
+
 /// A prompt for an agent: it shows in the transcript at once and is run when
 /// the agent is free.
 pub(crate) fn prompt(
@@ -163,7 +199,17 @@ pub(crate) fn prompt(
     out: &mut Outcome,
     node: &NodeId,
     text: String,
-    comment: Option<(NodeId, CommentId)>,
+) -> Result<(), Error> {
+    withdraw_review(state, out, node);
+    prompt_keeping_review(state, out, node, text)
+}
+
+/// [`prompt`], leaving "Ready for review" in the inbox.
+fn prompt_keeping_review(
+    state: &State,
+    out: &mut Outcome,
+    node: &NodeId,
+    text: String,
 ) -> Result<(), Error> {
     let status = agent_info(state, node)?.status.clone();
     if state.replica.is_archived(node) {
@@ -182,7 +228,6 @@ pub(crate) fn prompt(
             },
         },
     });
-    withdraw_review(state, out, node);
     if matches!(
         status,
         AgentStatus::Idle | AgentStatus::Failed { .. } | AgentStatus::Interrupted
@@ -194,11 +239,7 @@ pub(crate) fn prompt(
     }
     out.after.push(After::Actor(
         node.clone(),
-        agent::Msg::Prompt(agent::Prompt {
-            turn,
-            text,
-            comment,
-        }),
+        agent::Msg::Prompt(agent::Prompt { turn, text }),
     ));
     Ok(())
 }
@@ -318,7 +359,7 @@ fn run(
             if text.trim().is_empty() {
                 return Err(invalid("the prompt is empty"));
             }
-            prompt(state, out, &node, text.clone(), None)?;
+            prompt(state, out, &node, text.clone())?;
             if state
                 .replica
                 .node(&node)
@@ -393,12 +434,26 @@ fn run(
                 agent_info(state, to)?;
             }
             let comment = CommentId::new(new_id());
+            let question = matches!(anchor, Anchor::Line { .. }) && to.as_ref() == Some(&id);
+            let tag = tag(&comment);
             let message = match &anchor {
                 Anchor::Text { quote, .. } => {
-                    format!("Comment on \"{title}\":\n> {}\n\n{text}", quoted(quote))
+                    format!(
+                        "{tag} on \"{title}\":\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
+                        quoted(quote)
+                    )
                 }
-                Anchor::Line { path, line, quote } => {
-                    format!("Comment on {path}:{line}:\n> {}\n\n{text}", quoted(quote))
+                Anchor::Line { quote, .. } => {
+                    let at = place(&anchor);
+                    let ask = if question {
+                        "A question about your change. Answer it; do not edit any files.\n\n"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{ask}{tag} on {at}:\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
+                        quoted(quote)
+                    )
                 }
             };
             out.events.push(Event::CommentAdded {
@@ -411,11 +466,18 @@ fn run(
                     at: now(),
                     replies: Vec::new(),
                     resolved: false,
+                    sent: to.is_some(),
                 },
             });
             if let Some(to) = to {
                 out.side.push(deliver(&comment, &to));
-                prompt(state, out, &to, message, Some((id, comment)))?;
+                // Asking the author about their own change does not take the
+                // change out of review; a turn that edits files replaces it.
+                if question {
+                    prompt_keeping_review(state, out, &to, message)?;
+                } else {
+                    prompt(state, out, &to, message)?;
+                }
             }
         }
         Command::ReplyComment {
@@ -436,11 +498,16 @@ fn run(
             let to = state.store.comment_target(&comment).map_err(internal)?;
             if let Some(to) = to.filter(|to| state.replica.node(to).is_some()) {
                 let message = format!(
-                    "Reply on your comment thread about \"{}\":\n> {}\n\n{text}",
+                    "Reply on {} about \"{}\":\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
+                    tag(&comment),
                     quoted(found.anchor.quote()),
                     quoted(&found.text)
                 );
-                prompt(state, out, &to, message, Some((id, comment)))?;
+                if matches!(found.anchor, Anchor::Line { .. }) && to == id {
+                    prompt_keeping_review(state, out, &to, message)?;
+                } else {
+                    prompt(state, out, &to, message)?;
+                }
             }
         }
         Command::ResolveComment { node: id, comment } => {
@@ -453,7 +520,13 @@ fn run(
             node,
             verdict,
             note,
-        } => decide(state, out, node, verdict, note)?,
+            end,
+            comments,
+        } => decide(state, out, node, verdict, note, end, comments)?,
+        Command::SetViewed { node, path, hash } => {
+            agent_info(state, &node)?;
+            out.events.push(Event::FileViewed { node, path, hash });
+        }
         Command::SaveSchedule { schedule } => schedule::save(inner, state, out, schedule)?,
         Command::RemoveSchedule { schedule } => {
             if !state.replica.schedules().iter().any(|s| s.id == schedule) {
@@ -613,11 +686,7 @@ pub(crate) fn add_node(
         });
         out.after.push(After::Actor(
             id.clone(),
-            agent::Msg::Prompt(agent::Prompt {
-                turn,
-                text,
-                comment: None,
-            }),
+            agent::Msg::Prompt(agent::Prompt { turn, text }),
         ));
     }
     out.created = Some(id);
@@ -815,6 +884,8 @@ fn decide(
     node: NodeId,
     verdict: Verdict,
     note: Option<String>,
+    seen: Option<String>,
+    chosen: Option<Vec<CommentId>>,
 ) -> Result<(), Error> {
     agent_info(state, &node)?;
     let turns = state.store.turns(&node).map_err(internal)?;
@@ -823,6 +894,12 @@ fn decide(
         .rev()
         .find_map(|t| t.end_tree.clone())
         .ok_or_else(|| invalid("there are no changes to decide on"))?;
+    if seen.is_some_and(|seen| seen != end) {
+        return Err(error(
+            ErrorCode::Conflict,
+            "the changes moved on since you looked: look again",
+        ));
+    }
     let row = state.store.agent(&node).map_err(internal)?;
     if row.decided.as_deref() == Some(end.as_str()) {
         return Err(error(
@@ -836,27 +913,60 @@ fn decide(
     });
     withdraw_review(state, out, &node);
     out.side.push(set_agent(&node, "decided", end.clone()));
+    let mut unsent = state.store.undelivered(&node).map_err(internal)?;
+    unsent.retain(|c| matches!(c.anchor, Anchor::Line { .. }) && !c.resolved);
+    let (send, keep): (Vec<_>, Vec<_>) = unsent
+        .into_iter()
+        .partition(|c| chosen.as_ref().is_none_or(|ids| ids.contains(&c.id)));
+    let mut listed = String::new();
+    let sends = verdict == Verdict::SentBack || chosen.is_some();
+    for comment in send.iter().filter(|_| sends) {
+        listed.push_str(&format!(
+            "\n\n{} on {}\n> {}\n{}",
+            tag(&comment.id),
+            place(&comment.anchor),
+            quoted(comment.anchor.quote()),
+            comment.text
+        ));
+        // What was added to it since goes too.
+        for reply in comment.replies.iter().filter(|r| r.author == Actor::User) {
+            listed.push_str(&format!("\n{}", reply.text));
+        }
+        out.side.push(deliver(&comment.id, &node));
+        out.events.push(Event::CommentDelivered {
+            node: node.clone(),
+            comment: comment.id.clone(),
+        });
+    }
     match verdict {
-        Verdict::Accepted => out.side.push(set_agent(&node, "review_base", end)),
+        Verdict::Accepted => {
+            out.side.push(set_agent(&node, "review_base", end));
+            // Accepting with a choice made drops what was not chosen.
+            for comment in keep {
+                out.events.push(Event::CommentResolved {
+                    node: node.clone(),
+                    comment: comment.id,
+                });
+            }
+            if !listed.is_empty() {
+                let message = format!(
+                    "I accepted your changes. Some comments to follow up:{listed}\n\n{HOW_TO_REPLY}"
+                );
+                prompt(state, out, &node, message)?;
+            }
+        }
         Verdict::SentBack => {
             let mut message = String::from("I am sending your changes back.");
             if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
                 message.push_str("\n\n");
                 message.push_str(&note);
             }
-            for comment in state.store.undelivered(&node).map_err(internal)? {
-                if let Anchor::Line { path, line, quote } = &comment.anchor
-                    && !comment.resolved
-                {
-                    message.push_str(&format!(
-                        "\n\n{path}:{line}\n> {}\n{}",
-                        quoted(quote),
-                        comment.text
-                    ));
-                    out.side.push(deliver(&comment.id, &node));
-                }
+            if !listed.is_empty() {
+                message.push_str(&listed);
+                message.push_str("\n\n");
+                message.push_str(HOW_TO_REPLY);
             }
-            prompt(state, out, &node, message, None)?;
+            prompt(state, out, &node, message)?;
         }
     }
     Ok(())

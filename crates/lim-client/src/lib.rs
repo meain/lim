@@ -91,6 +91,7 @@ enum Request {
     Subscribe(NodeId),
     Unsubscribe(NodeId),
     Page(NodeId, ItemId),
+    File(NodeId, String),
     Retry,
 }
 
@@ -115,6 +116,8 @@ pub struct Client {
     loading: HashSet<NodeId>,
     /// The item each page in flight was asked before.
     paging: HashMap<NodeId, ItemId>,
+    /// Whole files asked for and not yet arrived.
+    reading: HashSet<(NodeId, String)>,
     pending: HashSet<CommandId>,
 }
 
@@ -141,6 +144,7 @@ impl Client {
             subscriptions: HashMap::new(),
             loading: HashSet::new(),
             paging: HashMap::new(),
+            reading: HashSet::new(),
             pending: HashSet::new(),
         })
     }
@@ -173,6 +177,7 @@ impl Client {
                 Incoming::Disconnected => {
                     self.connected = false;
                     self.paging.clear();
+                    self.reading.clear();
                     updates.push(Update::Disconnected);
                 }
                 Incoming::Refused(error) => updates.push(Update::Refused { error }),
@@ -231,6 +236,20 @@ impl Client {
         self.request(Request::Page(node.clone(), before));
     }
 
+    /// Asks for a changed file in full, which arrives in the replica. Does
+    /// nothing if it is there or on its way, or while disconnected.
+    pub fn file(&mut self, node: &NodeId, path: &str) {
+        let Some(content) = self.replica.content(node) else {
+            return;
+        };
+        if !self.connected || content.file(path).is_some() {
+            return;
+        }
+        if self.reading.insert((node.clone(), path.to_owned())) {
+            self.request(Request::File(node.clone(), path.to_owned()));
+        }
+    }
+
     /// Skips the rest of the backoff, such as when a phone app comes forward.
     pub fn retry_now(&self) {
         self.request(Request::Retry);
@@ -245,6 +264,7 @@ impl Client {
         self.subscriptions.remove(node);
         self.loading.remove(node);
         self.paging.remove(node);
+        self.reading.retain(|(n, _)| n != node);
     }
 
     #[allow(unreachable_patterns)]
@@ -279,6 +299,16 @@ impl Client {
                     let added = self.replica.items(&node).len() - had;
                     updates.push(Update::Paged { node, added });
                 }
+            }
+            ServerFrame::File {
+                node,
+                path,
+                end,
+                lines,
+            } => {
+                self.reading.remove(&(node.clone(), path.clone()));
+                self.replica.put_file(&node, path, &end, lines);
+                updates.push(Update::Content { node });
             }
             ServerFrame::Done { command, created } => {
                 self.pending.remove(&command);
@@ -335,6 +365,10 @@ impl Client {
             _ => false,
         };
         self.replica.apply(&envelope);
+        // A request that was never answered may be made again of new changes.
+        if let Event::ChangesChanged { node, .. } = &envelope.event {
+            self.reading.retain(|(n, _)| n != node);
+        }
         if ignored {
             if let Some(node) = content {
                 self.replica.unload(&node);
@@ -403,7 +437,10 @@ fn content_of(event: &Event) -> Option<&NodeId> {
         | Event::TurnStarted { node, .. }
         | Event::TurnFinished { node, .. }
         | Event::ReviewChanged { node, .. }
-        | Event::ReviewDecided { node, .. } => Some(node),
+        | Event::ReviewDecided { node, .. }
+        | Event::ChangesChanged { node, .. }
+        | Event::FileViewed { node, .. }
+        | Event::CommentDelivered { node, .. } => Some(node),
         Event::CommentAdded { comment } => Some(&comment.node),
         _ => None,
     }

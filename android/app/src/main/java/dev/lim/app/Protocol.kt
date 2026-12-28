@@ -23,6 +23,14 @@ data class Node(
     val kind: JSONObject,
     val raw: String,
 ) {
+    /** Whether this is an HTML page, which is rendered. */
+    val isPage: Boolean
+        get() = when (type) {
+            "artifact" -> kind.optString("mime") == "text/html"
+            "file" -> kind.optString("path").lowercase().let { it.endsWith(".html") || it.endsWith(".htm") }
+            else -> false
+        }
+
     val done get() = kind.optBoolean("done")
     val status get() = kind.optJSONObject("status")?.optString("state")
 
@@ -112,6 +120,54 @@ fun startOptions(json: String): StartOptions {
     )
 }
 
+/** One line of a diff with its number on each side. */
+data class CodeLine(val old: Int?, val new: Int?, val kind: String, val text: String) {
+    /** Which side a comment here counts in, and its number there. */
+    val side get() = if (kind == "remove") "old" else "new"
+    val number get() = (if (kind == "remove") old else new)!!
+}
+
+/** The lines of each hunk of a `FileDiff`, numbered. */
+fun codeLines(file: JSONObject): List<List<CodeLine>> = file.optJSONArray("hunks").objects().map { hunk ->
+    var old = hunk.getInt("old_start")
+    var new = hunk.getInt("new_start")
+    hunk.getJSONArray("lines").objects().map {
+        val kind = it.getString("kind")
+        CodeLine(
+            if (kind == "add") null else old++,
+            if (kind == "remove") null else new++,
+            kind,
+            it.getString("text"),
+        )
+    }
+}
+
+/**
+ * The index of the line a `line` anchor goes under, its last one; null when the
+ * diff no longer has those lines.
+ */
+fun placeOf(anchor: JSONObject, lines: List<CodeLine>): Int? {
+    val line = anchor.getInt("line")
+    val side = anchor.str("side")
+    val quote = anchor.getString("quote").split("\n")
+    for (i in lines.indices) {
+        val first = lines[i]
+        // Comments from before there were sides match either number.
+        val here = if (side == null) first.new == line || first.old == line
+        else (if (side == "old") first.old else first.new) == line
+        if (!here) continue
+        // A range from one side skips the other side's lines.
+        val rest = (i until lines.size).filter { side == null || lines[it].kind == "context" || lines[it].side == side || it == i }
+        if (rest.size >= quote.size && quote.indices.all { lines[rest[it]].text == quote[it] }) return rest[quote.size - 1]
+    }
+    return null
+}
+
+/** Line comments the agent has not been given. */
+fun unsent(comments: List<JSONObject>): List<String> = comments
+    .filter { it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") }
+    .map { it.getString("id") }
+
 /** Builders for `Command`. */
 object Commands {
     private fun command(type: String, vararg fields: Pair<String, Any?>): String {
@@ -128,9 +184,20 @@ object Commands {
     fun reply(ask: String, text: String) =
         command("answer", "ask" to ask, "answer" to JSONObject().put("type", "text").put("text", text))
     fun openReview(node: String) = command("open_review", "node" to node)
-    fun decide(node: String, accept: Boolean, note: String?) = command(
+    /** [end] is the snapshot the reader saw; [comments] the unsent ones to send. */
+    fun decide(node: String, accept: Boolean, note: String?, end: String? = null, comments: List<String>? = null) = command(
         "decide_review", "node" to node,
         "verdict" to if (accept) "accepted" else "sent_back", "note" to note,
+        "end" to end, "comments" to comments?.let { JSONArray(it) },
+    )
+    fun setViewed(node: String, path: String, hash: String?) =
+        command("set_viewed", "node" to node, "path" to path, "hash" to hash)
+    /** A comment on a line of the changes; [ask] sends it to the agent at once. */
+    fun lineComment(node: String, path: String, line: CodeLine, text: String, ask: Boolean) = command(
+        "add_comment", "node" to node,
+        "anchor" to JSONObject().put("type", "line").put("path", path).put("line", line.number)
+            .put("side", line.side).put("quote", line.text),
+        "text" to text, "to" to if (ask) node else null,
     )
     fun taskDone(node: String, done: Boolean) = command("set_task_done", "node" to node, "done" to done)
 

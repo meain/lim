@@ -212,6 +212,7 @@ mod tests {
     #[test]
     fn a_change_is_summed_up_in_one_line() {
         let file = |path: &str, kinds: &[LineKind]| FileDiff {
+            hash: String::new(),
             path: path.into(),
             old_path: None,
             change: FileChange::Modified,

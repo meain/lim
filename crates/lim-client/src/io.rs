@@ -161,6 +161,7 @@ impl State {
                 before,
                 limit: PAGE_SIZE,
             },
+            Request::File(node, path) => ClientFrame::File { node, path },
             Request::Retry => return None,
         })
     }

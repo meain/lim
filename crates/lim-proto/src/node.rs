@@ -43,6 +43,20 @@ pub enum NodeKind {
     Widget(Widget),
 }
 
+impl NodeKind {
+    /// Whether this is an HTML page, which the desktop and the phone render.
+    pub fn is_page(&self) -> bool {
+        match self {
+            NodeKind::Artifact { mime, .. } => mime == "text/html",
+            NodeKind::File { path } => {
+                let path = path.to_ascii_lowercase();
+                path.ends_with(".html") || path.ends_with(".htm")
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Node {
     pub fn agent(&self) -> Option<&AgentInfo> {
         match &self.kind {

@@ -80,7 +80,16 @@ impl Store {
             SCHEMA_VERSION => {}
             v => return Err(format!("the database has schema {v}, newer than this server").into()),
         }
-        db.execute_batch("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")?;
+        // Added since version 1. Additions an older server can ignore do not
+        // move the version, so that it can still open the database.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE IF NOT EXISTS changes(node TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS viewed(node TEXT NOT NULL, path TEXT NOT NULL,
+                 hash TEXT NOT NULL, PRIMARY KEY(node, path));
+             UPDATE comments SET json = json_set(json, '$.sent', json('true'))
+                 WHERE delivered = 1 AND json_extract(json, '$.sent') IS NOT 1;",
+        )?;
         Ok(Self { db })
     }
 
@@ -203,6 +212,8 @@ impl Store {
                 id,
             )?,
             review: self.review(node)?,
+            changes: self.changes(node)?,
+            viewed: self.viewed(node)?,
         })
     }
 
@@ -308,6 +319,23 @@ impl Store {
         Ok(to.flatten().map(NodeId::new))
     }
 
+    /// The node a comment is on, if the comment was sent to `agent`.
+    pub(crate) fn delivered_to(
+        &self,
+        id: &CommentId,
+        agent: &NodeId,
+    ) -> rusqlite::Result<Option<NodeId>> {
+        let node: Option<String> = self
+            .db
+            .query_row(
+                "SELECT node FROM comments WHERE id = ? AND to_agent = ? AND delivered = 1",
+                [id.as_str(), agent.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(node.map(NodeId::new))
+    }
+
     pub(crate) fn turns(&self, node: &NodeId) -> rusqlite::Result<Vec<TurnRow>> {
         let mut statement = self
             .db
@@ -328,6 +356,27 @@ impl Store {
             "SELECT json FROM reviews WHERE node = ?",
             [node.as_str()],
         )
+    }
+
+    pub(crate) fn changes(&self, node: &NodeId) -> rusqlite::Result<Option<Changes>> {
+        one(
+            &self.db,
+            "SELECT json FROM changes WHERE node = ?",
+            [node.as_str()],
+        )
+    }
+
+    fn viewed(&self, node: &NodeId) -> rusqlite::Result<Vec<Viewed>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT path, hash FROM viewed WHERE node = ? ORDER BY path")?;
+        let rows = statement.query_map([node.as_str()], |r| {
+            Ok(Viewed {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+            })
+        })?;
+        rows.collect()
     }
 
     /// Reviews that were being written when the server stopped.
@@ -491,7 +540,8 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
             let (parent, gone) = removed.expect("computed above");
             for id in gone {
                 for table in [
-                    "items", "notes", "comments", "turns", "reviews", "agents", "nodes",
+                    "items", "notes", "comments", "turns", "reviews", "agents", "changes",
+                    "viewed", "nodes",
                 ] {
                     let key = if table == "nodes" { "id" } else { "node" };
                     db.execute(
@@ -620,6 +670,33 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
                 review.verdict = Some(*verdict);
                 save_review(db, node, &review)?;
             }
+        }
+        Event::ChangesChanged { node, changes } => {
+            db.execute(
+                "INSERT OR REPLACE INTO changes(node, json) VALUES(?,?)",
+                params![node.as_str(), json(changes)?],
+            )?;
+        }
+        Event::FileViewed { node, path, hash } => match hash {
+            Some(hash) => {
+                db.execute(
+                    "INSERT OR REPLACE INTO viewed(node, path, hash) VALUES(?,?,?)",
+                    params![node.as_str(), path, hash],
+                )?;
+            }
+            None => {
+                db.execute(
+                    "DELETE FROM viewed WHERE node = ? AND path = ?",
+                    [node.as_str(), path.as_str()],
+                )?;
+            }
+        },
+        Event::CommentDelivered { node, comment } => {
+            db.execute(
+                "UPDATE comments SET delivered = 1 WHERE id = ? AND node = ?",
+                [comment.as_str(), node.as_str()],
+            )?;
+            save_comment(db, node, comment, |c| c.sent = true)?
         }
         Event::StartOptionsChanged { options } => {
             db.execute(

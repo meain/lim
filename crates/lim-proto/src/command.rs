@@ -97,6 +97,21 @@ pub enum Command {
         node: NodeId,
         verdict: Verdict,
         note: Option<String>,
+        /// [`crate::Changes::end`] the user was looking at. Refused if the
+        /// changes have moved on since.
+        #[serde(default)]
+        end: Option<String>,
+        /// The unsent line comments to send. With a send back the others stay
+        /// unsent; with an accept they are dropped. `None` sends them all with
+        /// a send back and leaves them be with an accept.
+        #[serde(default)]
+        comments: Option<Vec<CommentId>>,
+    },
+    /// Marks a file of the changes as read; `hash: None` takes the mark off.
+    SetViewed {
+        node: NodeId,
+        path: String,
+        hash: Option<String>,
     },
 
     SaveSchedule {

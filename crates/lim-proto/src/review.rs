@@ -28,6 +28,26 @@ pub struct FileDiff {
     pub change: FileChange,
     /// Empty for binary files.
     pub hunks: Vec<Hunk>,
+    /// Names this version of the change, so that a "viewed" mark lapses when
+    /// the change does. Empty in diffs recorded before it was added.
+    #[serde(default)]
+    pub hash: String,
+}
+
+/// Everything that changed since the last accept: what is up for review.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Changes {
+    /// The snapshot the diff ends at. Deciding on the review names it.
+    pub end: String,
+    pub files: Vec<FileDiff>,
+}
+
+/// A file the user has marked as read, at one version of its change.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Viewed {
+    pub path: String,
+    /// [`FileDiff::hash`] when it was marked.
+    pub hash: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
