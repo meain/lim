@@ -508,6 +508,7 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
         }
         Event::NodeRenamed { node, .. }
         | Event::NodePinned { node, .. }
+        | Event::NodeArchived { node, .. }
         | Event::TaskChecked { node, .. }
         | Event::WidgetUpdated { node, .. }
         | Event::AgentStatusChanged { node, .. }

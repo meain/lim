@@ -343,6 +343,7 @@ fn call(
                     kind: NodeKind::Artifact { blob, mime },
                     created_at: now(),
                     pinned: false,
+                    archived: false,
                 },
                 index: None,
             });
@@ -419,7 +420,7 @@ fn call(
 
 fn tree(state: &State, own: &NodeId) -> String {
     let mut text = String::new();
-    for (depth, node) in state.replica.walk() {
+    for (depth, node) in state.replica.live() {
         let kind = match &node.kind {
             NodeKind::Note => "note".into(),
             NodeKind::Task { done } => format!("task{}", if *done { ", done" } else { "" }),

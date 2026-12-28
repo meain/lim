@@ -46,6 +46,8 @@ actions! {
     MoveNode "move_node" ["space m"] [] "Move to...";
     Rename "rename" ["space n", "R"] [] "Rename";
     Delete "delete" ["space backspace", "D"] [] "Delete";
+    Archive "archive" ["space z", "A"] [] "Archive";
+    Archived "archived" ["space Z"] [] "Archived items";
     ToggleDone "toggle_done" ["space x", "t"] [] "Toggle task done";
     Pin "pin" ["space p"] [] "Pin to dashboard";
     Interrupt "interrupt" ["space i", "I"] [] "Stop the agent";

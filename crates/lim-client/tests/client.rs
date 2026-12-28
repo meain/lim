@@ -120,6 +120,7 @@ fn node(id: &str) -> Node {
         kind: NodeKind::Note,
         created_at: Timestamp(0),
         pinned: false,
+        archived: false,
     }
 }
 

@@ -23,6 +23,7 @@ pub enum Kind {
     Title { task: bool, parent: Option<NodeId> },
     Rename(NodeId),
     Delete(NodeId),
+    Archived,
     QuickNote,
     Harness(AgentFlow),
     Dir(AgentFlow),

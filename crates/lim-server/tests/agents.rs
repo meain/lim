@@ -916,3 +916,29 @@ fn an_unnamed_agent_is_named_after_its_first_prompt() {
     prompt(&server, &c, "hello");
     assert_eq!(title(&c), "Mine");
 }
+
+#[test]
+fn archiving_stops_the_agents_inside_and_restoring_allows_prompts_again() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![permission()]]);
+    let node = agent(&server, &w.work, Some("go"));
+    ask(&server, &node);
+    let archive = |archived| Command::SetArchived {
+        node: node.clone(),
+        archived,
+    };
+    run(&server, archive(true));
+    assert!(server.replica().asks().is_empty());
+    assert_eq!(status(&server, &node), AgentStatus::Interrupted);
+    assert!(server.replica().is_archived(&node));
+    assert_eq!(server.replica().live().count(), 0);
+    let text = "more".into();
+    let prompted = Command::Prompt {
+        node: node.clone(),
+        text,
+    };
+    assert_eq!(fail(&server, prompted), ErrorCode::Invalid);
+    run(&server, archive(false));
+    assert_eq!(server.replica().live().count(), 1);
+    prompt(&server, &node, "more");
+}

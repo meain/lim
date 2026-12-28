@@ -15,6 +15,9 @@ pub struct Node {
     /// Shown on the dashboard.
     #[serde(default)]
     pub pinned: bool,
+    /// Hidden, with everything under it, until restored.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// What a node is. The content of notes and transcripts is not here: it comes

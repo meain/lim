@@ -444,3 +444,54 @@ fn a_long_directory_keeps_its_end() {
     let long = format!("/{}/one/two/three", "x".repeat(60));
     assert_eq!(short_path(&long, ""), ".../one/two/three");
 }
+
+#[test]
+fn archive_hides_a_subtree_and_restore_brings_it_back() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+    s.view.put_cursor(&"ship".into(), &s.replica);
+    let rows = s.view.visible(&s.replica).len();
+    s.press("A");
+    assert!(
+        s.replica.node(&"ship".into()).is_some(),
+        "nothing is deleted"
+    );
+    assert!(s.view.visible(&s.replica).len() < rows);
+    assert!(s.view.cols.iter().all(|c| !s.replica.is_archived(&c.node)));
+    s.press("space Z");
+    s.enter("");
+    assert_eq!(s.view.visible(&s.replica).len(), rows);
+}
+
+#[test]
+fn a_dropped_row_goes_above_below_or_inside() {
+    let mut s = Sim::new();
+    s.view.closed.clear();
+    let kids = |s: &Sim, id: &str| s.replica.children(Some(&id.into())).to_vec();
+    let first = kids(&s, "ship")[0].clone();
+    let last = kids(&s, "ship").last().unwrap().clone();
+    let effects = s
+        .view
+        .drop_node(last.clone(), &first, Place::Above, &s.replica);
+    s.run(effects);
+    assert_eq!(kids(&s, "ship")[..2], [last.clone(), first.clone()]);
+    let effects = s
+        .view
+        .drop_node(last.clone(), &first, Place::Below, &s.replica);
+    s.run(effects);
+    assert_eq!(kids(&s, "ship")[..2], [first, last.clone()]);
+    let effects = s
+        .view
+        .drop_node(last.clone(), &"research".into(), Place::Inside, &s.replica);
+    s.run(effects);
+    assert!(kids(&s, "research").contains(&last));
+    // Never into its own subtree.
+    let effects = s.view.drop_node(
+        "ship".into(),
+        &kids(&s, "ship")[0],
+        Place::Inside,
+        &s.replica,
+    );
+    assert!(effects.is_empty());
+}

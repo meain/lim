@@ -224,6 +224,9 @@ impl Fixture {
             }],
             Command::RemoveNode { node } => vec![Event::NodeRemoved { node }],
             Command::SetPinned { node, pinned } => vec![Event::NodePinned { node, pinned }],
+            Command::SetArchived { node, archived } => {
+                vec![Event::NodeArchived { node, archived }]
+            }
             Command::SetTaskDone { node, done } => vec![Event::TaskChecked { node, done }],
             Command::EditNote {
                 node,
@@ -308,6 +311,7 @@ impl Fixture {
                 kind,
                 created_at: now(),
                 pinned: false,
+                archived: false,
             },
             index,
         }];
@@ -506,6 +510,7 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
                     kind,
                     created_at: ago(age),
                     pinned: false,
+                    archived: false,
                 },
                 index: None,
             }
@@ -621,6 +626,7 @@ fn widget(at: Timestamp) -> Event {
             kind: NodeKind::Widget(Widget { blocks }),
             created_at: at,
             pinned: true,
+            archived: false,
         },
         index: None,
     }

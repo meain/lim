@@ -29,7 +29,9 @@ pkill lim-server
 |---|---|
 | `j` `k` `h` `l` `Enter` | move around the tree, open |
 | `H` `L` | column left, right |
+| click `▸` `▾`, drag a row | fold; move above, below or into another row |
 | `<` `>` `=` `q` | move, widen, close a column |
+| `A` / `Space Z` | archive (stops its agents), list and restore |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |

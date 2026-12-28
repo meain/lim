@@ -223,6 +223,11 @@ impl Replica {
                     n.pinned = *pinned;
                 }
             }
+            Event::NodeArchived { node, archived } => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.archived = *archived;
+                }
+            }
             Event::TaskChecked { node, done } => {
                 if let Some(NodeKind::Task { done: d }) =
                     self.nodes.get_mut(node).map(|n| &mut n.kind)
@@ -374,6 +379,23 @@ impl Replica {
             stack.extend(kids.iter().rev().map(|kid| (depth + 1, kid)));
             Some((depth, &self.nodes[id]))
         })
+    }
+
+    /// [`Replica::walk`] without what is archived.
+    pub fn live(&self) -> impl Iterator<Item = (usize, &Node)> {
+        let mut skip = usize::MAX;
+        self.walk().filter(move |(depth, node)| {
+            if *depth > skip {
+                return false;
+            }
+            skip = if node.archived { *depth } else { usize::MAX };
+            !node.archived
+        })
+    }
+
+    /// Whether `id` or anything above it is archived.
+    pub fn is_archived(&self, id: &NodeId) -> bool {
+        self.path(id).iter().any(|n| n.archived)
     }
 
     /// From the root down to `id`.

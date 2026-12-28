@@ -58,6 +58,10 @@ pub enum Event {
         node: NodeId,
         pinned: bool,
     },
+    NodeArchived {
+        node: NodeId,
+        archived: bool,
+    },
     TaskChecked {
         node: NodeId,
         done: bool,

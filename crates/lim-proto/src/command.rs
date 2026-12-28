@@ -33,6 +33,11 @@ pub enum Command {
         node: NodeId,
         pinned: bool,
     },
+    /// Archiving stops the agents inside; nothing is removed.
+    SetArchived {
+        node: NodeId,
+        archived: bool,
+    },
     SetTaskDone {
         node: NodeId,
         done: bool,

@@ -229,6 +229,19 @@ fn create(command: Command) -> Effect {
     }
 }
 
+/// Where a dragged row is dropped, relative to the row under the pointer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Above,
+    Inside,
+    Below,
+}
+
+/// Whether other nodes can be put in this one by hand.
+pub fn holds_nodes(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Note | NodeKind::Task { .. })
+}
+
 /// How many asks the inbox shows.
 pub const INBOX: usize = 4;
 
@@ -269,7 +282,7 @@ impl ViewState {
     pub fn visible<'a>(&self, replica: &'a Replica) -> Vec<(usize, &'a Node)> {
         let mut skip = usize::MAX;
         let mut out = Vec::new();
-        for (depth, n) in replica.walk() {
+        for (depth, n) in replica.live() {
             if depth > skip {
                 continue;
             }
@@ -312,7 +325,7 @@ impl ViewState {
     /// The widgets on the dashboard.
     pub fn pinned(replica: &Replica) -> Vec<&Node> {
         replica
-            .walk()
+            .live()
             .map(|(_, n)| n)
             .filter(|n| n.pinned)
             .collect()
@@ -354,7 +367,8 @@ impl ViewState {
     pub fn clamp(&mut self, replica: &Replica) {
         let focused = self.active().cloned();
         let before = self.cols.len();
-        self.cols.retain(|c| replica.node(&c.node).is_some());
+        self.cols
+            .retain(|c| replica.node(&c.node).is_some() && !replica.is_archived(&c.node));
         if self.cols.len() != before {
             self.act = focused
                 .and_then(|f| self.cols.iter().position(|c| *c == f))
@@ -594,8 +608,21 @@ impl ViewState {
             .hint("Enter turns one on or off. Ctrl-D removes it.")
     }
 
+    /// What was archived, leaving out what is only hidden by its parent.
+    fn archived_overlay(replica: &Replica) -> Overlay {
+        let items = replica
+            .walk()
+            .map(|(_, n)| n)
+            .filter(|n| n.archived && !n.parent.as_ref().is_some_and(|p| replica.is_archived(p)))
+            .map(|n| Item_::new(n.id.as_str(), &*n.title).detail(Self::above(replica, &n.id)))
+            .collect();
+        Overlay::new(Kind::Archived, "Archived")
+            .items(items)
+            .hint("Enter restores it.")
+    }
+
     fn jump_items(replica: &Replica) -> Vec<Item_> {
-        let mut nodes: Vec<_> = replica.walk().map(|(_, n)| n).collect();
+        let mut nodes: Vec<_> = replica.live().map(|(_, n)| n).collect();
         // Whoever needs you, then agents, then the rest.
         nodes.sort_by_key(|n| match (replica.ask_of(&n.id), n.agent()) {
             (Some(_), _) => 0,
@@ -822,6 +849,68 @@ impl ViewState {
         }
     }
 
+    /// Folds or unfolds a row of the tree.
+    pub fn toggle_fold(&mut self, node: &NodeId) {
+        if !self.closed.remove(node) {
+            self.closed.insert(node.clone());
+        }
+    }
+
+    /// Moves `node` above, below or into `target`.
+    pub fn drop_node(
+        &mut self,
+        node: NodeId,
+        target: &NodeId,
+        place: Place,
+        replica: &Replica,
+    ) -> Vec<Effect> {
+        let (Some(moved), Some(onto)) = (replica.node(&node), replica.node(target)) else {
+            return Vec::new();
+        };
+        // Not onto itself or into its own subtree.
+        if replica.path(target).iter().any(|n| n.id == node) {
+            return Vec::new();
+        }
+        // The line under an unfolded parent is where its first child goes.
+        let first_child = place == Place::Below
+            && holds_nodes(onto)
+            && !self.closed.contains(target)
+            && !replica.children(Some(target)).is_empty();
+        let parent = if place == Place::Inside || first_child {
+            Some(target.clone())
+        } else {
+            onto.parent.clone()
+        };
+        let holds = parent
+            .as_ref()
+            .and_then(|p| replica.node(p))
+            .is_none_or(holds_nodes);
+        if !holds && parent != moved.parent {
+            return Self::toast("Only a note or a task can hold that");
+        }
+        // The index counts the siblings without the node being moved.
+        let siblings: Vec<_> = replica
+            .children(parent.as_ref())
+            .iter()
+            .filter(|c| **c != node)
+            .collect();
+        let at = siblings.iter().position(|c| *c == target);
+        let index = match place {
+            Place::Inside => None,
+            Place::Below if first_child => Some(0),
+            Place::Above => at,
+            Place::Below => at.map(|i| i + 1),
+        };
+        if let Some(p) = &parent {
+            self.closed.remove(p);
+        }
+        vec![send(Command::MoveNode {
+            node,
+            parent,
+            index,
+        })]
+    }
+
     fn sibling(&mut self, down: bool, replica: &Replica) -> Vec<Effect> {
         let Some(node) = self.focused_id(replica) else {
             return Vec::new();
@@ -981,6 +1070,7 @@ impl ViewState {
             Wide => {
                 if let Some(col) = col {
                     self.wide = (self.wide.as_ref() != Some(&col)).then_some(col);
+                    self.opened = true;
                 }
             }
             Details => self.details = !self.details,
@@ -1035,6 +1125,7 @@ impl ViewState {
                 let found = self.recent.iter().rev().find(|id| {
                     Some(*id) != here.as_ref()
                         && replica.node(id).is_some_and(|n| n.agent().is_some())
+                        && !replica.is_archived(id)
                 });
                 match found.cloned() {
                     Some(id) => self.show(id),
@@ -1066,7 +1157,7 @@ impl ViewState {
                 let Some(id) = focused else { return none };
                 let mut inside = HashSet::from([id.clone()]);
                 let mut items = vec![Item_::new("", "Top level")];
-                for (_, n) in replica.walk() {
+                for (_, n) in replica.live() {
                     if n.parent.as_ref().is_some_and(|p| inside.contains(p)) {
                         inside.insert(n.id.clone());
                     } else if n.id != id && matches!(n.kind, NodeKind::Note | NodeKind::Task { .. })
@@ -1100,6 +1191,18 @@ impl ViewState {
                         .hint("This cannot be undone."),
                 );
             }
+            Archive => {
+                let Some(n) = node else { return none };
+                let said = format!("Archived. {} lists it.", keymap.shown(Archived));
+                return vec![
+                    send(Command::SetArchived {
+                        node: n.id.clone(),
+                        archived: true,
+                    }),
+                    Effect::Toast(said),
+                ];
+            }
+            Archived => return self.open_overlay(Self::archived_overlay(replica)),
             ToggleDone => {
                 let Some(n) = node else { return none };
                 return match &n.kind {
@@ -1513,6 +1616,13 @@ impl ViewState {
                     Vec::new()
                 }
             }
+            Kind::Archived => vec![
+                send(Command::SetArchived {
+                    node: NodeId::new(value.unwrap_or_default()),
+                    archived: false,
+                }),
+                Effect::Toast("Restored".into()),
+            ],
             Kind::QuickNote => vec![
                 send(Command::QuickNote { text }),
                 Effect::Toast("Saved under Quick notes".into()),

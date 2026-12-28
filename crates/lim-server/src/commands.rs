@@ -166,6 +166,9 @@ pub(crate) fn prompt(
     comment: Option<(NodeId, CommentId)>,
 ) -> Result<(), Error> {
     let status = agent_info(state, node)?.status.clone();
+    if state.replica.is_archived(node) {
+        return Err(invalid("that agent is archived"));
+    }
     let turn = TurnId::new(new_id());
     out.events.push(Event::ItemAdded {
         node: node.clone(),
@@ -198,6 +201,33 @@ pub(crate) fn prompt(
         }),
     ));
     Ok(())
+}
+
+/// Stops the agents in a subtree that is being archived and closes what they
+/// were asking, so that nothing hidden runs or waits.
+fn archive_agents(state: &State, out: &mut Outcome, root: &NodeId) {
+    for id in subtree(&state.replica, root) {
+        let Some(info) = state.replica.node(&id).and_then(|n| n.agent()) else {
+            continue;
+        };
+        if !matches!(
+            info.status,
+            AgentStatus::Idle | AgentStatus::Failed { .. } | AgentStatus::Interrupted
+        ) {
+            out.events.push(Event::AgentStatusChanged {
+                node: id.clone(),
+                status: AgentStatus::Interrupted,
+            });
+        }
+        for ask in state.replica.asks().iter().filter(|a| a.agent == id) {
+            out.events.push(Event::AskResolved {
+                ask: ask.id.clone(),
+                answer: None,
+                by: Actor::System,
+            });
+        }
+        out.after.push(After::Stop(id));
+    }
 }
 
 fn withdraw_review(state: &State, out: &mut Outcome, node: &NodeId) {
@@ -265,6 +295,13 @@ fn run(
         Command::SetPinned { node: id, pinned } => {
             node(state, &id)?;
             out.events.push(Event::NodePinned { node: id, pinned });
+        }
+        Command::SetArchived { node: id, archived } => {
+            node(state, &id)?;
+            if archived {
+                archive_agents(state, out, &id);
+            }
+            out.events.push(Event::NodeArchived { node: id, archived });
         }
         Command::SetTaskDone { node: id, done } => {
             if !matches!(node(state, &id)?.kind, NodeKind::Task { .. }) {
@@ -542,6 +579,7 @@ pub(crate) fn add_node(
             kind,
             created_at: now(),
             pinned: false,
+            archived: false,
         },
         index,
     });
@@ -623,7 +661,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
     let inbox = replica.children(None).iter().find(|id| {
         replica
             .node(id)
-            .is_some_and(|n| n.title == QUICK_NOTES && n.kind == NodeKind::Note)
+            .is_some_and(|n| !n.archived && n.title == QUICK_NOTES && n.kind == NodeKind::Note)
     });
     let parent = match inbox {
         Some(id) => id.clone(),
@@ -637,6 +675,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
                     kind: NodeKind::Note,
                     created_at: now(),
                     pinned: false,
+                    archived: false,
                 },
                 index: None,
             });
@@ -652,6 +691,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
             kind: NodeKind::Note,
             created_at: now(),
             pinned: false,
+            archived: false,
         },
         index: None,
     });

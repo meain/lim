@@ -209,7 +209,7 @@ impl LimClient {
         let client = self.lock();
         let rows: Vec<_> = client
             .replica()
-            .walk()
+            .live()
             .map(|(depth, node)| Row { depth, node })
             .collect();
         json(&rows)

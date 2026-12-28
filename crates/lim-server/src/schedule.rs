@@ -71,6 +71,13 @@ pub(crate) fn tick(inner: &Arc<Inner>, at: Timestamp) {
             .parent
             .clone()
             .filter(|p| state.replica.node(p).is_some());
+        // Nothing new starts inside something archived.
+        if parent
+            .as_ref()
+            .is_some_and(|p| state.replica.is_archived(p))
+        {
+            continue;
+        }
         let started = commands::add_node(
             inner,
             &state,

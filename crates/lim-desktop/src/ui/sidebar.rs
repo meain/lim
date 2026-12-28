@@ -1,14 +1,38 @@
 //! The pinned "needs you" inbox and the tree under it.
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, NodeKind};
+use lim_proto::{AgentStatus, NodeId, NodeKind};
 
 use super::{App, age, icon, kind_icon, replica};
 use crate::notify::plain;
 use crate::theme::Palette;
-use crate::view_state::{INBOX, ViewState};
+use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
+
+/// A tree row being dragged; also what follows the pointer.
+#[derive(Clone)]
+struct DragRow {
+    node: NodeId,
+    title: SharedString,
+    p: Palette,
+}
+
+impl Render for DragRow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(4.))
+            .bg(self.p.surface)
+            .text_color(self.p.ink)
+            .border_1()
+            .border_color(self.p.edge)
+            .rounded(px(6.))
+            .shadow_lg()
+            .child(self.title.clone())
+    }
+}
 
 /// State by the shape of a dot: filled needs you, ring is busy, cross failed.
 pub(super) fn dot(status: &AgentStatus, waiting: bool, p: Palette) -> Option<Div> {
@@ -54,6 +78,53 @@ impl App {
         }
     }
 
+    /// The parts of a row that take a drop: its edges put the dragged row
+    /// beside it and, where it can hold rows, its middle puts it inside.
+    fn drop_zones(
+        &self,
+        row: usize,
+        target: &NodeId,
+        holds: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let p = self.palette;
+        let zones: &[(Place, f32, f32)] = if holds {
+            &[
+                (Place::Above, 0., 0.25),
+                (Place::Inside, 0.25, 0.5),
+                (Place::Below, 0.75, 0.25),
+            ]
+        } else {
+            &[(Place::Above, 0., 0.5), (Place::Below, 0.5, 0.5)]
+        };
+        zones
+            .iter()
+            .map(|&(place, top, height)| {
+                let target = target.clone();
+                div()
+                    .id(("drop", row * 3 + place as usize))
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(relative(top))
+                    .h(relative(height))
+                    .drag_over::<DragRow>(move |style, _, _, _| match place {
+                        Place::Above => style.border_t_2().border_color(p.here),
+                        Place::Below => style.border_b_2().border_color(p.here),
+                        Place::Inside => style.border_1().border_color(p.here),
+                    })
+                    .on_drop(cx.listener(move |this, drag: &DragRow, window, cx| {
+                        let replica = replica!(this);
+                        let effects =
+                            this.view
+                                .drop_node(drag.node.clone(), &target, place, replica);
+                        this.run(effects, window, cx);
+                        cx.notify();
+                    }))
+            })
+            .collect()
+    }
+
     fn inbox(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let replica = replica!(self);
@@ -73,6 +144,7 @@ impl App {
             let who = node.map_or("", |n| &n.title);
             div()
                 .id(("ask", i))
+                .test_support()
                 .px(px(8.))
                 .py(px(6.))
                 .rounded(px(4.))
@@ -138,6 +210,18 @@ impl App {
         let replica = replica!(self);
         let first = ViewState::inbox_len(replica);
         let in_tree = self.view.act.is_none() && !self.view.dashboard;
+        let zones: Vec<_> = self
+            .view
+            .visible(replica)
+            .into_iter()
+            .map(|(_, n)| (n.id.clone(), holds_nodes(n)))
+            .collect();
+        let mut zones: Vec<_> = zones
+            .into_iter()
+            .enumerate()
+            .map(|(row, (id, holds))| self.drop_zones(row, &id, holds, cx))
+            .collect();
+        let replica = replica!(self);
         let rows: Vec<_> = self
             .view
             .visible(replica)
@@ -153,10 +237,19 @@ impl App {
                     (true, false) => "▾",
                 };
                 let agent = n.agent();
+                let drag = DragRow {
+                    node: n.id.clone(),
+                    title: n.title.clone().into(),
+                    p,
+                };
+                let fold = n.id.clone();
                 let waiting = replica.ask_of(&n.id).is_some();
                 let done = matches!(n.kind, NodeKind::Task { done: true });
                 div()
                     .id(("row", row))
+                    .test_support()
+                    .relative()
+                    .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -179,10 +272,20 @@ impl App {
                     )
                     .child(
                         div()
+                            .id(("fold", row))
                             .flex_none()
                             .w(px(12.))
                             .text_center()
                             .text_color(p.ink3)
+                            .when(parent, |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| {
+                                    // Folding does not also open the row.
+                                    cx.stop_propagation();
+                                    this.view.toggle_fold(&fold);
+                                    this.view.clamp(replica!(this));
+                                    cx.notify();
+                                }))
+                            })
                             .child(twisty),
                     )
                     .child(icon(kind_icon(&n.kind), p.ink3))
@@ -204,6 +307,7 @@ impl App {
                         )
                     })
                     .children(agent.and_then(|a| dot(&a.status, waiting, p)))
+                    .children(std::mem::take(&mut zones[row]))
             })
             .collect();
         div()
