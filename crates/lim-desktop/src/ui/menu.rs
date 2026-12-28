@@ -399,7 +399,7 @@ impl App {
                 .id("menu")
                 .test_support()
                 .occlude()
-                .w(px(250.))
+                .w(px(276.))
                 .p(px(4.))
                 .bg(p.surface)
                 .text_color(p.ink)
