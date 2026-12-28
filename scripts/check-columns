@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Drives the real app through every column button and checks what happened,
+# on screen and in the server's database. Screenshots go to $1.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LIM_DEBUG_DIR=${LIM_DEBUG_DIR:-/tmp/lim-check-$(id -u)} LIM_DEBUG_PORT=${LIM_DEBUG_PORT:-7397}
+out=${1:-$LIM_DEBUG_DIR/shots}
+d=scripts/debug
+failed=0
+
+$d stop
+rm -f "$LIM_DEBUG_DIR"/shots/*.png
+$d start >/dev/null
+trap '$d stop' EXIT
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+run() { $d "$@" >/dev/null; }
+shot() { $d shot "$out/$1.png" >/dev/null; }
+sql() { sqlite3 "$LIM_DEBUG_DIR/data/lim.db" "select json_extract(json,'$.$2') from nodes where json_extract(json,'$.title')='$1'"; }
+check() { # name, got, want
+    if [[ $2 == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', want '$3'"; failed=1; fi
+}
+# Is the element entirely within the 1400 wide window?
+inside() {
+    $d "find $1" | python3 -I -c 'import json,sys; e=json.load(sys.stdin)["elements"]; print("yes" if e and e[0]["bounds"]["x"]>=0 and e[0]["bounds"]["x"]+e[0]["bounds"]["width"]<=1400 else "no")'
+}
+# The title of the node shown in column $1, from the element's path.
+column() {
+    local id
+    id=$($d "find id:close-$1" | python3 -I -c 'import json,sys; e=json.load(sys.stdin)["elements"]; print(e[0]["path"][-3].split(":")[0] if e else "")')
+    sqlite3 "$LIM_DEBUG_DIR/data/lim.db" "select json_extract(json,'$.title') from nodes where id='$id'"
+}
+# Opens the menu of column $1 and picks an item.
+menu() { $d tap "id:more-$1"; run "click id:menu-$2" 'wait 600'; }
+
+run 'click id:row-1' 'click id:row-2' 'wait 600'
+check "two columns open" "$($d count id:close-0) $($d count id:close-1)" "1 1"
+shot open
+
+menu 1 wide
+check "maximized column's close is on screen" "$(inside id:close-1)" yes
+shot maximized
+menu 1 wide
+check "restored column shares the strip" "$(inside id:close-0)" yes
+
+check "order at first" "$(column 0), $(column 1)" "Plan, Add limiter"
+menu 1 move_left
+check "move left" "$(column 0), $(column 1)" "Add limiter, Plan"
+menu 0 move_right
+check "move right" "$(column 0), $(column 1)" "Plan, Add limiter"
+
+$d tap id:more-1
+check "menu opens" "$($d count id:menu)" 1
+shot menu-chat
+$d tap id:more-1
+check "second click closes it" "$($d count id:menu)" 0
+$d tap id:more-1
+run 'key escape'
+check "escape closes it" "$($d count id:menu)" 0
+$d tap id:more-1
+run 'click 400 500'
+check "outside click closes it" "$($d count id:menu)" 0
+
+# Focus the chat, so that the note's buttons are hidden until hovered.
+run 'click 1300 500'
+$d tap id:close-0
+check "close works on an unfocused column" "$(column 0), $($d count id:close-1)" "Add limiter, 0"
+run 'click id:row-1' 'wait 600'
+menu 1 move_left
+check "reopened note moved back first" "$(column 0), $(column 1)" "Plan, Add limiter"
+
+menu 1 review
+check "review opens a column" "$($d count id:close-2)" 1
+shot review
+$d tap id:close-2
+run 'wait 300'
+check "close removes it" "$($d count id:close-2)" 0
+
+menu 1 pin
+check "pin" "$(sql 'Add limiter' pinned)" 1
+menu 1 interrupt
+run 'wait 1000'
+check "stop" "$(sql 'Add limiter' kind.status.state)" idle
+
+run 'click id:row-0' 'wait 600'
+menu 2 toggle_done
+check "toggle task done" "$(sql 'Ship invite rate limiting' kind.done)" 1
+shot task-done
+$d tap id:close-2
+run 'wait 300'
+
+menu 1 archive
+check "archive" "$(sql 'Add limiter' archived)" 1
+
+# A fresh tree, then the server dies under a waiting agent.
+$d stop
+$d start >/dev/null
+$d restart
+check "agent is interrupted" "$(sql 'Add limiter' kind.status.state)" interrupted
+run 'click id:row-2' 'wait 600'
+menu 0 resume
+run 'wait 1000'
+check "resume" "$(sql 'Add limiter' kind.status.state)" idle
+shot resumed
+
+echo "screenshots in $out"
+exit $failed

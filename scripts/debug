@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# A throwaway Lim that can be driven and screenshotted from within, with its own
+# data folder and port, so the Lim you are using is left alone.
+#
+#   scripts/debug start [--demo]   build and launch (default: real server, fake agents)
+#   scripts/debug 'click id:row-1' 'find id:menu' 'key escape' ...
+#   scripts/debug shot [out.png]   screenshot the window, print the path
+#   scripts/debug count id:menu    how many elements match
+#   scripts/debug tap id:close-0   move there and click, for hover-only controls
+#   scripts/debug restart          restart app and server on the same data
+#   scripts/debug stop             quit both
+#
+# Elements are named row-N and ask-N (tree and inbox), close-N and more-N
+# (column N), menu-<action> (an open column menu), choice-N and tab-N.
+# State lives in $LIM_DEBUG_DIR, port in $LIM_DEBUG_PORT.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dir=${LIM_DEBUG_DIR:-/tmp/lim-debug-$(id -u)}
+port=${LIM_DEBUG_PORT:-7398}
+sock=$dir/sock
+
+die() { echo "debug: $*" >&2; exit 1; }
+
+send() {
+    local reply
+    reply=$(printf '%s\n' "$1" | nc -U -w 10 "$sock") || die "not running: scripts/debug start"
+    echo "$reply"
+    [[ $reply == *'"ok":true'* ]]
+}
+
+alive() { [[ -S $sock ]] && printf 'wait 10\n' | nc -U -w 2 "$sock" 2>/dev/null | grep -q '"ok":true'; }
+
+# Only a server started on this data folder is ever killed.
+server_pid() { pgrep -f "lim-server --data-dir $dir/data " || true; }
+
+launch() {
+    local args=(--data-dir "$dir/data" --port "$port")
+    [[ $(cat "$dir/mode") == demo ]] && args+=(--demo) || args+=(--fake)
+    rm -f "$sock"
+    LIM_CONFIG=$dir/lim.toml GPUI_KIT_DRIVER=socket:$sock GPUI_KIT_DRIVER_SIZE=${LIM_DEBUG_SIZE:-1400x900} \
+        nohup target/debug/lim "${args[@]}" >>"$dir/app.log" 2>&1 </dev/null &
+    for _ in $(seq 60); do
+        if alive; then
+            # The window answers before the server has sent the tree.
+            for _ in $(seq 40); do
+                [[ $(count id:row-0) != 0 ]] && return
+                sleep 0.25
+            done
+            die "the tree never loaded, see $dir/app.log"
+        fi
+        sleep 0.5
+    done
+    die "did not start, see $dir/app.log"
+}
+
+count() { send "find $1" | sed -n 's/.*"count":\([0-9]*\).*/\1/p'; }
+
+# Clicks the middle of an element the way a mouse would, moving there first.
+# Unlike "click <selector>" it reaches controls that only show on hover.
+tap() {
+    local at
+    at=$(send "find $1" | python3 -I -c 'import json,sys
+e = json.load(sys.stdin)["elements"]
+if len(e) != 1: sys.exit(f"{len(e)} elements match")
+b = e[0]["bounds"]
+print(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)') || die "cannot tap $1"
+    send "move $at" >/dev/null && send "click $at" >/dev/null || die "cannot tap $1"
+}
+
+quit() {
+    alive && send quit >/dev/null || true
+    local pid
+    pid=$(server_pid)
+    [[ -z $pid ]] || kill $pid
+    while [[ -n $(server_pid) ]]; do sleep 0.2; done
+    rm -f "$sock"
+}
+
+case ${1:-} in
+start)
+    alive && die "already running: scripts/debug stop"
+    quit
+    ! lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null || die "port $port is taken"
+    nix develop -c cargo build -p lim-server -p lim-desktop --features lim-desktop/driver
+    rm -rf "$dir/data"
+    mkdir -p "$dir/shots"
+    printf 'menu_bar = false\nnotifications = false\n' >"$dir/lim.toml"
+    [[ ${2:-} == --demo ]] && echo demo >"$dir/mode" || echo fake >"$dir/mode"
+    launch
+    echo "running, data in $dir"
+    ;;
+restart) quit; launch ;;
+stop) quit ;;
+shot)
+    out=${2:-$dir/shots/$(date +%H%M%S)-$RANDOM.png}
+    [[ $out == /* ]] || out=$OLDPWD/$out
+    send "screenshot $out" >/dev/null || die "screenshot failed"
+    echo "$out"
+    ;;
+count) count "$2" ;;
+tap) tap "$2" ;;
+dir) echo "$dir" ;;
+'' | -h | --help) sed -n '2,/^set /p' "$0" | sed '$d;s/^# \{0,1\}//' ;;
+*)
+    for command in "$@"; do
+        send "$command" || die "failed: $command"
+    done
+    ;;
+esac
