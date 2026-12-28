@@ -233,7 +233,7 @@ impl App {
                         ]);
                     }
                     (ColumnKind::Note, kind) => {
-                        content.push(entry(Act::EditNote, "Edit markdown", IconName::Pencil));
+                        content.push(entry(Act::EditNote, "Edit markdown", IconName::SquarePen));
                         if matches!(kind, Some(NodeKind::Task { .. })) {
                             content.push(entry(
                                 Act::ToggleDone,
@@ -264,7 +264,7 @@ impl App {
                     vec![copy],
                     vec![
                         entry(Act::Comment, "Comment", IconName::MessageSquare),
-                        entry(Act::EditNote, "Edit markdown", IconName::Pencil),
+                        entry(Act::EditNote, "Edit markdown", IconName::SquarePen),
                     ],
                 ]
             }
