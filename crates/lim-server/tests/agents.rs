@@ -691,6 +691,36 @@ fn comments_reach_the_agent_and_get_its_answer() {
 }
 
 #[test]
+fn agents_read_what_a_terminal_printed() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let shell = add(
+        &server,
+        None,
+        "",
+        NewNode::Terminal {
+            cwd: w.work.to_string_lossy().into_owned(),
+            command: Some("echo printed $((6*7)); sleep 30".into()),
+        },
+    );
+    let node = agent(&server, &w.work, None);
+    wait_status(&server, &node, AgentStatus::Idle);
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    let call = |tool: &str, args: Value| mcp(&spec, Some(tool), args).unwrap();
+
+    let tree = call("read_tree", json!({}));
+    assert!(tree.as_str().unwrap().contains("terminal in "), "{tree}");
+    until("the output to be readable", || {
+        let read = call("read_node", json!({"node": shell.as_str()}));
+        read["output"]
+            .to_string()
+            .contains("printed 42")
+            .then_some(())
+    });
+    run(&server, Command::RemoveNode { node: shell });
+}
+
+#[test]
 fn agents_write_only_below_their_own_node() {
     let w = world();
     let (server, harness) = w.open(Vec::new());
