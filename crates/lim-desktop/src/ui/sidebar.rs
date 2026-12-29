@@ -299,6 +299,17 @@ impl App {
                     Some(Target::Row(id) | Target::Add(id)) if *id == n.id
                 );
                 let id = n.id.clone();
+                let color = n.mark.color.map(|c| p.mark(c));
+                let glyph = match &n.mark.emoji {
+                    Some(emoji) => div()
+                        .flex_none()
+                        .w(px(14.))
+                        .text_center()
+                        .text_size(px(12.))
+                        .child(emoji.clone())
+                        .into_any_element(),
+                    None => icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)).into_any_element(),
+                };
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
                 div()
                     .id(("row", row))
@@ -352,13 +363,14 @@ impl App {
                             })
                             .child(twisty),
                     )
-                    .child(icon(kind_icon(&n.kind), p.ink3))
+                    .child(glyph)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .when(depth == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .when_some(color, |d, c| d.text_color(c))
                             .when(done, |d| d.line_through().text_color(p.ink3))
                             .child(n.title.clone()),
                     )

@@ -862,3 +862,23 @@ fn a_page_has_its_own_keys_and_reads_as_source_on_request() {
     s.press("e");
     assert!(s.view.editing.is_none());
 }
+
+#[test]
+fn marking_keeps_colour_and_emoji_apart_until_cleared() {
+    let mut sim = Sim::new();
+    let id = sim.focused();
+    let mark = |sim: &Sim| sim.replica.node(&id.as_str().into()).unwrap().mark.clone();
+
+    sim.press("space k g");
+    assert_eq!(mark(&sim).color, Some(lim_proto::MarkColor::Green));
+    sim.press("space k e");
+    sim.enter("fire");
+    assert_eq!(mark(&sim).emoji.as_deref(), Some("\u{1f525}"));
+    // One that is not offered, over the old one.
+    sim.press("space k e");
+    sim.enter("\u{1f989}");
+    assert_eq!(mark(&sim).emoji.as_deref(), Some("\u{1f989}"));
+    assert_eq!(mark(&sim).color, Some(lim_proto::MarkColor::Green));
+    sim.press("space k x");
+    assert!(mark(&sim).is_empty());
+}

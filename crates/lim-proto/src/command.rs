@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Anchor, Answer, AskId, CommentId, NodeId, Schedule, ScheduleId, Verdict, Widget};
+use crate::{
+    Anchor, Answer, AskId, CommentId, Mark, NodeId, Schedule, ScheduleId, Verdict, Widget,
+};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -32,6 +34,11 @@ pub enum Command {
     SetPinned {
         node: NodeId,
         pinned: bool,
+    },
+    /// An empty mark takes it off.
+    SetMark {
+        node: NodeId,
+        mark: Mark,
     },
     /// Archiving stops the agents inside; nothing is removed.
     SetArchived {

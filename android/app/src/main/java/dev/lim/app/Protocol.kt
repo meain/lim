@@ -31,6 +31,10 @@ data class Node(
             else -> false
         }
 
+    /** The mark that makes the row stand out: a colour, an emoji or both. */
+    val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
+    val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
+
     val done get() = kind.optBoolean("done")
     val status get() = kind.optJSONObject("status")?.optString("state")
 

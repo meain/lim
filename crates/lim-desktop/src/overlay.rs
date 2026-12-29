@@ -27,6 +27,8 @@ pub enum Kind {
         parent: Option<NodeId>,
     },
     Rename(NodeId),
+    /// Typed or picked from the list.
+    Emoji(NodeId),
     Delete(NodeId),
     Archived,
     QuickNote,
@@ -128,6 +130,7 @@ impl Overlay {
             self.kind,
             Title { .. }
                 | Rename(_)
+                | Emoji(_)
                 | QuickNote
                 | Dir(_)
                 | Prompt(_)

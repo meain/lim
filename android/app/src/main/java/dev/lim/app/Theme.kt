@@ -30,6 +30,14 @@ class Palette(dark: Boolean) {
     val need = pick(0xa44e00, 0xf0932f)
     val needBg = pick(0xfff5e9, 0x2d2318)
     val bad = pick(0xb42318, 0xff8a80)
+    private val marks = mapOf(
+        "red" to pick(0xc4332b, 0xff8a80),
+        "green" to pick(0x1f8a4c, 0x6fd39a),
+        "purple" to pick(0x7c4dcc, 0xb99aff),
+        "teal" to pick(0x0e7f8c, 0x5fd0dc),
+        "pink" to pick(0xc0367c, 0xf58cc0),
+    )
+    fun mark(name: String?): Color? = marks[name]
     val del = pick(0xfbe3e1, 0x47211f)
     val add = pick(0xddf1e1, 0x1c3a26)
 }

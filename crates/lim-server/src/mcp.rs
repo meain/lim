@@ -143,11 +143,17 @@ fn agent_tools() -> Value {
         tool_spec(
             "edit_node",
             "Change a node below your own: title, markdown, or done for a task. \
+            color and emoji mark a row in the tree so that the user notices it; \
+            these two also work on your own node. \
             Editing markdown needs the revision from read_node.",
             schema(
                 &["node"],
                 json!({"node": node, "title": text, "markdown": text,
-                "base_revision": {"type": "integer"}, "done": {"type": "boolean"}})
+                "base_revision": {"type": "integer"}, "done": {"type": "boolean"},
+                "color": {"type": "string",
+                "enum": ["red", "green", "purple", "teal", "pink", "none"]},
+                "emoji": {"type": "string",
+                "description": "stands in for the row's icon; empty takes it off"}})
             )
         ),
         tool_spec(
@@ -226,6 +232,8 @@ struct Args {
     markdown: Option<String>,
     base_revision: Option<u64>,
     done: Option<bool>,
+    color: Option<String>,
+    emoji: Option<String>,
     blocks: Option<Vec<WidgetBlock>>,
     pinned: Option<bool>,
     content: Option<String>,
@@ -287,7 +295,34 @@ fn call(
         }
         "edit_node" => {
             let node = need(args.node, "node")?;
-            under(state, own, &node, false)?;
+            let marking = args.color.is_some() || args.emoji.is_some();
+            let only_mark =
+                marking && args.title.is_none() && args.markdown.is_none() && args.done.is_none();
+            under(state, own, &node, only_mark)?;
+            if marking {
+                let mut mark = commands::node(state, &node).map_err(fail)?.mark.clone();
+                if let Some(color) = args.color {
+                    mark.color = match color.as_str() {
+                        "none" => None,
+                        name => Some(
+                            MarkColor::ALL
+                                .into_iter()
+                                .find(|c| c.name() == name)
+                                .ok_or_else(|| format!("no such color: {name}"))?,
+                        ),
+                    };
+                }
+                if let Some(emoji) = args.emoji {
+                    if !emoji.is_empty() && !Mark::is_emoji(&emoji) {
+                        return Err("that is not an emoji".into());
+                    }
+                    mark.emoji = Some(emoji).filter(|e| !e.is_empty());
+                }
+                out.events.push(Event::NodeMarked {
+                    node: node.clone(),
+                    mark,
+                });
+            }
             if let Some(title) = args.title {
                 out.events.push(Event::NodeRenamed {
                     node: node.clone(),
@@ -386,6 +421,7 @@ fn call(
                     created_at: now(),
                     pinned: false,
                     archived: false,
+                    mark: Default::default(),
                 },
                 index: None,
             });
@@ -582,8 +618,20 @@ fn tree(state: &State, own: &NodeId) -> String {
             NodeKind::Widget(_) => "widget".into(),
         };
         let you = if node.id == *own { " (you)" } else { "" };
+        let color = node.mark.color.map(MarkColor::name);
+        let marks: Vec<_> = node
+            .mark
+            .emoji
+            .as_deref()
+            .into_iter()
+            .chain(color)
+            .collect();
+        let marked = match marks.is_empty() {
+            true => String::new(),
+            false => format!(" marked {}", marks.join(" ")),
+        };
         text.push_str(&format!(
-            "{}- {} [{kind}] id={}{you}\n",
+            "{}- {} [{kind}] id={}{marked}{you}\n",
             "  ".repeat(depth),
             node.title,
             node.id

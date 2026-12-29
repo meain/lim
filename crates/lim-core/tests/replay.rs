@@ -41,6 +41,7 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
         created_at: Timestamp(0),
         pinned: false,
         archived: false,
+        mark: Default::default(),
     }
 }
 

@@ -239,6 +239,7 @@ impl Fixture {
                 index,
             }],
             Command::RemoveNode { node } => vec![Event::NodeRemoved { node }],
+            Command::SetMark { node, mark } => vec![Event::NodeMarked { node, mark }],
             Command::SetPinned { node, pinned } => vec![Event::NodePinned { node, pinned }],
             Command::SetArchived { node, archived } => {
                 vec![Event::NodeArchived { node, archived }]
@@ -331,6 +332,7 @@ impl Fixture {
                 created_at: now(),
                 pinned: false,
                 archived: false,
+                mark: Default::default(),
             },
             index,
         }];
@@ -531,6 +533,7 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
                     created_at: ago(age),
                     pinned: false,
                     archived: false,
+                    mark: Default::default(),
                 },
                 index: None,
             }
@@ -647,6 +650,7 @@ fn widget(at: Timestamp) -> Event {
             created_at: at,
             pinned: true,
             archived: false,
+            mark: Default::default(),
         },
         index: None,
     }
@@ -666,6 +670,7 @@ fn page(at: Timestamp) -> [Event; 2] {
             created_at: at,
             pinned: false,
             archived: false,
+            mark: Default::default(),
         },
         index: None,
     };

@@ -393,6 +393,7 @@ impl Client {
             | Event::NodeRenamed { .. }
             | Event::NodeMoved { .. }
             | Event::NodePinned { .. }
+            | Event::NodeMarked { .. }
             | Event::NodeArchived { .. }
             | Event::TaskChecked { .. }
             | Event::WidgetUpdated { .. }

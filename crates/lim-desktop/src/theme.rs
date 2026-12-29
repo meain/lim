@@ -3,6 +3,8 @@
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
 
+use lim_proto::MarkColor;
+
 use crate::config::Config;
 
 #[derive(Clone, Copy)]
@@ -27,6 +29,8 @@ pub struct Palette {
     /// The words that changed, inside a `del` or `add` line.
     pub delw: Hsla,
     pub addw: Hsla,
+    /// In the order of [`MarkColor::ALL`].
+    marks: [Hsla; 5],
 }
 
 impl Palette {
@@ -51,7 +55,18 @@ impl Palette {
             add: c(0xddf1e1, 0x1c3a26),
             delw: c(0xf3b9b3, 0x7a3531),
             addw: c(0xa9dcb5, 0x2e6b41),
+            marks: [
+                c(0xc4332b, 0xff8a80),
+                c(0x1f8a4c, 0x6fd39a),
+                c(0x7c4dcc, 0xb99aff),
+                c(0x0e7f8c, 0x5fd0dc),
+                c(0xc0367c, 0xf58cc0),
+            ],
         }
+    }
+
+    pub fn mark(&self, color: MarkColor) -> Hsla {
+        self.marks[color as usize]
     }
 }
 

@@ -52,6 +52,13 @@ actions! {
     Archived "archived" ["space Z"] [] "Archived items";
     ToggleDone "toggle_done" ["space x", "t"] [] "Toggle task done";
     Pin "pin" ["space p"] [] "Pin to dashboard";
+    MarkRed "mark_red" ["space k r"] [] "Mark red";
+    MarkGreen "mark_green" ["space k g"] [] "Mark green";
+    MarkPurple "mark_purple" ["space k p"] [] "Mark purple";
+    MarkTeal "mark_teal" ["space k t"] [] "Mark teal";
+    MarkPink "mark_pink" ["space k i"] [] "Mark pink";
+    MarkEmoji "mark_emoji" ["space k e"] [] "Mark with an emoji";
+    MarkClear "mark_clear" ["space k x"] [] "Clear the mark";
     Interrupt "interrupt" ["space i", "I"] [] "Stop the agent";
     Resume "resume" ["space u"] [] "Resume the agent";
     SetModel "set_model" ["space o m"] [] "Change model";
@@ -301,6 +308,7 @@ impl Keymap {
                 } else {
                     match (pending.len(), key.as_str()) {
                         (1, "c") => "Create...".to_owned(),
+                        (1, "k") => "Mark...".to_owned(),
                         (1, "o") => "Agent options...".to_owned(),
                         _ => format!("{}...", acts[0].label()),
                     }

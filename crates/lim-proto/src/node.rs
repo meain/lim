@@ -18,6 +18,61 @@ pub struct Node {
     /// Hidden, with everything under it, until restored.
     #[serde(default)]
     pub archived: bool,
+    /// What makes its row stand out in the tree.
+    #[serde(default, skip_serializing_if = "Mark::is_empty")]
+    pub mark: Mark,
+}
+
+/// A colour, an emoji or both, to find a node again.
+#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<MarkColor>,
+    /// Stands where the icon of the node's kind would.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+}
+
+impl Mark {
+    pub fn is_empty(&self) -> bool {
+        self.color.is_none() && self.emoji.is_none()
+    }
+
+    /// Whether `text` is short and holds no words, so that it fits an icon's place.
+    pub fn is_emoji(text: &str) -> bool {
+        !text.is_empty()
+            && !text.is_ascii()
+            && text.chars().count() <= 8
+            && !text
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c.is_alphabetic())
+    }
+}
+
+/// Without blue and amber, which mean "you are here" and "you are needed".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkColor {
+    Red,
+    Green,
+    Purple,
+    Teal,
+    Pink,
+}
+
+impl MarkColor {
+    pub const ALL: [MarkColor; 5] = [Self::Red, Self::Green, Self::Purple, Self::Teal, Self::Pink];
+
+    /// As it is written on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Green => "green",
+            Self::Purple => "purple",
+            Self::Teal => "teal",
+            Self::Pink => "pink",
+        }
+    }
 }
 
 /// What a node is. The content of notes and transcripts is not here: it comes

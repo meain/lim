@@ -755,6 +755,32 @@ fn agents_write_only_below_their_own_node() {
     }
     assert_eq!(server.replica().snapshot([]), before);
 
+    // An agent may mark its own row, and change nothing else of it.
+    let own = json!(node.as_str());
+    call(
+        "edit_node",
+        json!({"node": own, "emoji": "\u{2753}", "color": "red"}),
+    )
+    .unwrap();
+    let mark = server.replica().node(&node).unwrap().mark.clone();
+    assert_eq!(mark.emoji.as_deref(), Some("\u{2753}"));
+    assert_eq!(mark.color, Some(MarkColor::Red));
+    assert!(
+        call(
+            "edit_node",
+            json!({"node": own, "color": "none", "title": "x"})
+        )
+        .is_err()
+    );
+    assert!(call("edit_node", json!({"node": own, "emoji": "urgent"})).is_err());
+    assert!(call("edit_node", json!({"node": own, "color": "blue"})).is_err());
+    call(
+        "edit_node",
+        json!({"node": own, "emoji": "", "color": "none"}),
+    )
+    .unwrap();
+    assert!(server.replica().node(&node).unwrap().mark.is_empty());
+
     // Moved away, a node stops being the agent's.
     run(
         &server,

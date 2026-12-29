@@ -311,10 +311,11 @@ private fun Home(store: Store) {
                 ) {
                     if (node.id in parents) Dim(if (node.id in store.collapsed) "▸" else "▾")
                 }
-                Text(icon(node.type, node.done), Modifier.width(22.dp), color = p.ink3)
+                val mark = p.mark(node.markColor)
+                Text(node.markEmoji ?: icon(node.type, node.done), Modifier.width(22.dp), color = mark ?: p.ink3)
                 Text(
                     node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (node.done) p.ink3 else Color.Unspecified,
+                    color = if (node.done) p.ink3 else mark ?: Color.Unspecified,
                 )
                 StatusDot(node.status, node.id in needed)
             }

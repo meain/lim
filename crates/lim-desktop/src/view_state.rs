@@ -13,6 +13,18 @@ use crate::keys::{Act, Ctx, Keymap, Match};
 use crate::overlay::{AgentFlow, Choice as Item_, Kind, Overlay};
 use diff::{At, Doc, Row, Shape};
 
+/// Offered for marking; any other can be typed.
+pub const EMOJI: [(&str, &str); 8] = [
+    ("\u{2b50}", "star"),
+    ("\u{1f525}", "fire"),
+    ("\u{1f680}", "rocket"),
+    ("\u{1f4a1}", "idea"),
+    ("\u{1f41b}", "bug"),
+    ("\u{23f8}\u{fe0f}", "paused"),
+    ("\u{2753}", "question"),
+    ("\u{2705}", "done"),
+];
+
 /// How a node is shown: an agent's chat and its review can both be open.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum View {
@@ -431,6 +443,18 @@ impl ViewState {
                 had.then(Vec::new)
             }
         }
+    }
+
+    /// Gives `node` an emoji, leaving its colour.
+    pub fn mark_emoji(&self, node: NodeId, emoji: String, replica: &Replica) -> Vec<Effect> {
+        let Some(n) = replica.node(&node) else {
+            return Vec::new();
+        };
+        let mark = Mark {
+            color: n.mark.color,
+            emoji: Some(emoji),
+        };
+        vec![send(Command::SetMark { node, mark })]
     }
 
     /// Runs `act` on `node` without moving the keyboard to it, as a menu does.
@@ -1380,6 +1404,39 @@ impl ViewState {
                     _ => Self::toast("Only a task can be ticked"),
                 };
             }
+            MarkRed | MarkGreen | MarkPurple | MarkTeal | MarkPink | MarkClear => {
+                let Some(n) = node else { return none };
+                // A colour goes with the emoji there may be; clearing takes both.
+                let mark = match act {
+                    MarkClear => Mark::default(),
+                    _ => Mark {
+                        color: Some(match act {
+                            MarkRed => MarkColor::Red,
+                            MarkGreen => MarkColor::Green,
+                            MarkPurple => MarkColor::Purple,
+                            MarkTeal => MarkColor::Teal,
+                            _ => MarkColor::Pink,
+                        }),
+                        emoji: n.mark.emoji.clone(),
+                    },
+                };
+                return vec![send(Command::SetMark {
+                    node: n.id.clone(),
+                    mark,
+                })];
+            }
+            MarkEmoji => {
+                let Some(n) = node else { return none };
+                let items = EMOJI
+                    .iter()
+                    .map(|(emoji, name)| Item_::new(*emoji, format!("{emoji}  {name}")))
+                    .collect();
+                return self.open_overlay(
+                    Overlay::new(Kind::Emoji(n.id.clone()), "Mark with an emoji")
+                        .items(items)
+                        .hint("Type a name, or type or paste any emoji."),
+                );
+            }
             Pin => {
                 let Some(n) = node else { return none };
                 let said = if n.pinned {
@@ -1894,6 +1951,16 @@ impl ViewState {
                 let id = NodeId::new(value.unwrap_or_default());
                 self.put_cursor(&id, replica);
                 self.show_need(id, replica)
+            }
+            Kind::Emoji(node) => {
+                // What was typed, if it is one, else the one picked by name.
+                let Some(emoji) = Some(text)
+                    .filter(|t| Mark::is_emoji(t))
+                    .or_else(|| value.clone())
+                else {
+                    return Vec::new();
+                };
+                self.mark_emoji(node, emoji, replica)
             }
             Kind::Move(node) => {
                 let parent = value.filter(|v| !v.is_empty()).map(NodeId::new);

@@ -6,11 +6,11 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, AskKind, NodeId, NodeKind};
+use lim_proto::{AgentStatus, AskKind, MarkColor, NodeId, NodeKind};
 
 use super::{App, icon, replica};
 use crate::keys::Act;
-use crate::view_state::{Col, ColumnKind, Effect, View, column_kind};
+use crate::view_state::{Col, ColumnKind, EMOJI, Effect, View, column_kind};
 
 /// What a menu is about.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -44,6 +44,7 @@ enum Run {
     Act(Act),
     Open,
     Copy(String),
+    Emoji(&'static str),
 }
 
 #[derive(Clone)]
@@ -312,11 +313,30 @@ impl App {
                 return;
             }
             Run::Act(act) => act,
+            Run::Emoji(emoji) => {
+                if let Some(node) = self.marked_by(&target) {
+                    let effects = self.view.mark_emoji(node, emoji.into(), replica!(self));
+                    self.run(effects, window, cx);
+                }
+                return;
+            }
         };
         let on = match target {
             Target::Row(id) | Target::Add(id) | Target::Ask(id) => Some(id),
             Target::Tree => None,
             Target::Head(col) | Target::More(col) => {
+                use Act::*;
+                // Marking is of the node, whatever its column shows.
+                if matches!(
+                    act,
+                    MarkRed | MarkGreen | MarkPurple | MarkTeal | MarkPink | MarkEmoji | MarkClear
+                ) {
+                    let effects =
+                        self.view
+                            .run_on(Some(col.node), act, replica!(self), &self.keymap);
+                    window.focus(&self.focus, cx);
+                    return self.run(effects, window, cx);
+                }
                 if let Some(i) = self.column_of(&col) {
                     self.act_in(i, act, window, cx);
                 }
@@ -345,6 +365,64 @@ impl App {
         self.reveal(before);
     }
 
+    /// The node a menu can mark.
+    fn marked_by(&self, target: &Target) -> Option<NodeId> {
+        let id = match target {
+            Target::Row(id) => id,
+            Target::More(col) if col.view == View::Main => &col.node,
+            _ => return None,
+        };
+        replica!(self).node(id).map(|n| n.id.clone())
+    }
+
+    /// The swatches and emoji of a menu that can mark its node.
+    fn marks(&self, target: &Target, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let cell = |name: String, run: Run, cx: &mut Context<Self>| {
+            let target = target.clone();
+            let selector = name.clone();
+            div()
+                .id(SharedString::from(name))
+                .test_support()
+                .debug_selector(move || selector)
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.sel))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.run_entry(target.clone(), run.clone(), window, cx);
+                }))
+        };
+        let act = |act: Act, cx: &mut Context<Self>| {
+            cell(format!("menu-{}", act.name()), Run::Act(act), cx)
+        };
+        use Act::*;
+        let colors: Vec<_> = [MarkRed, MarkGreen, MarkPurple, MarkTeal, MarkPink]
+            .into_iter()
+            .zip(MarkColor::ALL)
+            .map(|(a, color)| {
+                act(a, cx).child(div().size(px(14.)).rounded_full().bg(p.mark(color)))
+            })
+            .collect();
+        let clear = act(MarkClear, cx).child(icon(IconName::Close, p.ink3));
+        let emoji: Vec<_> = EMOJI
+            .iter()
+            .enumerate()
+            .map(|(i, (emoji, _))| {
+                cell(format!("menu-emoji-{i}"), Run::Emoji(emoji), cx).child(*emoji)
+            })
+            .collect();
+        let other = act(MarkEmoji, cx).child(icon(IconName::Ellipsis, p.ink2));
+        let line = || div().flex().items_center().gap(px(4.)).px(px(4.));
+        div()
+            .child(line().children(colors).child(clear))
+            .child(line().gap(px(2.)).children(emoji).child(other))
+    }
+
     /// The open menu, drawn. `None` when there is nothing left to offer.
     pub(super) fn menu_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let p = self.palette;
@@ -357,8 +435,16 @@ impl App {
         if groups.is_empty() {
             return None;
         }
+        let mut marks = self.marked_by(&target).map(|_| self.marks(&target, cx));
         let mut rows = Vec::new();
+        let last = groups.len() - 1;
         for (g, group) in groups.into_iter().enumerate() {
+            if g == last
+                && let Some(marks) = marks.take()
+            {
+                rows.push(div().my(px(4.)).h(px(1.)).bg(p.line).into_any_element());
+                rows.push(marks.into_any_element());
+            }
             if g > 0 {
                 rows.push(div().my(px(4.)).h(px(1.)).bg(p.line).into_any_element());
             }
@@ -372,6 +458,8 @@ impl App {
                     Run::Act(act) => (act.name(), self.keymap.shortest(*act)),
                     Run::Open => ("open", "Enter".to_owned()),
                     Run::Copy(_) => ("copy", String::new()),
+                    // Drawn by `marks`, never as a row.
+                    Run::Emoji(_) => ("emoji", String::new()),
                 };
                 let bad = matches!(run, Run::Act(Act::Delete));
                 let target = target.clone();

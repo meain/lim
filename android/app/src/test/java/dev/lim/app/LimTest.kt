@@ -34,6 +34,16 @@ class LimTest {
     }
 
     @Test
+    fun marksAreRead() {
+        fun of(mark: String) = node(JSONObject("""{"id":"n","parent":null,"title":"n","kind":{"type":"note"}$mark}"""))
+        val marked = of(""","mark":{"color":"teal","emoji":"⭐"}""")
+        assertEquals("teal", marked.markColor)
+        assertEquals("⭐", marked.markEmoji)
+        assertEquals(null, of("").markColor)
+        assertEquals(null, of(""","mark":{"color":"red"}""").markEmoji)
+    }
+
+    @Test
     fun blockOffsetsAreBytes() {
         val source = "# Né\n\ntwo\nlines\n\n- [x] done\n```\ncode\n```"
         val parsed = blocks(source)

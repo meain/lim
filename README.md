@@ -38,6 +38,8 @@ pkill lim-server
 | `i`, `Esc` | type to the agent, back |
 | `c` | comment on a paragraph or line |
 | `Space c a` / `n` / `t` | start an agent, new note, new task |
+| `Space k`, then `r` `g` `p` `t` `i` | mark the row red, green, purple, teal, pink |
+| `Space k e` / `x` | mark with an emoji, clear the mark |
 | `Space r`, then `1` `2` `3` | review: behaviour, changes, turns |
 
 In a review:

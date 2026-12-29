@@ -337,6 +337,13 @@ fn run(
             node(state, &id)?;
             out.events.push(Event::NodePinned { node: id, pinned });
         }
+        Command::SetMark { node: id, mark } => {
+            node(state, &id)?;
+            if mark.emoji.as_deref().is_some_and(|e| !Mark::is_emoji(e)) {
+                return Err(invalid("that is not an emoji"));
+            }
+            out.events.push(Event::NodeMarked { node: id, mark });
+        }
         Command::SetArchived { node: id, archived } => {
             node(state, &id)?;
             if archived {
@@ -653,6 +660,7 @@ pub(crate) fn add_node(
             created_at: now(),
             pinned: false,
             archived: false,
+            mark: Default::default(),
         },
         index,
     });
@@ -745,6 +753,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
                     created_at: now(),
                     pinned: false,
                     archived: false,
+                    mark: Default::default(),
                 },
                 index: None,
             });
@@ -761,6 +770,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
             created_at: now(),
             pinned: false,
             archived: false,
+            mark: Default::default(),
         },
         index: None,
     });

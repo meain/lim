@@ -271,6 +271,11 @@ impl Replica {
                     n.pinned = *pinned;
                 }
             }
+            Event::NodeMarked { node, mark } => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.mark = mark.clone();
+                }
+            }
             Event::NodeArchived { node, archived } => {
                 if let Some(n) = self.nodes.get_mut(node) {
                     n.archived = *archived;

@@ -47,6 +47,16 @@ fn the_tree_and_notes_survive_a_restart() {
     );
     run(
         &server,
+        Command::SetMark {
+            node: c.clone(),
+            mark: Mark {
+                color: Some(MarkColor::Teal),
+                emoji: None,
+            },
+        },
+    );
+    run(
+        &server,
         Command::RenameNode {
             node: c.clone(),
             title: "see".into(),
