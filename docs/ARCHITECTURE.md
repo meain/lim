@@ -6,10 +6,10 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 
 ## Product
 
-- A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget. Nests freely.
+- A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget, terminal. Nests freely.
 - A "needs you" inbox pinned above the tree.
 - A horizontal strip of columns. Opening always appends at the far right; an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
-- Columns: agent chat, markdown note with margin comments that go to the agent, change review with comments on lines, rendered HTML page.
+- Columns: agent chat, markdown note with margin comments that go to the agent, change review with comments on lines, rendered HTML page, terminal.
 - Review has three tabs: behaviour (before/after examples, unchanged, not sure), changes (one scroll of everything since the last accept, riskiest first when a review is written), turns (per-turn diffs).
 - Leader key with which-key hints; everything keyboard driven.
 - Customisation: config, keys, themes, fonts. No plugins.
@@ -17,7 +17,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - Phone: browse the tree, read, reply, approve, start agents.
 - Agents can read the tree over MCP and add nodes under their own.
 - Claude Code and OpenCode first; the core stays harness-neutral.
-- macOS and Linux. Not wanted: phone push, finish digest, global quick prompt, built-in terminal.
+- macOS and Linux. Not wanted: phone push, finish digest, global quick prompt.
 
 ## Workspace
 
@@ -43,6 +43,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Server binary:** `lim-server` ships in the `lim-server` crate; `lim-server mcp` is the MCP shim. The desktop starts it if nothing is listening.
 - **Marks:** a node may carry a colour, an emoji or both (`Node.mark`), set from a row's menu, `Space k`, or by agents with `edit_node` (their own row too). The emoji takes the place of the kind icon. Blue and amber are not offered.
 - **Pages:** an artifact with mime `text/html`, or a `.html` file node; no node kind of its own. Agents publish with `add_artifact` and replace with `update_artifact` (a `NoteRevised`; the node's blob hash is not updated, and nothing reads it). The desktop draws one in a native web view (`wry`, macOS only; elsewhere it opens in the browser) and the phone in a `WebView`. Script runs; https is allowed, while http, sockets, frames, forms and navigation are refused. The native view covers anything GPUI draws, so it is hidden while a menu or overlay is open or its column is partly off screen.
+- **Terminals:** the server owns the PTY (`portable-pty`) and emulates it (`alacritty_terminal`); clients get styled rows and send key bytes, so none needs an emulator. Screens are outside the event log: only status changes are events. Changed rows go out at most every 30 ms, and a client that falls behind gets a whole screen later. The last screen is saved to `terminals/<id>.json` when the process ends or the server stops. The one typed into sets the size; the phone never does.
 - **Columns** are identified by (node, view), so an agent's chat and its review can both be open.
 - **Harnesses:** ACP over stdio (`agent-client-protocol` crate) to `claude-agent-acp` and `opencode acp`. Capabilities are data; the UI never checks harness names. Adapter versions are pinned in the flake.
 - **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node". Comments are answered only through `reply_comment`: prompts carry the comment's id, and an agent may reply only to comments sent to it. Nothing is read out of its chat messages.

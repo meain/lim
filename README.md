@@ -37,7 +37,7 @@ pkill lim-server
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |
 | `c` | comment on a paragraph or line |
-| `Space c a` / `n` / `t` | start an agent, new note, new task |
+| `Space c a` / `n` / `t` / `e` | start an agent, new note, new task, new terminal |
 | `Space k`, then `r` `g` `p` `t` `i` | mark the row red, green, purple, teal, pink |
 | `Space k e` / `x` | mark with an emoji, clear the mark |
 | `Space r`, then `1` `2` `3` | review: behaviour, changes, turns |
@@ -60,6 +60,22 @@ In a review:
 
 Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review. Agents answer in a comment's thread with the `reply_comment` MCP tool; what they say in chat stays in the chat.
 | `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
+
+## Terminals
+
+A terminal is a row in the tree and a column of its own. It opens a shell, or runs the command you give it, in the folder of the agent above it, else the default one.
+
+| Keys | Action |
+|---|---|
+| `i` or click | type into the terminal; every key goes to the program |
+| `⌘Esc` | give the keyboard back |
+| `⌘C` `⌘V` | copy the selection, paste |
+| `j` `k` `g` `G` | scroll, when not typing |
+| `r` | start an ended terminal again |
+
+On Linux, `Ctrl Shift` stands in for `⌘`. Shift-drag selects text in a program that takes the mouse.
+
+The shell runs on the server, so it survives closing the window. Stopping the server ends it, leaving the last screen marked lost. Agents can read what is printed in a terminal, so treat it as visible to them.
 
 ## Pages
 
@@ -101,6 +117,8 @@ pkill lim-server
 target/release/lim-server --listen <tailscale-ip> &
 target/release/lim-server pair
 ```
+
+A terminal shows its screen with a command line and the keys a phone lacks.
 
 In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 
