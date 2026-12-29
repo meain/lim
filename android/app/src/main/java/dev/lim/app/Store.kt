@@ -21,6 +21,14 @@ class Detail {
     var loaded by mutableStateOf(false)
     var json by mutableStateOf(JSONObject())
     val items = mutableStateListOf<Pair<String, JSONObject>>()
+    /** A terminal's screen. */
+    var screen by mutableStateOf<Screen?>(null)
+    /**
+     * The scrollback and the screen as they were when older lines were asked
+     * for, so that output does not move what is being read.
+     */
+    var frozen by mutableStateOf<List<Line>?>(null)
+    var wantsOlder = false
 
     fun take(detail: JSONObject) {
         loaded = true
@@ -114,6 +122,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         var tree = false
         var inbox = false
         val reload = mutableSetOf<String>()
+        val screens = mutableSetOf<String>()
         for (update in client.poll()) {
             when (update) {
                 is Update.Connected -> connected = true
@@ -139,6 +148,8 @@ class Store(app: Application) : AndroidViewModel(app) {
                 is Update.ItemAdded -> item(update.node, update.item)
                 is Update.ItemChanged -> item(update.node, update.item)
                 is Update.TextAppended -> item(update.node, update.item)
+                is Update.Screen -> screens += update.node
+                is Update.Scrollback -> freeze(update.node)
                 is Update.Done -> {
                     done++
                     if (opening.remove(update.command)) update.created?.let(::open)
@@ -157,10 +168,45 @@ class Store(app: Application) : AndroidViewModel(app) {
         }
         if (inbox) asks = asks(client.asksJson())
         reload.forEach(::load)
+        screens.forEach(::show)
+    }
+
+    private fun show(node: String) {
+        val detail = details[node] ?: return
+        client?.screenJson(node)?.let { detail.screen = screen(it) }
+    }
+
+    private fun freeze(node: String) {
+        val detail = details[node] ?: return
+        if (!detail.wantsOlder) return
+        val above = client?.scrollbackJson(node) ?: return
+        show(node)
+        detail.frozen = lines(above) + used(detail.screen?.lines.orEmpty())
+    }
+
+    /** Types into a terminal. */
+    fun input(node: String, data: String) {
+        client?.input(node, data)
+    }
+
+    /** Loads the lines above a terminal's screen. */
+    fun older(node: String) {
+        details[node]?.wantsOlder = true
+        client?.scrollback(node)
+    }
+
+    /** Back to the screen as it is now. */
+    fun live(node: String) {
+        val detail = details[node] ?: return
+        if (!detail.wantsOlder) return
+        detail.wantsOlder = false
+        detail.frozen = null
+        client?.dropScrollback(node)
     }
 
     private fun load(node: String) {
         val detail = details[node] ?: return
+        show(node)
         client?.detailJson(node)?.let { detail.take(JSONObject(it)) }
     }
 
@@ -186,6 +232,7 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun close(id: String) {
         if (stack.remove(id)) {
+            live(id)
             details.remove(id)
             client?.unsubscribe(id)
         }

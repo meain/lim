@@ -18,7 +18,7 @@ data class Node(
     val id: String,
     val parent: String?,
     val title: String,
-    /** note, task, agent, file, artifact or widget. */
+    /** note, task, agent, file, artifact, widget or terminal. */
     val type: String,
     val kind: JSONObject,
     val raw: String,
@@ -203,6 +203,7 @@ object Commands {
             .put("side", line.side).put("quote", line.text),
         "text" to text, "to" to if (ask) node else null,
     )
+    fun restartTerminal(node: String) = command("restart_terminal", "node" to node)
     fun taskDone(node: String, done: Boolean) = command("set_task_done", "node" to node, "done" to done)
 
     fun comment(node: String, revision: Long, block: Block, text: String, to: String?) = command(
@@ -215,6 +216,12 @@ object Commands {
         command("reply_comment", "node" to node, "comment" to comment, "text" to text)
     fun resolveComment(node: String, comment: String) =
         command("resolve_comment", "node" to node, "comment" to comment)
+
+    /** The server titles it, and picks the directory. A null [run] is a shell. */
+    fun newTerminal(parent: String?, run: String?) = command(
+        "add_node", "parent" to parent, "index" to null, "title" to "",
+        "node" to JSONObject().put("type", "terminal").put("cwd", "").put("command", run ?: JSONObject.NULL),
+    )
 
     /** An empty [harness] or [cwd] means the server's default. */
     fun startAgent(

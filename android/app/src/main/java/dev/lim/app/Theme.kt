@@ -15,7 +15,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-class Palette(dark: Boolean) {
+class Palette(val dark: Boolean) {
     private val pick = { light: Long, dk: Long -> Color(0xff000000 or if (dark) dk else light) }
     val chrome = pick(0xf3f4f5, 0x141415)
     val surface = pick(0xffffff, 0x1b1c1e)

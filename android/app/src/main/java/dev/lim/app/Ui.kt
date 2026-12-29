@@ -214,6 +214,7 @@ fun icon(type: String, done: Boolean = false) = when (type) {
     "file" -> "▤"
     "artifact" -> "◫"
     "widget" -> "▦"
+    "terminal" -> ">_"
     else -> "·"
 }
 
@@ -269,6 +270,7 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
 @Composable
 private fun Home(store: Store) {
     var starting by rememberSaveable { mutableStateOf(false) }
+    var opening by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val p = LocalPalette.current
     if (starting) {
@@ -276,9 +278,15 @@ private fun Home(store: Store) {
         StartAgent(store) { starting = false }
         return
     }
+    if (opening) {
+        BackHandler { opening = false }
+        NewTerminal(store) { opening = false }
+        return
+    }
     TopBar("Lim", null) {
         if (!store.connected) Dim("Connecting…")
         TextButton({ starting = true }) { Text("+ Agent") }
+        TextButton({ opening = true }) { Text("+ Terminal") }
         Box {
             TextButton({ menu = true }) { Text("⋮") }
             DropdownMenu(menu, { menu = false }) {
@@ -317,7 +325,8 @@ private fun Home(store: Store) {
                     node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (node.done) p.ink3 else mark ?: Color.Unspecified,
                 )
-                StatusDot(node.status, node.id in needed)
+                if (node.type == "terminal") endedTag(node)?.let { Dim(it) }
+                else StatusDot(node.status, node.id in needed)
             }
         }
         if (store.rows.isEmpty()) item { Dim("Nothing here yet.", Modifier.padding(16.dp)) }
@@ -336,7 +345,6 @@ private fun StartAgent(store: Store, close: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable { mutableStateOf("") }
     var parent by rememberSaveable { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf(false) }
     val harness = options.harnesses.firstOrNull { it.id == chosen } ?: options.harnesses.firstOrNull()
     // Used when the field is left empty.
     val fallback = options.defaultCwd ?: options.directories.firstOrNull()
@@ -368,16 +376,8 @@ private fun StartAgent(store: Store, close: () -> Unit) {
         options.directories.take(5).forEach {
             Text(it, Modifier.fillMaxWidth().clickable { cwd = it }, style = Code, color = LocalPalette.current.ink2)
         }
-        Box {
-            OutlinedButton({ picking = true }) { Text("Under: " + (parent?.let { store.node(it)?.title } ?: "top level")) }
-            DropdownMenu(picking, { picking = false }) {
-                DropdownMenuItem({ Text("top level") }, { parent = null; picking = false })
-                // An agent is a leaf.
-                for ((depth, node) in store.rows.filter { it.node.type != "agent" }) {
-                    DropdownMenuItem({ Text("  ".repeat(depth) + node.title) }, { parent = node.id; picking = false })
-                }
-            }
-        }
+        // An agent is a leaf.
+        Under(store, parent, { it != "agent" && it != "terminal" }) { parent = it }
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title (optional)") }, singleLine = true)
         OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
         Button(
@@ -393,6 +393,44 @@ private fun StartAgent(store: Store, close: () -> Unit) {
             enabled = store.connected && harness?.unavailable == null && (cwd.isNotBlank() || fallback != null),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Start") }
+    }
+}
+
+/** Picks the node a new one goes under, among those whose type [holds] it. */
+@Composable
+private fun Under(store: Store, parent: String?, holds: (String) -> Boolean, pick: (String?) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton({ picking = true }) { Text("Under: " + (parent?.let { store.node(it)?.title } ?: "top level")) }
+        DropdownMenu(picking, { picking = false }) {
+            DropdownMenuItem({ Text("top level") }, { pick(null); picking = false })
+            for ((depth, node) in store.rows.filter { holds(it.node.type) }) {
+                DropdownMenuItem({ Text("  ".repeat(depth) + node.title) }, { pick(node.id); picking = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewTerminal(store: Store, close: () -> Unit) {
+    var command by rememberSaveable { mutableStateOf("") }
+    var parent by rememberSaveable { mutableStateOf<String?>(null) }
+    TopBar("New terminal", close)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Under(store, parent, { it == "note" || it == "task" || it == "agent" }) { parent = it }
+        OutlinedTextField(
+            command, { command = it }, Modifier.fillMaxWidth(), singleLine = true, textStyle = Code,
+            label = { Text("Command (optional)") },
+            supportingText = { if (command.isBlank()) Text("Empty: a shell") },
+        )
+        Button(
+            onClick = {
+                store.send(Commands.newTerminal(parent, command.trim().ifEmpty { null }), openCreated = true)
+                close()
+            },
+            enabled = store.connected,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Create") }
     }
 }
 

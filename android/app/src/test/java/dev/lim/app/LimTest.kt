@@ -114,4 +114,63 @@ class LimTest {
         assertEquals(3, placeOf(anchor(3, "new", "a\nB\nC"), lines))
         assertNull(placeOf(anchor(4, "new", "changed"), lines))
     }
+
+    @Test
+    fun terminalScreensAreRead() {
+        val parsed = screen(
+            """{"cols":80,"lines":[{"runs":[{"col":2,"text":"hi","fg":1,"bg":[1,2,3],"flags":1}],"wrapped":true},
+               {"runs":[]}],"cursor":{"row":1,"col":0,"shape":"bar"},
+               "modes":{"app_cursor":true,"alt_screen":false},"history":7}""",
+        )
+        assertEquals(Run(2, "hi", TermColor.Indexed(1), TermColor.Rgb(0x010203), Flags.BOLD), parsed.lines[0].runs[0])
+        assertEquals(Cursor(1, 0, "bar"), parsed.cursor)
+        assertEquals(true, parsed.appCursor)
+        assertEquals(7, parsed.history)
+        assertEquals(1, used(parsed.lines).size)
+        assertEquals(2, used(parsed.lines, parsed.cursor).size)
+        assertNull(screen("""{"cols":80,"lines":[],"cursor":null,"modes":{},"history":0}""").cursor)
+        assertEquals(listOf(Line(listOf(Run(0, "a")))), lines("""[{"runs":[{"col":0,"text":"a"}]}]"""))
+    }
+
+    @Test
+    fun onlyAsciiIsDrawnAsOnePiece() {
+        assertEquals(listOf(3 to "a b"), pieces(Run(3, "a b")))
+        assertEquals(listOf(1 to "─", 2 to "e\u0301", 3 to "x"), pieces(Run(1, "─e\u0301x")))
+        assertEquals(listOf(4 to "漢"), pieces(Run(4, "漢", flags = Flags.WIDE)))
+        assertEquals(0xb42318, ansi(1, false))
+        assertEquals(0xff8a80, ansi(1, true))
+        assertEquals(0xff0000, ansi(196, false))
+        assertEquals(0x080808, ansi(232, false))
+    }
+
+    @Test
+    fun terminalKeysAreEncodedAsXtermDoes() {
+        assertEquals("\u001b", keyData(Key.Esc, false, false))
+        assertEquals("\t", keyData(Key.Tab, false, false))
+        assertEquals("\u001b[A", keyData(Key.Up, false, false))
+        assertEquals("\u001bOD", keyData(Key.Left, false, true))
+        assertEquals("\u001b[1;5C", keyData(Key.Right, true, true))
+        assertEquals("\u0003", control('c'))
+        assertEquals("\u0003", control('C'))
+        assertEquals("\u001b", control('['))
+        assertEquals("\u0000", control(' '))
+        assertNull(control('1'))
+        assertEquals('c', typed("ls", "lsc"))
+        assertEquals('x', typed("ls", "xls"))
+        assertNull(typed("ls", "l"))
+    }
+
+    @Test
+    fun terminalsSayWhyTheyStopped() {
+        fun of(status: String) = node(
+            JSONObject("""{"id":"n","parent":null,"title":"n","kind":{"type":"terminal","cwd":"/","command":null,"status":$status}}"""),
+        )
+        assertNull(ended(of("""{"state":"running"}""")))
+        assertEquals("Exited with 2", ended(of("""{"state":"exited","code":2}""")))
+        assertEquals("Exited", ended(of("""{"state":"exited","code":0}""")))
+        assertNull(endedTag(of("""{"state":"exited","code":0}""")))
+        assertEquals("Stopped", ended(of("""{"state":"exited","code":null}""")))
+        assertEquals("Lost when the server stopped", ended(of("""{"state":"lost"}""")))
+        assertEquals("lost", endedTag(of("""{"state":"lost"}""")))
+    }
 }
