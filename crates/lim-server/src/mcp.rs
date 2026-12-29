@@ -32,8 +32,10 @@ pub(crate) struct Review {
     pub(crate) submitted: Option<ReviewDoc>,
 }
 
-const MAX_REQUEST: u64 = 4 << 20;
-const MAX_ARTIFACT: u64 = 2 << 20;
+/// Also how much of a `.html` file node is read.
+pub(crate) const MAX_ARTIFACT: u64 = 20 << 20;
+/// One line of JSON, with room for an artifact sent inline and escaped.
+const MAX_REQUEST: u64 = 2 * MAX_ARTIFACT + (1 << 20);
 /// How deep agents may start agents, and how many one may have.
 const MAX_AGENT_DEPTH: usize = 3;
 const MAX_CHILD_AGENTS: usize = 10;

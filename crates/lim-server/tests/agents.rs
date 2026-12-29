@@ -924,8 +924,13 @@ fn agents_publish_pages_under_their_node() {
     let tree = call("read_tree", json!({})).unwrap();
     assert!(tree.as_str().unwrap().contains("p2 [artifact text/html]"));
 
-    let big = "x".repeat((2 << 20) + 1);
+    let big = "x".repeat((20 << 20) + 1);
     std::fs::write(w.work.join("big.txt"), &big).unwrap();
+    // A large one is taken, inline too, where quotes and newlines grow it.
+    let large = "<p class=\"a\">\n".repeat((19 << 20) / 14);
+    let sent = made(call("add_artifact", json!({"title": "large", "content": large})).unwrap());
+    assert_eq!(content(&sent).markdown.len(), large.len());
+
     let before = server.replica().snapshot([]);
     for (tool, args) in [
         // Outside the working and temp directories.

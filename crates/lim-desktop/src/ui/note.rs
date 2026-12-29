@@ -89,11 +89,12 @@ impl App {
             .pt(px(12.))
             .pb(px(40.));
         if let Some(NodeKind::File { .. } | NodeKind::Artifact { .. }) = node.map(|n| &n.kind) {
+            // A minified page is one line of megabytes: only its start is drawn.
             let lines = markdown.lines().take(2000).map(|l| {
                 div().whitespace_nowrap().child(if l.is_empty() {
                     " ".into()
                 } else {
-                    l.to_owned()
+                    l.chars().take(2000).collect::<String>()
                 })
             });
             return container

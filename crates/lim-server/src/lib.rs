@@ -232,7 +232,16 @@ impl State {
                 let cwd = cwd.map(|a| PathBuf::from(&a.cwd));
                 detail.note = Some(NoteDoc {
                     revision: 0,
-                    markdown: read_file(&config::expand(path), cwd.as_deref()),
+                    markdown: read_file(
+                        &config::expand(path),
+                        cwd.as_deref(),
+                        // A page cut short does not draw as itself.
+                        if found.kind.is_page() {
+                            mcp::MAX_ARTIFACT
+                        } else {
+                            1 << 20
+                        },
+                    ),
                 });
             }
             NodeKind::Artifact { mime, .. } if !mime.starts_with("text/") => detail.note = None,
@@ -242,7 +251,7 @@ impl State {
     }
 }
 
-fn read_file(path: &Path, cwd: Option<&Path>) -> String {
+fn read_file(path: &Path, cwd: Option<&Path>, most: u64) -> String {
     let path = match cwd {
         Some(cwd) if path.is_relative() => cwd.join(path),
         _ => path.to_owned(),
@@ -253,7 +262,7 @@ fn read_file(path: &Path, cwd: Option<&Path>) -> String {
             return Err(std::io::Error::other("not a regular file"));
         }
         let mut bytes = Vec::new();
-        File::open(&path)?.take(1 << 20).read_to_end(&mut bytes)?;
+        File::open(&path)?.take(most).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
     match read() {

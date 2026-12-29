@@ -99,7 +99,6 @@ impl App {
         let replica = replica!(self);
         debug_assert_eq!(column_kind(replica, col), ColumnKind::Page);
         let note = replica.note(&col.node);
-        let note = note.map(|n| (n.revision, n.markdown.clone()));
         let words = |text: &str| {
             div()
                 .absolute()
@@ -118,7 +117,7 @@ impl App {
             .min_h_0()
             .border_t_1()
             .border_color(p.line);
-        let Some((revision, html)) = note else {
+        let Some(note) = note else {
             return body.child(words("Loading...")).into_any_element();
         };
         if !SUPPORTED {
@@ -129,15 +128,16 @@ impl App {
                 .into_any_element();
         }
 
-        // Creating a view is left until the frame is drawn.
+        // Creating a view is left until the frame is drawn. A page can be large,
+        // so it is copied only for a view that does not have this revision.
         let has = self.pages.borrow().views.contains_key(col);
         if !has {
-            let (col, html) = (col.clone(), html.clone());
+            let (col, revision, html) = (col.clone(), note.revision, note.markdown.clone());
             cx.defer_in(window, move |this, window, cx| {
                 this.open_page(col, revision, html, window, cx)
             });
         } else if let Some(page) = self.pages.borrow_mut().views.get_mut(col) {
-            page.set_html(revision, html);
+            page.set_html(note.revision, &note.markdown);
         }
 
         let pages = self.pages.clone();
@@ -338,13 +338,13 @@ mod view {
             })
         }
 
-        pub(super) fn set_html(&mut self, revision: u64, html: String) {
+        pub(super) fn set_html(&mut self, revision: u64, html: &str) {
             if revision == self.revision {
                 return;
             }
             self.revision = revision;
             if let Ok(mut held) = self.html.lock() {
-                *held = html;
+                *held = html.to_owned();
             }
             self.reload();
         }
@@ -417,7 +417,7 @@ mod view {
         ) -> Result<Self, String> {
             Err("not supported on this system".into())
         }
-        pub(super) fn set_html(&mut self, _: u64, _: String) {}
+        pub(super) fn set_html(&mut self, _: u64, _: &str) {}
         pub(super) fn reload(&self) {}
         pub(super) fn script(&self, _: &str) {}
         pub(super) fn release_keys(&self) {}
