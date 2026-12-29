@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use lim_proto::{
-    AgentStatus, Ask, Changes, Comment, Envelope, Event, HarnessRef, Item, ItemBody, ItemId, Node,
-    NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState, Schedule, Seq, Snapshot,
-    StartOptions, Turn, Viewed,
+    AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HarnessRef, Item, ItemBody, ItemId,
+    Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState, Schedule,
+    Screen, Seq, Snapshot, StartOptions, Turn, Viewed,
 };
 
 /// The content of a node, as far as this replica has it.
@@ -25,6 +25,10 @@ pub struct Content {
     /// Whole files asked for, by path, as they are at `changes.end`. Not part
     /// of the state the log describes, so not compared.
     files: BTreeMap<String, Arc<Vec<String>>>,
+    /// A terminal's screen and, once asked for, the lines above it. Like
+    /// `files`, not described by the log.
+    grid: Option<Grid>,
+    scrollback: Option<Arc<Vec<Line>>>,
 }
 
 impl PartialEq for Content {
@@ -83,6 +87,16 @@ impl Content {
     /// A whole changed file, if it has been asked for.
     pub fn file(&self, path: &str) -> Option<&Arc<Vec<String>>> {
         self.files.get(path)
+    }
+
+    /// A terminal's screen, once it has arrived.
+    pub fn grid(&self) -> Option<&Grid> {
+        self.grid.as_ref()
+    }
+
+    /// The lines above the screen, as they were when asked for.
+    pub fn scrollback(&self) -> Option<&Arc<Vec<Line>>> {
+        self.scrollback.as_ref()
     }
 
     /// Adds the item, or replaces the one with its id.
@@ -223,6 +237,19 @@ impl Replica {
         }
     }
 
+    /// Takes in a terminal's screen, for a node that is loaded.
+    pub fn put_screen(&mut self, node: &NodeId, screen: Screen) {
+        if let Some(content) = self.content.get_mut(node) {
+            content.grid.get_or_insert_default().apply(screen);
+        }
+    }
+
+    pub fn put_scrollback(&mut self, node: &NodeId, lines: Option<Vec<Line>>) {
+        if let Some(content) = self.content.get_mut(node) {
+            content.scrollback = lines.map(Arc::new);
+        }
+    }
+
     /// Forgets the content of a node that is no longer subscribed to.
     pub fn unload(&mut self, node: &NodeId) {
         self.content.remove(node);
@@ -291,6 +318,11 @@ impl Replica {
             Event::WidgetUpdated { node, widget } => {
                 if let Some(NodeKind::Widget(w)) = self.nodes.get_mut(node).map(|n| &mut n.kind) {
                     *w = widget.clone();
+                }
+            }
+            Event::TerminalStatusChanged { node, status } => {
+                if let Some(NodeKind::Terminal(t)) = self.nodes.get_mut(node).map(|n| &mut n.kind) {
+                    t.status = *status;
                 }
             }
             Event::AgentStatusChanged { node, status } => {

@@ -9,6 +9,7 @@ mod overlay;
 mod page;
 mod review;
 mod sidebar;
+mod terminal;
 mod widget;
 
 use std::cell::RefCell;
@@ -120,6 +121,7 @@ pub struct App {
     /// The width each review column was last laid out at.
     review_widths: Rc<RefCell<HashMap<Col, f32>>>,
     lists: HashMap<NodeId, chat::Transcript>,
+    terms: HashMap<NodeId, terminal::TermView>,
     inputs: HashMap<NodeId, Entity<TextareaState>>,
     comment: Entity<InputState>,
     line: Entity<InputState>,
@@ -246,6 +248,7 @@ impl App {
             diffs: HashMap::new(),
             review_widths: Rc::default(),
             lists: HashMap::new(),
+            terms: HashMap::new(),
             inputs: HashMap::new(),
             comment,
             line,
@@ -412,6 +415,11 @@ impl App {
         if updates.is_empty() {
             return;
         }
+        // Screens come many times a second and change nothing else.
+        if updates.iter().all(|u| matches!(u, Update::Screen { .. })) {
+            cx.notify();
+            return;
+        }
         let mut effects = Vec::new();
         let mut reset = false;
         let before = self.position();
@@ -425,6 +433,7 @@ impl App {
                 Update::Refused { error } => self.refused = Some(error.message),
                 Update::Reset => reset = true,
                 Update::Paged { node, added } => self.paged(&node, added),
+                Update::Scrollback { node } => self.terminal_scrollback(&node),
                 Update::Done { command, created } => {
                     self.edits.remove(&command);
                     if self.open_on_done.remove(&command)
@@ -532,10 +541,18 @@ impl App {
             Command::EditNote { node, markdown, .. } => Some((node.clone(), markdown.clone())),
             _ => None,
         };
-        let silent = matches!(
-            &command,
-            Command::AddNode { node: NewNode::Agent(a), .. } if a.prompt.is_none()
-        );
+        // What is typed into next: a new agent without a message, or a shell.
+        let silent = match &command {
+            Command::AddNode {
+                node: NewNode::Agent(a),
+                ..
+            } => a.prompt.is_none(),
+            Command::AddNode {
+                node: NewNode::Terminal { .. },
+                ..
+            } => true,
+            _ => false,
+        };
         let prompted = match &command {
             Command::Prompt { node, .. } => Some(node.clone()),
             _ => None,
@@ -657,6 +674,7 @@ impl App {
         for node in &gone {
             self.backend.unsubscribe(node);
             self.lists.remove(node);
+            self.terms.remove(node);
             self.texts.retain(|(n, _), _| n != node);
         }
         self.subscribed = wanted;
@@ -675,10 +693,18 @@ impl App {
     ) {
         for effect in effects {
             match effect {
-                Effect::Scroll(by) => self.scroll_active(by),
-                Effect::ScrollEnd(end) => self.scroll_end(end),
+                Effect::Scroll(by) => self.scroll_active(by, cx),
+                Effect::ScrollEnd(end) => self.scroll_end(end, cx),
                 Effect::FocusInput => {
-                    if let Some(id) = self.view.focused_id(replica!(self)) {
+                    if let Some(id) = self.view.focused_id(replica!(self))
+                        && matches!(
+                            replica!(self).node(&id).map(|n| &n.kind),
+                            Some(NodeKind::Terminal(_))
+                        )
+                    {
+                        // Its column has to be drawn before it can take keys.
+                        self.focus_terminal(&id, window, cx);
+                    } else if let Some(id) = self.view.focused_id(replica!(self)) {
                         let input = self.input(&id, window, cx);
                         input.update(cx, |i, cx| i.focus(window, cx));
                     }
@@ -792,7 +818,17 @@ impl App {
         drawn.then(|| col.clone())
     }
 
-    fn scroll_active(&mut self, by: f32) {
+    /// The active column, when a terminal is what it shows.
+    fn active_terminal(&self) -> Option<NodeId> {
+        let col = self.view.active()?;
+        (column_kind(replica!(self), col) == ColumnKind::Terminal).then(|| col.node.clone())
+    }
+
+    fn scroll_active(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(node) = self.active_terminal() {
+            // Three lines a step, and up is back.
+            return self.scroll_terminal(&node, if by < 0. { 3 } else { -3 }, cx);
+        }
         if let Some(col) = self.active_page() {
             let script = format!("window.scrollBy(0, {by})");
             return self.pages.borrow().script(&col, &script);
@@ -814,7 +850,10 @@ impl App {
         }
     }
 
-    fn scroll_end(&mut self, end: bool) {
+    fn scroll_end(&mut self, end: bool, cx: &mut Context<Self>) {
+        if let Some(node) = self.active_terminal() {
+            return self.scroll_terminal_to(&node, if end { 0 } else { usize::MAX }, cx);
+        }
         if let Some(col) = self.active_page() {
             let to = if end {
                 "document.body.scrollHeight"
@@ -878,10 +917,12 @@ impl App {
     }
 
     fn typing(&self, window: &Window, cx: &Cx) -> bool {
-        self.inputs
-            .values()
-            .chain([&self.area, &self.editor])
-            .any(|i| i.focus_handle(cx).is_focused(window))
+        self.typing_into(window).is_some()
+            || self
+                .inputs
+                .values()
+                .chain([&self.area, &self.editor])
+                .any(|i| i.focus_handle(cx).is_focused(window))
             || self.comment.focus_handle(cx).is_focused(window)
             || self.line.focus_handle(cx).is_focused(window)
     }
@@ -891,6 +932,12 @@ impl App {
     fn intercept(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         let name = key.key.as_str();
+        if self.view.overlay.is_none()
+            && self.menu.is_none()
+            && let Some(node) = self.typing_into(window)
+        {
+            return self.terminal_key(&node, key, window, cx);
+        }
         let typing = self.typing(window, cx);
         if typing && self.composing(window, cx) {
             return false;
@@ -1380,6 +1427,7 @@ pub fn kind_icon(kind: &NodeKind) -> IconName {
         kind if kind.is_page() => IconName::Globe,
         NodeKind::File { .. } | NodeKind::Artifact { .. } => IconName::FileCode,
         NodeKind::Widget(_) => IconName::LayoutDashboard,
+        NodeKind::Terminal(_) => IconName::SquareTerminal,
     }
 }
 

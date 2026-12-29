@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentInfo, NodeId, Timestamp, Widget};
+use crate::{AgentInfo, NodeId, TerminalInfo, Timestamp, Widget};
 
 /// A row of the tree. Sibling order is kept by the replica, not by the node.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -96,6 +96,8 @@ pub enum NodeKind {
         mime: String,
     },
     Widget(Widget),
+    /// A shell the server runs. A leaf.
+    Terminal(TerminalInfo),
 }
 
 impl NodeKind {

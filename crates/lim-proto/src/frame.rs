@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, CommandId, Envelope, Item, ItemId, NodeDetail, NodeId, Seq, Snapshot};
+use crate::{
+    Command, CommandId, Envelope, Item, ItemId, Line, NodeDetail, NodeId, Screen, Seq, Snapshot,
+};
 
 /// The first frame of a connection.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -35,6 +37,21 @@ pub enum ClientFrame {
     File {
         node: NodeId,
         path: String,
+    },
+    /// What is typed or pasted into a terminal. Not answered, not stored.
+    Input {
+        node: NodeId,
+        data: String,
+    },
+    /// The size the terminal is drawn at. The last client to say so wins.
+    Resize {
+        node: NodeId,
+        rows: u16,
+        cols: u16,
+    },
+    /// Answered by [`ServerFrame::Scrollback`].
+    Scrollback {
+        node: NodeId,
     },
     /// Older transcript items.
     Page {
@@ -78,6 +95,16 @@ pub enum ServerFrame {
         /// The snapshot the lines are from.
         end: String,
         lines: Vec<String>,
+    },
+    /// Sent to subscribers of a terminal: all of it first, then what changes.
+    Screen {
+        node: NodeId,
+        screen: Box<Screen>,
+    },
+    /// The lines above the screen, oldest first.
+    Scrollback {
+        node: NodeId,
+        lines: Vec<Line>,
     },
     Done {
         command: CommandId,

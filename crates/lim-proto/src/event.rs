@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Actor, AgentStatus, Answer, Ask, AskId, Capabilities, Changes, CommandId, Comment, CommentId,
     EVENT_VERSION, FileDiff, Item, ItemId, Mark, Node, NodeId, NoteDoc, Reply, ReviewProgress,
-    Schedule, ScheduleId, Seq, StartOptions, Timestamp, Turn, TurnId, Usage, Verdict, Widget,
+    Schedule, ScheduleId, Seq, StartOptions, TerminalStatus, Timestamp, Turn, TurnId, Usage,
+    Verdict, Widget,
 };
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -73,6 +74,10 @@ pub enum Event {
     WidgetUpdated {
         node: NodeId,
         widget: Widget,
+    },
+    TerminalStatusChanged {
+        node: NodeId,
+        status: TerminalStatus,
     },
 
     // Agents, always synced.

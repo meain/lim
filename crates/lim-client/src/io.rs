@@ -162,6 +162,9 @@ impl State {
                 limit: PAGE_SIZE,
             },
             Request::File(node, path) => ClientFrame::File { node, path },
+            Request::Input(node, data) => ClientFrame::Input { node, data },
+            Request::Resize(node, rows, cols) => ClientFrame::Resize { node, rows, cols },
+            Request::Scrollback(node) => ClientFrame::Scrollback { node },
             Request::Retry => return None,
         })
     }

@@ -291,6 +291,96 @@ impl Fixture {
         }
     }
 
+    pub fn empty_detail(node: &NodeId) -> NodeDetail {
+        NodeDetail {
+            node: node.clone(),
+            items: Vec::new(),
+            more_before: false,
+            note: None,
+            comments: Vec::new(),
+            turns: Vec::new(),
+            review: None,
+            changes: None,
+            viewed: Vec::new(),
+        }
+    }
+
+    /// What a terminal of the demo shows.
+    pub fn screen() -> Screen {
+        let run = |col, text: &str, fg: Option<u8>, flags| Run {
+            col,
+            text: text.into(),
+            fg: fg.map(Color::Indexed),
+            bg: None,
+            flags,
+        };
+        let line = |runs| Line {
+            runs,
+            wrapped: false,
+        };
+        let prompt = |command: &str| {
+            line(vec![
+                run(0, "~/dev/src/lim", Some(4), style::BOLD),
+                run(14, "$", None, 0),
+                run(16, command, None, 0),
+            ])
+        };
+        let test = |name: &str| {
+            let text = format!("test {name} ...");
+            let col = text.len() as u16 + 1;
+            line(vec![run(0, &text, None, 0), run(col, "ok", Some(2), 0)])
+        };
+        let lines = vec![
+            prompt("make test"),
+            test("state::resume"),
+            test("agents::permission_race"),
+            line(vec![
+                run(0, "warning", Some(3), style::BOLD),
+                run(7, ": unused variable", None, 0),
+            ]),
+            line(vec![
+                run(0, "error", Some(1), style::BOLD),
+                run(6, "selected", Some(5), style::INVERSE),
+                run(15, "underlined", None, style::UNDERLINE),
+                run(26, "dim", None, style::DIM),
+                run(30, "世", Some(6), style::WIDE),
+                run(32, "界", Some(6), style::WIDE),
+            ]),
+            line(vec![run(0, "┌──────────┬──────┐", None, 0)]),
+            line(vec![run(0, "│ passed   │   41 │", None, 0)]),
+            line(vec![run(0, "└──────────┴──────┘", None, 0)]),
+            prompt(""),
+        ];
+        Screen {
+            rows: 24,
+            cols: 80,
+            full: true,
+            cursor: Some(Cursor {
+                row: lines.len() as u16 - 1,
+                col: 16,
+                shape: CursorShape::Block,
+            }),
+            lines: (0u16..).zip(lines).collect(),
+            modes: Modes::default(),
+            history: 40,
+        }
+    }
+
+    pub fn scrollback() -> Vec<Line> {
+        (1..=40)
+            .map(|n| Line {
+                runs: vec![Run {
+                    col: 0,
+                    text: format!("earlier line {n}"),
+                    fg: None,
+                    bg: None,
+                    flags: 0,
+                }],
+                wrapped: false,
+            })
+            .collect()
+    }
+
     fn add_node(
         &mut self,
         parent: Option<NodeId>,
@@ -312,6 +402,16 @@ impl Fixture {
             }
             NewNode::File { path } => NodeKind::File { path },
             NewNode::Widget(w) => NodeKind::Widget(w),
+            NewNode::Terminal { cwd, command } => {
+                if title.is_empty() {
+                    title = command.clone().unwrap_or_else(|| "shell".into());
+                }
+                NodeKind::Terminal(TerminalInfo {
+                    cwd,
+                    command,
+                    status: TerminalStatus::Running,
+                })
+            }
             NewNode::Agent(spec) => {
                 prompt = spec.prompt;
                 if title.is_empty() {

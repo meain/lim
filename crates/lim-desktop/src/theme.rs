@@ -70,6 +70,27 @@ impl Palette {
     }
 }
 
+/// The 16 colours a terminal program can name; the other 240 are fixed.
+pub fn ansi(index: u8, dark: bool) -> Hsla {
+    const LIGHT: [u32; 16] = [
+        0x1c1d1f, 0xb42318, 0x1a7f37, 0x8a5a00, 0x2f5fd0, 0x8b3fb3, 0x0e7490, 0x8a9099, 0x5b6068,
+        0xd1372b, 0x21924a, 0x9a6700, 0x4171e0, 0xa04fca, 0x1186a5, 0xb6bac1,
+    ];
+    const DARK: [u32; 16] = [
+        0x5b6068, 0xff8a80, 0x7ee2a8, 0xf2c879, 0x86a8ff, 0xd8a6f5, 0x7dd3e8, 0xd5d7db, 0x8d929a,
+        0xffa59d, 0x9ff0bf, 0xffdc9a, 0xa8c0ff, 0xe8c3fc, 0xa3e6f5, 0xffffff,
+    ];
+    let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * u32::from(v) };
+    Hsla::from(rgb(match index {
+        0..16 => (if dark { DARK } else { LIGHT })[usize::from(index)],
+        16..232 => {
+            let i = index - 16;
+            level(i / 36) << 16 | level(i / 6 % 6) << 8 | level(i % 6)
+        }
+        232.. => (8 + 10 * u32::from(index - 232)) * 0x010101,
+    }))
+}
+
 /// Points gpui-kit's own components (markdown, inputs, selection) at the palette.
 pub fn apply(dark: bool, config: &Config, cx: &mut App) {
     Theme::change(

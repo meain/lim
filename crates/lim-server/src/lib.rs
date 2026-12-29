@@ -14,6 +14,7 @@ mod options;
 mod review;
 mod schedule;
 mod store;
+mod terminal;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -82,6 +83,8 @@ pub(crate) struct State {
     pub(crate) grants: HashMap<String, mcp::Grant>,
     /// Reviews being generated, by node, with their diff hash.
     pub(crate) reviewing: HashMap<NodeId, String>,
+    /// The terminals that are running.
+    pub(crate) terminals: HashMap<NodeId, Arc<terminal::Terminal>>,
 }
 
 pub(crate) struct ActorHandle {
@@ -187,6 +190,29 @@ impl State {
             listener(envelope);
         }
         self.subscribers.retain_mut(|s| s.send_event(envelope));
+    }
+
+    /// Sends subscribers what changed on a terminal's screen.
+    pub(crate) fn send_screen(&mut self, node: &NodeId) {
+        let Some(terminal) = self.terminals.get(node) else {
+            return;
+        };
+        let update = terminal.update();
+        self.subscribers
+            .retain_mut(|s| s.send_screen(node, update.as_ref(), || terminal.full()));
+    }
+
+    /// The same for a screen no terminal is behind.
+    pub(crate) fn send_saved(&mut self, node: &NodeId, saved: &terminal::Saved) {
+        let screen = saved.screen();
+        self.subscribers
+            .retain_mut(|s| s.send_screen(node, Some(&screen), || Some(screen.clone())));
+    }
+
+    fn flush_screens(&mut self) {
+        for node in self.terminals.keys().cloned().collect::<Vec<_>>() {
+            self.send_screen(&node);
+        }
     }
 
     pub(crate) fn detail(&mut self, node: &NodeId) -> Result<Option<NodeDetail>, Error> {
@@ -300,6 +326,7 @@ impl Server {
                 pending: Vec::new(),
                 grants: HashMap::new(),
                 reviewing: HashMap::new(),
+                terminals: HashMap::new(),
             }),
             stopping: AtomicBool::new(false),
             threads: Mutex::new(Vec::new()),
@@ -307,6 +334,7 @@ impl Server {
             lock,
         });
         agent::recover(&inner)?;
+        terminal::recover(&inner)?;
         {
             let mut state = inner.state();
             let changed = options::refresh(&inner, &state, None, None);
@@ -383,6 +411,7 @@ impl Server {
     /// would, and releases the data directory once the last handle is dropped.
     pub fn shutdown(self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
+        terminal::shutdown(&self.inner);
         // Wakes the MCP accept loop.
         let _ = std::net::TcpStream::connect(self.inner.mcp_addr);
         let actors: Vec<_> = {
@@ -417,7 +446,10 @@ fn ticker(inner: Weak<Inner>) -> JoinHandle<()> {
             if inner.stopping() {
                 break;
             }
-            inner.state().flush();
+            let mut state = inner.state();
+            state.flush();
+            state.flush_screens();
+            drop(state);
             if last_schedule.elapsed() >= Duration::from_secs(1) {
                 last_schedule = std::time::Instant::now();
                 schedule::tick(&inner, now());

@@ -70,6 +70,14 @@ pub enum Update {
         item: ItemId,
         text: String,
     },
+    /// A terminal's screen changed.
+    Screen {
+        node: NodeId,
+    },
+    /// The lines above a terminal's screen arrived.
+    Scrollback {
+        node: NodeId,
+    },
     /// Older items were put in front of the transcript.
     Paged {
         node: NodeId,
@@ -92,6 +100,9 @@ enum Request {
     Unsubscribe(NodeId),
     Page(NodeId, ItemId),
     File(NodeId, String),
+    Input(NodeId, String),
+    Resize(NodeId, u16, u16),
+    Scrollback(NodeId),
     Retry,
 }
 
@@ -250,6 +261,31 @@ impl Client {
         }
     }
 
+    /// Types into a terminal. Dropped while disconnected.
+    pub fn input(&self, node: &NodeId, data: String) {
+        if self.connected && !data.is_empty() {
+            self.request(Request::Input(node.clone(), data));
+        }
+    }
+
+    pub fn resize(&self, node: &NodeId, rows: u16, cols: u16) {
+        if self.connected {
+            self.request(Request::Resize(node.clone(), rows, cols));
+        }
+    }
+
+    /// Asks for the lines above a terminal's screen, which arrive in the
+    /// replica and stay as they are until [`Client::drop_scrollback`].
+    pub fn scrollback(&self, node: &NodeId) {
+        if self.connected {
+            self.request(Request::Scrollback(node.clone()));
+        }
+    }
+
+    pub fn drop_scrollback(&mut self, node: &NodeId) {
+        self.replica.put_scrollback(node, None);
+    }
+
     /// Skips the rest of the backoff, such as when a phone app comes forward.
     pub fn retry_now(&self) {
         self.request(Request::Retry);
@@ -309,6 +345,16 @@ impl Client {
                 self.reading.remove(&(node.clone(), path.clone()));
                 self.replica.put_file(&node, path, &end, lines);
                 updates.push(Update::Content { node });
+            }
+            ServerFrame::Screen { node, screen } => {
+                if self.subscriptions.contains_key(&node) {
+                    self.replica.put_screen(&node, *screen);
+                    updates.push(Update::Screen { node });
+                }
+            }
+            ServerFrame::Scrollback { node, lines } => {
+                self.replica.put_scrollback(&node, Some(lines));
+                updates.push(Update::Scrollback { node });
             }
             ServerFrame::Done { command, created } => {
                 self.pending.remove(&command);
@@ -397,6 +443,7 @@ impl Client {
             | Event::NodeArchived { .. }
             | Event::TaskChecked { .. }
             | Event::WidgetUpdated { .. }
+            | Event::TerminalStatusChanged { .. }
             | Event::AgentStatusChanged { .. }
             | Event::AgentConfigured { .. }
             | Event::UsageUpdated { .. } => Update::Tree,

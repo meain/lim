@@ -13,17 +13,21 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::git;
+use crate::{git, terminal};
 
 use crate::{Inner, content_node, error, internal};
 
 /// A client this far behind is dropped; it reconnects and catches up.
 const BACKLOG: usize = 20_000;
+/// Frames a client may have waiting and still be sent screens.
+const SCREENS_WAITING: usize = 64;
 const MAX_FRAME: usize = 16 << 20;
 
 pub(crate) struct Subscriber {
     id: u64,
     nodes: HashSet<NodeId>,
+    /// Terminals whose changes were skipped, to be sent whole.
+    stale: HashSet<NodeId>,
     tx: mpsc::Sender<ServerFrame>,
 }
 
@@ -40,6 +44,38 @@ impl Subscriber {
                 envelope: Box::new(envelope.clone()),
             }),
         }
+    }
+}
+
+impl Subscriber {
+    /// Screens are only worth their latest state, so a client that is behind
+    /// skips some and gets the whole screen when it has caught up.
+    pub(crate) fn send_screen(
+        &mut self,
+        node: &NodeId,
+        update: Option<&Screen>,
+        full: impl FnOnce() -> Option<Screen>,
+    ) -> bool {
+        if !self.nodes.contains(node) {
+            return true;
+        }
+        if self.tx.capacity() < BACKLOG - SCREENS_WAITING {
+            if update.is_some() {
+                self.stale.insert(node.clone());
+            }
+            return true;
+        }
+        let screen = if self.stale.remove(node) {
+            full()
+        } else {
+            update.cloned()
+        };
+        screen.is_none_or(|screen| {
+            self.send(ServerFrame::Screen {
+                node: node.clone(),
+                screen: Box::new(screen),
+            })
+        })
     }
 }
 
@@ -222,6 +258,7 @@ async fn connection(
         let subscriber = Subscriber {
             id,
             nodes: HashSet::new(),
+            stale: HashSet::new(),
             tx,
         };
         subscriber.send(ServerFrame::Welcome {
@@ -324,6 +361,13 @@ async fn handle(
             ClientFrame::Subscribe { node } => {
                 let mut state = inner.state();
                 if let Ok(Some(detail)) = state.detail(&node) {
+                    // The others are brought up to date first, so that what
+                    // follows is the same for all.
+                    state.send_screen(&node);
+                    let screen = match state.terminals.get(&node) {
+                        Some(terminal) => terminal.full(),
+                        None => terminal::load(&inner.config.data_dir, &node).map(|s| s.screen()),
+                    };
                     state.subscribers.retain_mut(|s| {
                         if s.id != client {
                             return true;
@@ -331,6 +375,11 @@ async fn handle(
                         s.nodes.insert(node.clone());
                         s.send(ServerFrame::Detail {
                             detail: Box::new(detail.clone()),
+                        }) && screen.clone().is_none_or(|screen| {
+                            s.send(ServerFrame::Screen {
+                                node: node.clone(),
+                                screen: Box::new(screen),
+                            })
                         })
                     });
                 }
@@ -340,6 +389,28 @@ async fn handle(
                 if let Some(s) = state.subscribers.iter_mut().find(|s| s.id == client) {
                     s.nodes.remove(&node);
                 }
+            }
+            ClientFrame::Input { node, data } => {
+                if let Some(terminal) = inner.state().terminals.get(&node) {
+                    terminal.write(data.into_bytes());
+                }
+            }
+            ClientFrame::Resize { node, rows, cols } => {
+                if let Some(terminal) = inner.state().terminals.get(&node) {
+                    terminal.resize(rows, cols);
+                }
+            }
+            ClientFrame::Scrollback { node } => {
+                let lines = {
+                    let state = inner.state();
+                    match state.terminals.get(&node) {
+                        Some(terminal) => terminal.scrollback(),
+                        None => terminal::load(&inner.config.data_dir, &node)
+                            .map(|s| s.scrollback())
+                            .unwrap_or_default(),
+                    }
+                };
+                reply(ServerFrame::Scrollback { node, lines });
             }
             ClientFrame::File { node, path } => match file(&inner, &node, &path) {
                 Ok(Some((end, lines))) => reply(ServerFrame::File {

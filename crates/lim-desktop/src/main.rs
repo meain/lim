@@ -9,6 +9,7 @@ mod overlay;
 mod persist;
 mod scroll;
 mod selection;
+mod terminal;
 mod theme;
 mod ui;
 mod view_state;

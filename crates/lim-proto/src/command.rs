@@ -56,6 +56,11 @@ pub enum Command {
         markdown: String,
     },
 
+    /// Starts a terminal that is no longer running again, in the same place.
+    RestartTerminal {
+        node: NodeId,
+    },
+
     Prompt {
         node: NodeId,
         text: String,
@@ -132,11 +137,22 @@ pub enum Command {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NewNode {
-    Note { markdown: String },
-    Task { markdown: String },
+    Note {
+        markdown: String,
+    },
+    Task {
+        markdown: String,
+    },
     Agent(StartAgent),
-    File { path: String },
+    File {
+        path: String,
+    },
     Widget(Widget),
+    /// An empty `cwd` is the one of the agent above, or the server's default.
+    Terminal {
+        cwd: String,
+        command: Option<String>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

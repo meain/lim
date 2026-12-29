@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use lim_client::{Client, Endpoint, LocalServer, Update};
 use lim_core::Replica;
 use lim_proto::{
-    Command, CommandId, Envelope, Event, HarnessOption, ItemBody, NodeId, Role, StartOptions,
+    Command, CommandId, Envelope, Event, HarnessOption, ItemBody, NodeId, NodeKind, Role,
+    StartOptions,
 };
 
 use crate::fixture::Fixture;
@@ -90,6 +91,8 @@ pub struct Demo {
     /// A reply being streamed, one event per tick.
     streaming: VecDeque<Event>,
     commands: u64,
+    /// What was typed into terminals, for the tests.
+    pub(crate) typed: Vec<(NodeId, String)>,
 }
 
 impl Demo {
@@ -102,6 +105,7 @@ impl Demo {
             updates: vec![Update::Connected, Update::Reset],
             streaming: VecDeque::new(),
             commands: 0,
+            typed: Vec::new(),
         }
     }
 
@@ -183,6 +187,14 @@ impl Demo {
             }
             self.apply(&envelope);
         }
+        if let Some(node) = &created
+            && matches!(
+                self.replica.node(node).map(|n| &n.kind),
+                Some(NodeKind::Terminal(_))
+            )
+        {
+            self.show_shell(node);
+        }
         self.updates.push(Update::Done {
             command: id.clone(),
             created,
@@ -191,6 +203,18 @@ impl Demo {
             self.reply(&node);
         }
         id
+    }
+
+    /// A screen for a new terminal, with a little above it.
+    fn show_shell(&mut self, node: &NodeId) {
+        self.replica.load(Fixture::empty_detail(node));
+        self.replica.put_screen(node, Fixture::screen());
+    }
+
+    fn scrollback(&mut self, node: &NodeId) {
+        self.replica
+            .put_scrollback(node, Some(Fixture::scrollback()));
+        self.updates.push(Update::Scrollback { node: node.clone() });
     }
 
     /// Puts an event in, as if the server had made it.
@@ -269,6 +293,36 @@ impl Backend {
     pub fn file(&mut self, node: &NodeId, path: &str) {
         if let Self::Live(c) = self {
             c.file(node, path);
+        }
+    }
+
+    pub fn input(&mut self, node: &NodeId, data: String) {
+        match self {
+            Self::Live(c) => c.input(node, data),
+            Self::Demo(d) => d.typed.push((node.clone(), data)),
+            _ => {}
+        }
+    }
+
+    pub fn resize(&mut self, node: &NodeId, rows: u16, cols: u16) {
+        if let Self::Live(c) = self {
+            c.resize(node, rows, cols);
+        }
+    }
+
+    pub fn scrollback(&mut self, node: &NodeId) {
+        match self {
+            Self::Live(c) => c.scrollback(node),
+            Self::Demo(d) => d.scrollback(node),
+            _ => {}
+        }
+    }
+
+    pub fn drop_scrollback(&mut self, node: &NodeId) {
+        match self {
+            Self::Live(c) => c.drop_scrollback(node),
+            Self::Demo(d) => d.replica.put_scrollback(node, None),
+            _ => {}
         }
     }
 

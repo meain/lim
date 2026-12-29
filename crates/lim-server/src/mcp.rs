@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::commands::{self, After, Outcome};
-use crate::{Inner, State, config, git, internal, new_id, now, private_dir, review, subtree};
+use crate::{
+    Inner, State, config, git, internal, new_id, now, private_dir, review, subtree, terminal,
+};
 
 /// What a token allows.
 pub(crate) enum Grant {
@@ -128,7 +130,7 @@ fn agent_tools() -> Value {
         ),
         tool_spec(
             "read_node",
-            "A node's note, or the recent messages of an agent.",
+            "A node's note, the recent messages of an agent, or the last lines of a terminal.",
             schema(&["node"], json!({"node": node}))
         ),
         tool_spec(
@@ -278,7 +280,7 @@ fn call(
     let mut out = Outcome::default();
     let reply = match tool {
         "read_tree" => return Ok(json!(tree(state, own))),
-        "read_node" => return read_node(state, &need(args.node, "node")?).map_err(fail),
+        "read_node" => return read_node(inner, state, &need(args.node, "node")?).map_err(fail),
         "add_node" => {
             let parent = args.parent.unwrap_or_else(|| own.clone());
             under(state, own, &parent, true)?;
@@ -616,6 +618,7 @@ fn tree(state: &State, own: &NodeId) -> String {
             NodeKind::File { path } => format!("file {path}"),
             NodeKind::Artifact { mime, .. } => format!("artifact {mime}"),
             NodeKind::Widget(_) => "widget".into(),
+            NodeKind::Terminal(t) => format!("terminal in {}, {:?}", t.cwd, t.status),
         };
         let you = if node.id == *own { " (you)" } else { "" };
         let color = node.mark.color.map(MarkColor::name);
@@ -640,7 +643,10 @@ fn tree(state: &State, own: &NodeId) -> String {
     text
 }
 
-fn read_node(state: &mut State, id: &NodeId) -> Result<Value, Error> {
+/// What `read_node` gives of a terminal.
+const TERMINAL_LINES: usize = 200;
+
+fn read_node(inner: &Inner, state: &mut State, id: &NodeId) -> Result<Value, Error> {
     let node = commands::node(state, id)?.clone();
     let detail = state.detail(id)?.ok_or_else(|| internal("gone"))?;
     let messages: Vec<String> = detail
@@ -657,6 +663,13 @@ fn read_node(state: &mut State, id: &NodeId) -> Result<Value, Error> {
         NodeKind::Widget(w) => Some(w),
         _ => None,
     };
+    if let NodeKind::Terminal(info) = &node.kind {
+        return Ok(json!({
+            "title": node.title,
+            "terminal": info,
+            "output": terminal::text(inner, state, id, TERMINAL_LINES),
+        }));
+    }
     Ok(json!({
         "title": node.title,
         "note": detail.note,

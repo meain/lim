@@ -48,6 +48,7 @@ pub enum ColumnKind {
     File,
     /// Those that are HTML: rendered, or read as source.
     Page,
+    Terminal,
 }
 
 pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
@@ -57,6 +58,7 @@ pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
     match replica.node(&col.node).map(|n| &n.kind) {
         Some(NodeKind::Agent(_)) => ColumnKind::Chat,
         Some(NodeKind::Widget(_)) => ColumnKind::Widget,
+        Some(NodeKind::Terminal(_)) => ColumnKind::Terminal,
         Some(kind) if kind.is_page() => ColumnKind::Page,
         Some(NodeKind::File { .. } | NodeKind::Artifact { .. }) => ColumnKind::File,
         _ => ColumnKind::Note,
@@ -319,6 +321,7 @@ impl ViewState {
             Some(ColumnKind::Review) => Ctx::Review,
             Some(ColumnKind::Widget) => Ctx::Widget,
             Some(ColumnKind::Page) => Ctx::Page,
+            Some(ColumnKind::Terminal) => Ctx::Terminal,
         }
     }
 
@@ -503,6 +506,15 @@ impl ViewState {
         let title = format!("New {what} in {}", Self::title_of(replica, parent.as_ref()));
         Overlay::new(Kind::Title { task, parent }, title)
             .hint("Enter creates it. Tab puts it at the top level.")
+    }
+
+    fn terminal_overlay(replica: &Replica, parent: Option<NodeId>) -> Overlay {
+        let title = format!(
+            "New terminal in {}",
+            Self::title_of(replica, parent.as_ref())
+        );
+        Overlay::new(Kind::Terminal { parent }, title)
+            .hint("Enter starts a shell, or the command you type. Tab puts it at the top level.")
     }
 
     fn harness_overlay(&self, flow: AgentFlow) -> Overlay {
@@ -1289,6 +1301,10 @@ impl ViewState {
                         .hint("For example: Morning triage"),
                 );
             }
+            NewTerminal => {
+                let parent = self.new_parent(replica);
+                return self.open_overlay(Self::terminal_overlay(replica, parent));
+            }
             QuickNote => {
                 return self.open_overlay(
                     Overlay::new(Kind::QuickNote, "Quick note")
@@ -1529,6 +1545,15 @@ impl ViewState {
                     let st = self.state_mut(&col);
                     st.source = !st.source;
                 }
+            }
+            Reload if ctx == Ctx::Terminal => {
+                let Some(col) = col else { return none };
+                return match replica.node(&col.node).map(|n| &n.kind) {
+                    Some(NodeKind::Terminal(t)) if t.status != TerminalStatus::Running => {
+                        vec![send(Command::RestartTerminal { node: col.node })]
+                    }
+                    _ => Self::toast("It is still running"),
+                };
             }
             Reload => return col.map(Effect::ReloadPage).into_iter().collect(),
             Browser => return col.map(Effect::OpenInBrowser).into_iter().collect(),
@@ -1896,6 +1921,7 @@ impl ViewState {
         let Some(o) = self.overlay.take() else { return };
         self.overlay = Some(match o.kind.clone() {
             Kind::Title { task, .. } => Self::title_overlay(replica, task, None).query(o.query),
+            Kind::Terminal { .. } => Self::terminal_overlay(replica, None).query(o.query),
             Kind::Harness(mut flow) => {
                 flow.parent = None;
                 let mut next = self.harness_overlay(flow);
@@ -1987,6 +2013,20 @@ impl ViewState {
                         NewNode::Task { markdown }
                     } else {
                         NewNode::Note { markdown }
+                    },
+                })]
+            }
+            Kind::Terminal { parent } => {
+                if let Some(p) = &parent {
+                    self.closed.remove(p);
+                }
+                vec![create(Command::AddNode {
+                    parent,
+                    index: None,
+                    title: String::new(),
+                    node: NewNode::Terminal {
+                        cwd: String::new(),
+                        command: Some(text).filter(|t| !t.is_empty()),
                     },
                 })]
             }

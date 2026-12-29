@@ -15,6 +15,8 @@ pub enum Ctx {
     Widget,
     /// A rendered HTML page, or its source.
     Page,
+    /// A terminal that is not being typed into.
+    Terminal,
     Dashboard,
 }
 
@@ -36,6 +38,7 @@ actions! {
     NewTask "new_task" ["space c t"] [] "New task";
     NewNote "new_note" ["space c n"] [] "New note";
     NewAgent "new_agent" ["space c a"] [] "Start an agent";
+    NewTerminal "new_terminal" ["space c e"] [] "New terminal";
     NewSchedule "new_schedule" ["space c s"] [] "Schedule an agent";
     QuickNote "quick_note" ["space q"] [] "Quick note";
     Palette "palette" ["space space"] [] "Command palette";
@@ -99,13 +102,13 @@ actions! {
     SiblingUp "sibling_up" ["K"] [Tree] "Move node up";
     SiblingDown "sibling_down" ["J"] [Tree] "Move node down";
 
-    Input "type" ["i"] [Chat] "Type a message";
-    Top "top" ["g"] [Chat, Note, Review, Page] "To the start";
-    Bottom "bottom" ["G"] [Chat, Note, Review, Page] "To the end";
+    Input "type" ["i"] [Chat, Terminal] "Type a message or into the terminal";
+    Top "top" ["g"] [Chat, Note, Review, Page, Terminal] "To the start";
+    Bottom "bottom" ["G"] [Chat, Note, Review, Page, Terminal] "To the end";
     Expand "expand" ["o"] [Chat, Review] "Show tool details or hidden lines";
 
     Source "source" ["s"] [Page] "Page or source";
-    Reload "reload" ["r"] [Page] "Reload the page";
+    Reload "reload" ["r"] [Page, Terminal] "Reload, or restart";
     Browser "browser" ["b"] [Page] "Open in the browser";
 
     EditNote "edit" ["e", "i"] [Note] "Edit markdown";

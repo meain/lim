@@ -20,6 +20,11 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
         0 => NodeKind::Note,
         1 => NodeKind::Task { done: false },
         2 => NodeKind::Widget(Widget::default()),
+        4 => NodeKind::Terminal(TerminalInfo {
+            cwd: "/tmp".into(),
+            command: None,
+            status: TerminalStatus::Running,
+        }),
         _ => NodeKind::Agent(Box::new(AgentInfo {
             harness: HarnessRef {
                 id: "fake".into(),
@@ -65,9 +70,9 @@ fn event(rng: &mut Rng) -> Event {
             text: text.clone(),
         },
     };
-    match rng.below(27) {
+    match rng.below(28) {
         0..=3 => Event::NodeAdded {
-            node: node(n, other, rng.below(5)),
+            node: node(n, other, rng.below(6)),
             index,
         },
         4 => Event::NodeMoved {
@@ -91,6 +96,10 @@ fn event(rng: &mut Rng) -> Event {
         8 => Event::AgentStatusChanged {
             node: n,
             status: AgentStatus::Running,
+        },
+        27 => Event::TerminalStatusChanged {
+            node: n,
+            status: TerminalStatus::Lost,
         },
         9 => Event::UsageUpdated {
             node: n,

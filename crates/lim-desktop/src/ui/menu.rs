@@ -6,7 +6,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, AskKind, MarkColor, NodeId, NodeKind};
+use lim_proto::{AgentStatus, AskKind, MarkColor, NodeId, NodeKind, TerminalStatus};
 
 use super::{App, icon, replica};
 use crate::keys::Act;
@@ -67,6 +67,7 @@ fn new_entries() -> Vec<Entry> {
         entry(Act::NewTask, "New task", IconName::SquareCheck),
         entry(Act::NewNote, "New note", IconName::NotebookText),
         entry(Act::NewAgent, "Start an agent", IconName::Bot),
+        entry(Act::NewTerminal, "New terminal", IconName::SquareTerminal),
     ]
 }
 
@@ -144,6 +145,9 @@ impl App {
                     AgentStatus::Idle => {}
                 }
                 own
+            }
+            Some(NodeKind::Terminal(t)) if t.status != TerminalStatus::Running => {
+                vec![entry(Act::Reload, "Start again", IconName::RefreshCw)]
             }
             Some(NodeKind::Task { done }) => vec![
                 entry(
@@ -243,6 +247,7 @@ impl App {
                             ));
                         }
                     }
+                    (ColumnKind::Terminal, _) => content = own(&col.node),
                     (ColumnKind::Page, _) => content.extend([
                         entry(Act::Source, "Page or source", IconName::Code),
                         entry(Act::Reload, "Reload the page", IconName::RefreshCw),

@@ -389,6 +389,9 @@ impl App {
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.copy_terminal_selection(cx) {
+            return;
+        }
         match self.selected_text() {
             Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             // Let gpui-kit copy what is selected in the note.

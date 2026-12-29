@@ -9,7 +9,7 @@ use rusqlite::params;
 use crate::store::{json, set_agent};
 use crate::{
     Inner, Side, State, agent, config, error, internal, new_id, now, options, review, schedule,
-    subtree,
+    subtree, terminal,
 };
 
 /// What a command leads to: events to store, and work to start once they are.
@@ -25,6 +25,10 @@ pub(crate) enum After {
     Actor(NodeId, agent::Msg),
     Stop(NodeId),
     Review(review::Job),
+    Terminal(NodeId),
+    StopTerminal(NodeId),
+    /// Forgets what a removed terminal showed.
+    ForgetTerminal(NodeId),
     Changes {
         node: NodeId,
         cwd: std::path::PathBuf,
@@ -58,6 +62,9 @@ pub(crate) fn finish(
                 let _ = agent::actor(inner, state, &node).send(msg);
             }
             After::Stop(node) => agent::stop(inner, state, &node),
+            After::Terminal(node) => terminal::start(inner, state, &node),
+            After::StopTerminal(node) => terminal::stop(inner, state, &node),
+            After::ForgetTerminal(node) => terminal::forget(&inner.config.data_dir, &node),
             After::Review(job) => review::spawn(inner, job),
             After::Changes {
                 node,
@@ -271,6 +278,21 @@ fn archive_agents(state: &State, out: &mut Outcome, root: &NodeId) {
     }
 }
 
+/// Ends the shells in a subtree that is being archived.
+fn stop_terminals(state: &State, out: &mut Outcome, root: &NodeId) {
+    for id in subtree(&state.replica, root) {
+        if let Some(NodeKind::Terminal(info)) = state.replica.node(&id).map(|n| &n.kind)
+            && info.status == TerminalStatus::Running
+        {
+            out.events.push(Event::TerminalStatusChanged {
+                node: id.clone(),
+                status: TerminalStatus::Exited { code: None },
+            });
+            out.after.push(After::StopTerminal(id));
+        }
+    }
+}
+
 fn withdraw_review(state: &State, out: &mut Outcome, node: &NodeId) {
     for ask in state.replica.asks() {
         if ask.agent == *node && matches!(ask.kind, AskKind::Review { .. }) {
@@ -328,7 +350,11 @@ fn run(
                     .node(&gone)
                     .is_some_and(|n| n.agent().is_some())
                 {
-                    out.after.push(After::Stop(gone));
+                    out.after.push(After::Stop(gone.clone()));
+                }
+                if let Some(NodeKind::Terminal(_)) = state.replica.node(&gone).map(|n| &n.kind) {
+                    out.after.push(After::StopTerminal(gone.clone()));
+                    out.after.push(After::ForgetTerminal(gone));
                 }
             }
             out.events.push(Event::NodeRemoved { node: id });
@@ -348,6 +374,7 @@ fn run(
             node(state, &id)?;
             if archived {
                 archive_agents(state, out, &id);
+                stop_terminals(state, out, &id);
             }
             out.events.push(Event::NodeArchived { node: id, archived });
         }
@@ -362,6 +389,23 @@ fn run(
             base_revision,
             markdown,
         } => edit_note(state, out, id, base_revision, markdown, by)?,
+        Command::RestartTerminal { node: id } => {
+            let NodeKind::Terminal(info) = &node(state, &id)?.kind else {
+                return Err(invalid("that node is not a terminal"));
+            };
+            if info.status == TerminalStatus::Running {
+                return Err(error(
+                    ErrorCode::Conflict,
+                    "the terminal is already running",
+                ));
+            }
+            working_directory(inner, &info.cwd)?;
+            out.events.push(Event::TerminalStatusChanged {
+                node: id.clone(),
+                status: TerminalStatus::Running,
+            });
+            out.after.push(After::Terminal(id));
+        }
         Command::Prompt { node, text } => {
             if text.trim().is_empty() {
                 return Err(invalid("the prompt is empty"));
@@ -622,6 +666,24 @@ pub(crate) fn add_node(
             NodeKind::File { path }
         }
         NewNode::Widget(widget) => NodeKind::Widget(widget),
+        NewNode::Terminal { cwd, command } => {
+            let cwd = terminal_directory(inner, state, parent.as_ref(), &cwd)?;
+            let command = command.filter(|c| !c.trim().is_empty());
+            if title.is_empty() {
+                title = match &command {
+                    Some(command) => title_from(command),
+                    None => Path::new(&cwd)
+                        .file_name()
+                        .map_or_else(|| cwd.clone(), |n| n.to_string_lossy().into_owned()),
+                };
+            }
+            out.after.push(After::Terminal(id.clone()));
+            NodeKind::Terminal(TerminalInfo {
+                cwd,
+                command,
+                status: TerminalStatus::Running,
+            })
+        }
         NewNode::Agent(spec) => {
             let harness = harness_id(inner, &spec.harness)?;
             let harness = inner
@@ -699,6 +761,29 @@ pub(crate) fn add_node(
     }
     out.created = Some(id);
     Ok(())
+}
+
+/// Where a new terminal starts: where asked, else where the agent above it
+/// works, else the server's default, else home.
+fn terminal_directory(
+    inner: &Inner,
+    state: &State,
+    parent: Option<&NodeId>,
+    asked: &str,
+) -> Result<String, Error> {
+    let above = parent.and_then(|p| {
+        let path = state.replica.path(p);
+        path.iter()
+            .rev()
+            .find_map(|n| n.agent())
+            .map(|a| a.cwd.clone())
+    });
+    let asked = Some(asked.to_owned())
+        .filter(|c| !c.is_empty())
+        .or(above)
+        .or_else(|| inner.config.settings.default_cwd.clone())
+        .unwrap_or_else(|| "~".into());
+    working_directory(inner, &asked)
 }
 
 pub(crate) fn harness_id(inner: &Inner, asked: &str) -> Result<String, Error> {

@@ -15,6 +15,7 @@ mod note;
 mod review;
 mod schedule;
 mod snapshot;
+mod terminal;
 mod transcript;
 mod widget;
 
@@ -29,10 +30,11 @@ pub use note::*;
 pub use review::*;
 pub use schedule::*;
 pub use snapshot::*;
+pub use terminal::*;
 pub use transcript::*;
 pub use widget::*;
 
 /// Sent in [`Hello`]; bumped when a frame changes incompatibly.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Stored with every event payload; bumped when an event changes incompatibly.
 pub const EVENT_VERSION: u16 = 1;

@@ -562,6 +562,7 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
         | Event::NodeArchived { node, .. }
         | Event::TaskChecked { node, .. }
         | Event::WidgetUpdated { node, .. }
+        | Event::TerminalStatusChanged { node, .. }
         | Event::AgentStatusChanged { node, .. }
         | Event::AgentConfigured { node, .. }
         | Event::UsageUpdated { node, .. } => save_node(db, replica, node)?,

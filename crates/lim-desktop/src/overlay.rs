@@ -26,6 +26,9 @@ pub enum Kind {
         task: bool,
         parent: Option<NodeId>,
     },
+    Terminal {
+        parent: Option<NodeId>,
+    },
     Rename(NodeId),
     /// Typed or picked from the list.
     Emoji(NodeId),
@@ -130,6 +133,7 @@ impl Overlay {
             self.kind,
             Title { .. }
                 | Rename(_)
+                | Terminal { .. }
                 | Emoji(_)
                 | QuickNote
                 | Dir(_)

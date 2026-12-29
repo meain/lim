@@ -80,6 +80,12 @@ pub enum Update {
         node: String,
         added: u32,
     },
+    Screen {
+        node: String,
+    },
+    Scrollback {
+        node: String,
+    },
     Done {
         command: String,
         created: Option<String>,
@@ -108,6 +114,8 @@ impl From<lim_client::Update> for Update {
             U::Schedules => Self::Schedules,
             U::StartOptions => Self::StartOptions,
             U::Content { node } => Self::Content { node: s(&node) },
+            U::Screen { node } => Self::Screen { node: s(&node) },
+            U::Scrollback { node } => Self::Scrollback { node: s(&node) },
             U::ItemAdded { node, item } => Self::ItemAdded {
                 node: s(&node),
                 item: s(&item),
@@ -233,6 +241,48 @@ impl LimClient {
     /// `StartOptions`: harnesses, their models and modes, and directories.
     pub fn start_options_json(&self) -> String {
         json(self.lock().replica().start_options())
+    }
+
+    /// Types into a terminal.
+    pub fn input(&self, node: String, data: String) {
+        self.lock().input(&NodeId::new(node), data);
+    }
+
+    pub fn scrollback(&self, node: String) {
+        self.lock().scrollback(&NodeId::new(node));
+    }
+
+    pub fn drop_scrollback(&self, node: String) {
+        self.lock().drop_scrollback(&NodeId::new(node));
+    }
+
+    /// `{"cols", "lines": [Line], "cursor", "modes", "history"}`, for a
+    /// subscribed terminal.
+    pub fn screen_json(&self, node: String) -> Option<String> {
+        #[derive(Serialize)]
+        struct Shown<'a> {
+            cols: u16,
+            lines: &'a [lim_proto::Line],
+            cursor: Option<lim_proto::Cursor>,
+            modes: lim_proto::Modes,
+            history: u32,
+        }
+        let client = self.lock();
+        let grid = client.replica().content(&NodeId::new(node))?.grid()?;
+        Some(json(&Shown {
+            cols: grid.cols,
+            lines: &grid.lines,
+            cursor: grid.cursor,
+            modes: grid.modes,
+            history: grid.history,
+        }))
+    }
+
+    /// `[Line]`, once [`LimClient::scrollback`] has been answered.
+    pub fn scrollback_json(&self, node: String) -> Option<String> {
+        let client = self.lock();
+        let content = client.replica().content(&NodeId::new(node))?;
+        content.scrollback().map(|l| json(l.as_slice()))
     }
 
     /// `Node`.

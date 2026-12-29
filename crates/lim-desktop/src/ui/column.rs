@@ -174,6 +174,7 @@ impl App {
                 self.note(&col, on, cx)
             }
             ColumnKind::Page => self.page(&col, window, cx),
+            ColumnKind::Terminal => self.terminal(&col, i, cx),
         };
 
         let name = SharedString::from(format!("{id}:{:?}", col.view));
@@ -215,7 +216,7 @@ impl App {
             None => {
                 let large = matches!(
                     kind,
-                    ColumnKind::Note | ColumnKind::Review | ColumnKind::Page
+                    ColumnKind::Note | ColumnKind::Review | ColumnKind::Page | ColumnKind::Terminal
                 );
                 column = column.flex_basis(px(wanted_width(kind)));
                 column.style().flex_grow = Some(if large { 1.4 } else { 1. });
@@ -433,6 +434,8 @@ impl App {
 pub(super) fn wanted_width(kind: ColumnKind) -> f32 {
     match kind {
         ColumnKind::Note | ColumnKind::Review | ColumnKind::Page => 560.,
+        // Eighty columns and the padding.
+        ColumnKind::Terminal => 640.,
         _ => 440.,
     }
 }
