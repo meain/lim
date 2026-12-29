@@ -1938,7 +1938,10 @@ impl ViewState {
                 | Kind::Reply(..)
         );
         let needs_value = !o.takes_text() && o.kind != Kind::Info;
-        if (needs_text && text.is_empty()) || (needs_value && value.is_none()) {
+        // A word that names none of the emoji.
+        let no_emoji =
+            matches!(o.kind, Kind::Emoji(_)) && !Mark::is_emoji(&text) && value.is_none();
+        if (needs_text && text.is_empty()) || (needs_value && value.is_none()) || no_emoji {
             self.overlay = Some(o);
             return Vec::new();
         }
@@ -1954,10 +1957,8 @@ impl ViewState {
             }
             Kind::Emoji(node) => {
                 // What was typed, if it is one, else the one picked by name.
-                let Some(emoji) = Some(text)
-                    .filter(|t| Mark::is_emoji(t))
-                    .or_else(|| value.clone())
-                else {
+                let emoji = Some(text).filter(|t| Mark::is_emoji(t)).or(value);
+                let Some(emoji) = emoji else {
                     return Vec::new();
                 };
                 self.mark_emoji(node, emoji, replica)

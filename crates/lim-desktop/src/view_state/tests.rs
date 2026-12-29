@@ -879,6 +879,12 @@ fn marking_keeps_colour_and_emoji_apart_until_cleared() {
     sim.enter("\u{1f989}");
     assert_eq!(mark(&sim).emoji.as_deref(), Some("\u{1f989}"));
     assert_eq!(mark(&sim).color, Some(lim_proto::MarkColor::Green));
+    // A word that names none leaves the box open.
+    sim.press("space k e");
+    sim.enter("urgent");
+    assert!(sim.view.overlay.is_some());
+    assert_eq!(mark(&sim).emoji.as_deref(), Some("\u{1f989}"));
+    sim.press("escape");
     sim.press("space k x");
     assert!(mark(&sim).is_empty());
 }
