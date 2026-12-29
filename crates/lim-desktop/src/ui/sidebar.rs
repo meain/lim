@@ -5,7 +5,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, NodeId, NodeKind};
+use lim_proto::{AgentStatus, NodeId, NodeKind, TerminalStatus};
 
 use super::menu::Target;
 use super::{App, age, icon, kind_icon, replica};
@@ -34,6 +34,19 @@ impl Render for DragRow {
             .shadow_lg()
             .child(self.title.clone())
     }
+}
+
+/// What a row says of a terminal that is no longer running.
+fn ended(kind: &NodeKind) -> Option<String> {
+    let NodeKind::Terminal(info) = kind else {
+        return None;
+    };
+    Some(match info.status {
+        TerminalStatus::Running | TerminalStatus::Exited { code: Some(0) } => return None,
+        TerminalStatus::Exited { code: Some(code) } => format!("exit {code}"),
+        TerminalStatus::Exited { code: None } => "stopped".into(),
+        TerminalStatus::Lost => "lost".into(),
+    })
 }
 
 /// State by the shape of a dot: filled needs you, ring is busy, cross failed.
@@ -374,6 +387,14 @@ impl App {
                             .when(done, |d| d.line_through().text_color(p.ink3))
                             .child(n.title.clone()),
                     )
+                    .children(ended(&n.kind).map(|how| {
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(p.ink3)
+                            .group_hover("row", |s| s.invisible())
+                            .child(how)
+                    }))
                     .when(n.kind.is_page() || (cur && self.view.details), |d| {
                         d.child(
                             div()

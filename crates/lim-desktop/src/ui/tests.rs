@@ -11,6 +11,7 @@ use gpui_kit::{
 use lim_proto::{AgentStatus, NodeKind};
 
 use super::{App, Source};
+use crate::backend::Backend;
 use crate::config::Config;
 use crate::fixture::LONG_CHAT;
 use crate::view_state::{Col, View};
@@ -611,4 +612,70 @@ fn command_enter_asks_the_agent_at_once(cx: &mut TestAppContext) {
         let comments = replica.content(&"a7".into()).unwrap().comments();
         assert!(!comments[1].sent);
     });
+}
+
+/// What was typed into terminals, in order.
+fn typed(view: &Entity<App>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |app, _| match &app.backend {
+        Backend::Demo(demo) => demo.typed.iter().map(|(_, data)| data.as_str()).collect(),
+        _ => unreachable!("the tests run on the demo"),
+    })
+}
+
+fn open_terminal(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "space h space c e enter");
+    frame(cx);
+    (view, cx)
+}
+
+#[gpui_kit::test]
+fn a_new_terminal_takes_every_key_until_left(cx: &mut TestAppContext) {
+    let (view, cx) = open_terminal(cx);
+    assert_eq!(cols(&view, cx).len(), 1);
+    cx.simulate_input("ls q");
+    keys(cx, "enter escape ctrl-c up tab");
+    assert_eq!(typed(&view, cx), "ls q\r\x1b\x03\x1b[A\t");
+    assert_eq!(cols(&view, cx).len(), 1, "q was typed, not run");
+
+    // Out of typing, the column's keys work again.
+    keys(cx, "cmd-escape q");
+    assert!(cols(&view, cx).is_empty());
+    assert_eq!(typed(&view, cx), "ls q\r\x1b\x03\x1b[A\t");
+}
+
+#[gpui_kit::test]
+fn a_terminal_scrolls_back_and_returns_when_typed_into(cx: &mut TestAppContext) {
+    let (view, cx) = open_terminal(cx);
+    keys(cx, "cmd-escape k");
+    frame(cx);
+    let back = |view: &Entity<App>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            let node = app.view.cols[0].node.clone();
+            let content = app.backend.replica().unwrap().content(&node).unwrap();
+            content.scrollback().is_some()
+        })
+    };
+    assert!(back(&view, cx), "the lines above were asked for");
+    keys(cx, "i");
+    cx.simulate_input("x");
+    frame(cx);
+    assert!(!back(&view, cx), "typing goes to the newest line");
+    assert_eq!(typed(&view, cx), "x");
+}
+
+#[gpui_kit::test]
+fn a_selection_in_a_terminal_is_copied(cx: &mut TestAppContext) {
+    let (_, cx) = open_terminal(cx);
+    let grid = cx.debug_bounds("terminal-0").expect("the grid is drawn");
+    // Inside the padding, along the first row.
+    let start = grid.origin + point(px(13.), px(12.));
+    let end = point(grid.origin.x + grid.size.width - px(20.), start.y);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    keys(cx, "cmd-c");
+    let copied = cx.read_from_clipboard().and_then(|i| i.text());
+    assert_eq!(copied.as_deref(), Some("~/dev/src/lim $ make test"));
 }

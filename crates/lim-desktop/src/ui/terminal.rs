@@ -25,7 +25,7 @@ use crate::theme::{self, Palette};
 use crate::view_state::Col;
 
 const FONT_SIZE: f32 = 12.5;
-const LINE_HEIGHT: f32 = 17.;
+const LINE_HEIGHT: f32 = 15.;
 
 /// Where the cells were last painted, to tell which one the pointer is on.
 #[derive(Clone, Copy, Default)]
@@ -304,16 +304,22 @@ impl App {
         if !running {
             self.terms.get_mut(node)?.asked = None;
         }
-        let total = self.lines(node).len();
         let cursor = self.grid(node).and_then(|g| g.cursor);
         let term = self.terms.get(node)?;
-        // The newest lines, so that the cursor stays in view while the server
-        // has yet to hear of a smaller size.
-        let mut first = total.saturating_sub(rows);
-        if term.scroll > 0 && term.frozen.is_some() {
+        // Down to the last line in use, so that the empty rows of a screen
+        // taller than the room push nothing off the top.
+        let lines = self.lines(node);
+        let written = lines
+            .iter()
+            .rposition(|l| !l.runs.is_empty())
+            .map_or(0, |i| i + 1);
+        let used = match cursor {
+            Some(c) if term.frozen.is_none() => written.max(usize::from(c.row) + 1),
+            _ => written,
+        };
+        let mut first = used.saturating_sub(rows);
+        if term.frozen.is_some() {
             first = first.saturating_sub(term.scroll);
-        } else if let Some(cursor) = cursor {
-            first = first.min(usize::from(cursor.row));
         }
         let lines = self
             .lines(node)
@@ -620,20 +626,37 @@ impl App {
                 .border_color(p.line)
                 .child(text)
         };
-        let footer = if let Some(ended) = ended {
-            Some(bar(ended).child(hint(self.keymap.shown(Act::Reload), "start again", p)))
-        } else if back > 0 {
-            Some(bar(format!("{back} lines up")).child(hint("G", "newest", p)))
-        } else {
-            None
-        };
+        let footer =
+            ended.map(|e| bar(e).child(hint(self.keymap.shown(Act::Reload), "start again", p)));
+        // Over the grid: taking room from it would resize the program.
+        let scrolled = (back > 0).then(|| {
+            div()
+                .absolute()
+                .top(px(4.))
+                .right(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.edge)
+                .text_size(px(12.))
+                .text_color(p.ink2)
+                .child(format!("{back} lines up"))
+                .child(hint("G", "newest", p))
+        });
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
+            .relative()
             .child(body)
             .children(footer)
+            .children(scrolled)
             .into_any_element()
     }
 }
