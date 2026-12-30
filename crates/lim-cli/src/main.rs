@@ -17,14 +17,19 @@ use link::{Link, Outcome};
 /// The agent is waiting for an answer.
 const WAITING: u8 = 2;
 
-/// Set by the server for itself, so that the agents it starts inherit it.
-const IN_AGENT: &str = "LIM_AGENT";
-
 fn main() -> ExitCode {
+    // Asked before parsing, so that a mistake in the arguments is JSON too.
+    let json = std::env::args()
+        .take_while(|a| a != "--")
+        .any(|a| a == "--json");
     match args::parse(std::env::args().skip(1)).and_then(run) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("lim-cli: {e}");
+            if json {
+                eprintln!("{}", json!({"error": e}));
+            } else {
+                eprintln!("lim-cli: {e}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -47,8 +52,6 @@ fn run(args: Args) -> Result<u8, String> {
         ("stop", [name]) => return stop(&args, name),
         ("note", [text]) => return note(&args, text),
         ("inbox", []) => return inbox(&args),
-        ("answer", [ask]) => return answer(&args, ask, None),
-        ("answer", [ask, option]) => return answer(&args, ask, Some(option)),
         _ => return Err(format!("wrong arguments for {command}\n\n{USAGE}")),
     }
     Ok(0)
@@ -140,6 +143,13 @@ fn created(args: &Args, node: &NodeId) {
     }
 }
 
+/// For a command that prints nothing to a person.
+fn done(args: &Args, node: &NodeId) {
+    if args.json {
+        out(json!({"id": node}));
+    }
+}
+
 fn send(args: &Args, name: &str, text: &str) -> Result<u8, String> {
     let text = text_of(text)?;
     let mut link = Link::open(args)?;
@@ -151,6 +161,7 @@ fn send(args: &Args, name: &str, text: &str) -> Result<u8, String> {
         text: text.clone(),
     })?;
     if !args.wait {
+        done(args, &node);
         return Ok(0);
     }
     let turn = link.prompt_turn(&node, &text);
@@ -191,7 +202,8 @@ fn finish(args: &Args, link: &mut Link, node: &NodeId, turn: Option<TurnId>) -> 
 fn stop(args: &Args, name: &str) -> Result<u8, String> {
     let mut link = Link::open(args)?;
     let node = link.agent(name)?;
-    link.run(Command::Interrupt { node })?;
+    link.run(Command::Interrupt { node: node.clone() })?;
+    done(args, &node);
     Ok(0)
 }
 
@@ -221,33 +233,5 @@ fn inbox(args: &Args) -> Result<u8, String> {
             out(print::ask(replica, ask));
         }
     }
-    Ok(0)
-}
-
-fn answer(args: &Args, name: &str, option: Option<&str>) -> Result<u8, String> {
-    if std::env::var_os(IN_AGENT).is_some() {
-        return Err("an agent may not answer for the user".into());
-    }
-    let ways = [option.is_some(), args.text.is_some(), args.cancel];
-    if ways.iter().filter(|w| **w).count() != 1 {
-        return Err("give one of an option, --text or --cancel".into());
-    }
-    let mut link = Link::open(args)?;
-    let ask = link.ask(name)?;
-    let answer = if args.cancel {
-        Answer::Cancelled
-    } else if let Some(text) = &args.text {
-        Answer::Text {
-            text: text_of(text)?,
-        }
-    } else {
-        Answer::Option {
-            id: link::option(&ask, option.unwrap_or_default())?,
-        }
-    };
-    link.run(Command::Answer {
-        ask: ask.id,
-        answer,
-    })?;
     Ok(0)
 }

@@ -6,14 +6,16 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 
 use lim_harness::fake::{FakeHarness, Step};
-use lim_proto::{AskKind, PermissionKind, PermissionOption};
+use lim_proto::{
+    Actor, Answer, AskKind, Command as Request, CommandId, PermissionKind, PermissionOption,
+};
 use lim_server::{Config, NetHandle, Server, Settings};
 use serde_json::Value;
 
 struct World {
     dir: tempfile::TempDir,
     net: NetHandle,
-    _server: Server,
+    server: Server,
 }
 
 fn world(script: Vec<Vec<Step>>) -> World {
@@ -31,14 +33,23 @@ fn world(script: Vec<Vec<Step>>) -> World {
     };
     let server = Server::open(config, vec![Arc::new(FakeHarness::new(script))]).unwrap();
     let net = server.start_net().unwrap();
-    World {
-        dir,
-        net,
-        _server: server,
-    }
+    World { dir, net, server }
 }
 
 impl World {
+    /// Allows what is being asked, as the app would.
+    fn allow(&self) {
+        let ask = self.server.replica().asks()[0].id.clone();
+        let answer = Answer::Option { id: "allow".into() };
+        self.server
+            .execute(
+                CommandId::new("allow"),
+                Request::Answer { ask, answer },
+                Actor::User,
+            )
+            .unwrap();
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_lim-cli"));
         command
@@ -46,8 +57,6 @@ impl World {
             .arg(self.dir.path().join("data"))
             .args(["--port", &self.net.addrs()[0].port().to_string()])
             .args(args)
-            // The tests themselves may be run by an agent in Lim.
-            .env_remove("LIM_AGENT")
             .current_dir(self.dir.path());
         command
     }
@@ -140,27 +149,18 @@ fn an_agent_is_started_and_talked_to() {
 }
 
 #[test]
-fn a_permission_is_answered() {
+fn a_permission_is_reported() {
     let w = world(vec![vec![permission(), say("ran it")]]);
     let output = w.run(&["start", "go", "--wait"]);
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(said.contains("rm -rf build"), "{said}");
-    assert!(said.contains("1. Allow"), "{said}");
+    assert!(said.contains("- Allow"), "{said}");
     let id = stderr(&output).trim().to_owned();
 
-    let asks = w.json(&["inbox"]);
-    let ask = asks[0]["id"].as_str().unwrap();
-    let refused = w
-        .command(&["answer", ask, "1"])
-        .env("LIM_AGENT", "1")
-        .output()
-        .unwrap();
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(stderr(&refused).contains("may not answer"));
-    assert_eq!(w.json(&["inbox"]).as_array().unwrap().len(), 1);
+    assert_eq!(w.json(&["inbox"])[0]["kind"]["title"], "Run it?");
 
-    w.ok(&["answer", ask, "allow"]);
+    w.allow();
     assert_eq!(w.ok(&["wait", &id]), "ran it\n");
     assert_eq!(w.ok(&["inbox"]), "");
 }
@@ -172,7 +172,7 @@ fn a_prompt_to_a_busy_agent_waits_for_its_own_turn() {
     let id = id.trim();
     assert_eq!(w.run(&["wait", id]).status.code(), Some(2));
     w.ok(&["send", id, "second"]);
-    w.ok(&["answer", id, "1"]);
+    w.allow();
     assert_eq!(w.ok(&["wait", id]), "two\n");
 }
 
@@ -187,6 +187,8 @@ fn mistakes_are_reported() {
         (&["send", "nothing"], "wrong arguments"),
         (&["tree", "--bogus"], "unknown option"),
         (&["note", "  "], "empty"),
+        (&["answer", "x"], "wrong arguments"),
+        (&["show", "nothing", "--json"], "{\"error\":"),
     ] {
         let output = w.run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");

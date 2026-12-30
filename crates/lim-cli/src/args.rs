@@ -10,13 +10,11 @@ pub const USAGE: &str = "usage: lim-cli COMMAND [options]
   stop AGENT                interrupt its turn
   note TEXT                 add a note
   inbox                     what is waiting for you
-  answer ASK [OPTION]       answer a permission or a question
 
-NODE, AGENT: an id, the start of one, or a title. ASK: an id from `inbox`, or
-the agent asking. OPTION: its number, id or label. PROMPT or TEXT `-` reads
-standard input.
+NODE, AGENT: an id, the start of one, or a title. PROMPT or TEXT `-` reads
+standard input. Permissions and questions are answered in the app.
 
-  --json               print JSON
+  --json               print JSON, errors too
   --wait               start, send: wait and print the reply
   --under NODE         start, note: put it under this node
   --cwd DIR            start: working directory, default the current one
@@ -24,8 +22,6 @@ standard input.
   --model ID           start
   --mode ID            start
   --archived           tree: show archived nodes too
-  --text TEXT          answer: a typed reply
-  --cancel             answer: dismiss it
   --data-dir DIR       default $XDG_DATA_HOME/lim
   --port PORT          default 7340
   --server-bin PATH    default lim-server beside this program, else in PATH
@@ -41,13 +37,11 @@ pub struct Args {
     pub json: bool,
     pub wait: bool,
     pub archived: bool,
-    pub cancel: bool,
     pub under: Option<String>,
     pub cwd: Option<PathBuf>,
     pub harness: Option<String>,
     pub model: Option<String>,
     pub mode: Option<String>,
-    pub text: Option<String>,
     pub data_dir: Option<PathBuf>,
     pub port: Option<u16>,
     pub server_bin: Option<PathBuf>,
@@ -61,13 +55,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--json" => parsed.json = true,
             "--wait" => parsed.wait = true,
             "--archived" => parsed.archived = true,
-            "--cancel" => parsed.cancel = true,
             "--under" => parsed.under = Some(value()?),
             "--cwd" => parsed.cwd = Some(value()?.into()),
             "--harness" => parsed.harness = Some(value()?),
             "--model" => parsed.model = Some(value()?),
             "--mode" => parsed.mode = Some(value()?),
-            "--text" => parsed.text = Some(value()?),
             "--data-dir" => parsed.data_dir = Some(value()?.into()),
             "--port" => {
                 parsed.port = Some(value()?.parse().map_err(|e| format!("--port: {e}"))?);

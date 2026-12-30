@@ -40,13 +40,10 @@ lim-cli tree                          # ids, kinds, agent status
 lim-cli start "fix the flaky test"    # in the current directory; prints the id
 lim-cli send <agent> "and add a test" --wait
 git diff | lim-cli send reviewer -    # `-` reads stdin
-lim-cli inbox                         # permissions and questions
-lim-cli answer <ask> 1
+lim-cli inbox                         # permissions and questions waiting
 ```
 
-A node is named by its id, the start of it, or its title. `--json` is there for scripts, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer.
-
-`lim-cli answer` refuses to run inside an agent, so that one does not approve its own requests by accident. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
+A node is named by its id, the start of it, or its title. `--json` is there for scripts and agents, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer, which you give in the app. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 ## Run from source
 

@@ -77,10 +77,6 @@ fn serve(args: Args) -> Result<(), String> {
     let token = lim_server::load_token(&args.data_dir).map_err(|e| e.to_string())?;
     let mut settings = Settings::read(&args.config)?;
     extend_path();
-    // Tells `lim-cli` that an agent is running it. Terminals drop `LIM_*`, so
-    // a person in one is not taken for an agent.
-    // SAFETY: called before any thread is started.
-    unsafe { std::env::set_var("LIM_AGENT", "1") };
     let mut unavailable = BTreeMap::new();
     let harnesses = if args.fake {
         settings.review_harness = Some("fake-reviewer".into());
