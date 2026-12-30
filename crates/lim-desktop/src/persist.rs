@@ -19,6 +19,7 @@ pub struct Saved {
     wide: Option<usize>,
     collapsed: Vec<NodeId>,
     details: bool,
+    tree_width: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -47,6 +48,7 @@ impl Saved {
                 .and_then(|w| view.cols.iter().position(|c| c == w)),
             collapsed,
             details: view.details,
+            tree_width: view.tree_width,
         }
     }
 
@@ -72,6 +74,7 @@ impl Saved {
             .cloned()
             .collect();
         view.details = self.details;
+        view.tree_width = self.tree_width;
         view.opened = view.act.is_some();
     }
 
@@ -102,6 +105,7 @@ mod tests {
         view.show_view("a1".into(), View::Review);
         view.wide = view.cols.last().cloned();
         view.closed.insert("plan".into());
+        view.tree_width = Some(320);
         let path = std::env::temp_dir().join(format!("lim-view-{}.json", std::process::id()));
         Saved::of(&view).store(&path).unwrap();
 
@@ -112,5 +116,6 @@ mod tests {
         assert_eq!(back.act, Some(1));
         assert_eq!(back.wide, Some(view.cols[2].clone()));
         assert!(back.closed.contains("plan"));
+        assert_eq!(back.tree_width, Some(320));
     }
 }

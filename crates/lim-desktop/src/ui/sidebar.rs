@@ -71,7 +71,21 @@ pub(super) fn dot(status: &AgentStatus, waiting: bool, p: Palette) -> Option<Div
 }
 
 /// Of the tree and inbox.
-pub(super) const WIDTH: f32 = 256.;
+/// How wide the tree is until its edge is dragged.
+const WIDTH: f32 = 256.;
+const MIN_WIDTH: f32 = 180.;
+/// What a wide tree leaves to the columns.
+const MIN_STRIP: f32 = 360.;
+
+/// The tree's right edge being dragged.
+#[derive(Clone)]
+struct DragEdge;
+
+impl Render for DragEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 impl App {
     fn open_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -266,7 +280,51 @@ impl App {
             })
     }
 
-    pub(super) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The dragged width, held to what fits the window.
+    pub(super) fn tree_width(&self, window: &Window) -> f32 {
+        let wanted = self.view.tree_width.map_or(WIDTH, |w| w as f32);
+        let most = f32::from(window.viewport_size().width) - MIN_STRIP;
+        wanted.min(most).max(MIN_WIDTH)
+    }
+
+    /// The strip over the tree's right edge that drags it wider or narrower.
+    /// A double click puts it back.
+    pub(super) fn tree_edge(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = self.palette;
+        div()
+            .id("tree-edge")
+            .test_support()
+            .debug_selector(|| "tree-edge".into())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-3.))
+            .w(px(6.))
+            .occlude()
+            .cursor_col_resize()
+            .hover(move |d| d.bg(p.here.opacity(0.4)))
+            .on_drag(DragEdge, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DragEdge>, window, cx| {
+                    this.view.tree_width = Some(f32::from(event.event.position.x).max(0.) as u32);
+                    // What does not fit is not remembered.
+                    this.view.tree_width = Some(this.tree_width(window) as u32);
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.view.tree_width = None;
+                    cx.notify();
+                }
+            }))
+    }
+
+    pub(super) fn sidebar(
+        &mut self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let p = self.palette;
         let inbox = self.inbox(cx);
         let replica = replica!(self);
@@ -416,7 +474,7 @@ impl App {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(WIDTH))
+            .w(px(width))
             .p(px(8.))
             .overflow_y_scroll()
             .restrict_scroll_to_axis()

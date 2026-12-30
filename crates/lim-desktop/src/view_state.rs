@@ -226,6 +226,8 @@ pub struct ViewState {
     pub editing: Option<(NodeId, u64)>,
     pub wide: Option<Col>,
     pub details: bool,
+    /// The tree's width in points, once dragged.
+    pub tree_width: Option<u32>,
     pub dashboard: bool,
     /// Widget under the cursor on the dashboard.
     pub dash: usize,

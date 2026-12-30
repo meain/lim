@@ -32,6 +32,7 @@ pkill lim-server
 | `j` `k` `h` `l` `Enter` | move around the tree, open |
 | `H` `L` | column left, right |
 | click `▸` `▾`, drag a row | fold; move above, below or into another row |
+| drag the tree's right edge | widen or narrow it; a double click puts it back |
 | right click, or `+` `⋯` on a tree row | menu for a row, the tree, an inbox entry, a column header, a paragraph or a diff line |
 | `<` `>` `=` `q` | move, widen, close a column |
 | `A` / `Space Z` | archive (stops its agents), list and restore |

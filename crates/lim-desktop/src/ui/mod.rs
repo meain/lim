@@ -1473,7 +1473,8 @@ impl Render for App {
             self.reveal_row();
         }
         self.keep_view();
-        let strip = f32::from(window.viewport_size().width) - sidebar::WIDTH;
+        let tree = self.tree_width(window);
+        let strip = f32::from(window.viewport_size().width) - tree;
         let wanted: Vec<f32> = self
             .view
             .cols
@@ -1542,16 +1543,18 @@ impl Render for App {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar(tree, cx))
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .bg(p.surface)
                             .border_l_1()
                             .border_color(p.edge)
-                            .child(body),
+                            .child(body)
+                            .child(self.tree_edge(cx)),
                     ),
             )
             .child(self.status_line())

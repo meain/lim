@@ -482,6 +482,31 @@ fn clicking_a_column_marks_its_node_in_the_tree(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_tree_is_resized_by_its_edge(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    let drag = |cx: &mut VisualTestContext, x: f32| {
+        let from = cx.debug_bounds("tree-edge").unwrap().center();
+        let to = point(px(x), from.y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        // The first move starts the drag, the next ones are followed.
+        for _ in 0..2 {
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            frame(cx);
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    };
+    let width = |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.view.tree_width);
+    drag(cx, 400.);
+    assert_eq!(width(cx), Some(400));
+    drag(cx, 20.);
+    assert_eq!(width(cx), Some(180));
+    drag(cx, 1400.);
+    assert_eq!(width(cx), Some(1080));
+}
+
+#[gpui_kit::test]
 fn a_row_is_managed_from_its_menu_without_opening_it(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     keys(cx, "l");
