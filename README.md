@@ -16,6 +16,8 @@ Lim drives agents you install yourself:
 
 The app reads your login shell's environment when it starts the server, so API keys, proxies and `PATH` set there apply. After installing a harness or changing the environment, run `pkill lim-server` and reopen Lim. After an update, Lim offers to restart the server left running by the old version.
 
+To install from a checkout instead, `make link` builds the app, links it into `/Applications` and puts `lim` and `lim-server` in `~/.local/bin`. Later `make app` runs update what those start.
+
 ## Run from source
 
 The commands here expect the flake's dev shell (`direnv allow`, or `nix develop`).
