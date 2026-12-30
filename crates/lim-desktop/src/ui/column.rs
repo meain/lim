@@ -142,6 +142,7 @@ impl App {
             .flex_none()
             .items_center()
             .gap(px(8.))
+            .on_scroll(cx.listener(|this, event, _, cx| this.wheel_strip(event, true, cx)))
             // A second line says what runs where.
             .h(px(if meta.is_some() { 48. } else { 34. }))
             .px(px(24.))
@@ -230,6 +231,8 @@ impl App {
             .h_full()
             .border_r_1()
             .border_color(p.edge)
+            // Code that scrolls sideways takes the wheel before this does.
+            .on_scroll(cx.listener(|this, event, _, cx| this.wheel_strip(event, false, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {

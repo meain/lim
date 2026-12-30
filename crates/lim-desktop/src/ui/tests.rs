@@ -1,10 +1,12 @@
 //! The view in a headless window: keys, fields, selection across messages and IME.
 
+use std::time::Duration;
+
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, EntityInputHandler as _, ListOffset,
-    Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, point, px, size,
 };
 
@@ -302,6 +304,62 @@ fn a_swipe_moves_only_the_strip_or_only_the_column(cx: &mut TestAppContext) {
         (start - px(20.), y2),
         "the next swipe goes sideways"
     );
+}
+
+/// Turns a mouse wheel one notch at `at` and returns (strip x, note y).
+fn wheel(
+    view: &Entity<App>,
+    at: Point<Pixels>,
+    y: f32,
+    shift: bool,
+    cx: &mut VisualTestContext,
+) -> (Pixels, Pixels) {
+    let plan = Col {
+        node: "plan".into(),
+        view: View::Main,
+    };
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0., y)),
+        modifiers: Modifiers {
+            shift,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    frame(cx);
+    view.read_with(cx, |app, _| {
+        (app.strip.offset().x, app.scrolls[&plan].offset().y)
+    })
+}
+
+#[gpui_kit::test]
+fn a_wheel_steps_the_strip_from_a_header_or_with_shift(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    cx.simulate_resize(size(px(1300.), px(300.)));
+    view.update(cx, |app, cx| {
+        app.strip.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    frame(cx);
+    let plan = Col {
+        node: "plan".into(),
+        view: View::Main,
+    };
+    let (body, width) = view.read_with(cx, |app, _| {
+        (app.scrolls[&plan].bounds(), app.column_width.unwrap())
+    });
+    let head = point(body.center().x, body.top() - px(17.));
+    let (x, y) = wheel(&view, body.center(), -1., false, cx);
+    assert_eq!(x, px(0.), "a plain wheel over text scrolls the column");
+    assert!(y < px(0.));
+    let (x, y2) = wheel(&view, head, -0.1, false, cx);
+    assert_eq!((x, y2), (px(-width), y), "over a header it moves the strip");
+    let (x, _) = wheel(&view, head, 0.1, false, cx);
+    assert_eq!(x, px(0.));
+    let (x, y3) = wheel(&view, body.center(), -0.1, true, cx);
+    assert_eq!((x, y3), (px(-width), y), "and so does Shift anywhere");
 }
 
 #[gpui_kit::test]

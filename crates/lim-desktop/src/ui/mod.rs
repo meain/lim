@@ -39,7 +39,7 @@ use crate::keys::{Act, Keymap};
 use crate::notify::{self, Watch};
 use crate::overlay::Kind;
 use crate::persist::Saved;
-use crate::scroll::{self, AxisLock};
+use crate::scroll::{self, AxisLock, Notches};
 use crate::selection::Selection;
 use crate::theme::{self, Palette};
 use crate::view_state::{Col, ColumnKind, Effect, View, ViewState, Writing, column_kind};
@@ -119,6 +119,7 @@ pub struct App {
     /// Sideways scroll of code blocks, made as they are first shown.
     code_scroll: RefCell<HashMap<String, ScrollHandle>>,
     scroll_lock: AxisLock,
+    notches: Notches,
     /// The diff of each review column.
     diffs: HashMap<Col, review::DiffView>,
     /// The width each review column was last laid out at.
@@ -251,6 +252,7 @@ impl App {
             scrolls: HashMap::new(),
             code_scroll: RefCell::default(),
             scroll_lock: AxisLock::default(),
+            notches: Notches::default(),
             diffs: HashMap::new(),
             review_widths: Rc::default(),
             lists: HashMap::new(),
@@ -644,6 +646,34 @@ impl App {
             })
             .ok();
         });
+    }
+
+    /// Moves an overflowing strip by one column for a turn of a mouse wheel.
+    /// A trackpad reports pixels and is left to scroll freely. `vertical` takes
+    /// an up or down turn too.
+    fn wheel_strip(&mut self, event: &ScrollEvent, vertical: bool, cx: &mut Context<Self>) {
+        let (ScrollDelta::Lines(lines), Some(width)) = (event.delta, self.column_width) else {
+            return;
+        };
+        let delta = match lines.x {
+            0. if vertical => lines.y,
+            x => x,
+        };
+        if delta == 0. {
+            return;
+        }
+        // Or the strip scrolls by the lines as well.
+        cx.stop_propagation();
+        let offset = self.strip.offset();
+        let max = self.strip.max_offset().x;
+        let now = cx.background_executor().now();
+        if let Some(x) = self
+            .notches
+            .step(delta, f32::from(offset.x), width, f32::from(max), now)
+        {
+            self.strip.set_offset(point(px(x), offset.y));
+            cx.notify();
+        }
     }
 
     /// Plays the fixture's reply.

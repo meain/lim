@@ -66,6 +66,39 @@ impl AxisLock {
     }
 }
 
+/// Wheel events this close together are one notch.
+const NOTCH: Duration = Duration::from_millis(120);
+
+/// Turns a mouse wheel into whole columns.
+#[derive(Default)]
+pub struct Notches {
+    last: Option<Instant>,
+}
+
+impl Notches {
+    /// Where the strip goes from `offset` for a wheel turned by `delta`: one
+    /// column on, however far it says it moved. `None` while the last step is
+    /// still recent.
+    pub fn step(
+        &mut self,
+        delta: f32,
+        offset: f32,
+        width: f32,
+        max: f32,
+        now: Instant,
+    ) -> Option<f32> {
+        if delta == 0. || self.last.is_some_and(|last| now - last < NOTCH) {
+            return None;
+        }
+        self.last = Some(now);
+        Some(snap(
+            snap(offset, width, max) + delta.signum() * width,
+            width,
+            max,
+        ))
+    }
+}
+
 /// The narrowest a column gets when the strip overflows.
 const MIN_COLUMN: f32 = 480.;
 
@@ -143,6 +176,20 @@ mod tests {
         assert_eq!(column_width(&[440., 560.], 1184.), None);
         assert_eq!(column_width(&[440., 560., 440.], 1184.), Some(592.));
         assert_eq!(column_width(&[440., 440.], 400.), Some(400.));
+    }
+
+    #[test]
+    fn a_wheel_notch_moves_one_column() {
+        let (mut notches, t) = (Notches::default(), Instant::now());
+        let mut step = |delta, offset, ms| {
+            let at = t + Duration::from_millis(ms);
+            notches.step(delta, offset, 592., 1184., at)
+        };
+        assert_eq!(step(-0.1, 0., 0), Some(-592.));
+        assert_eq!(step(-3., -592., 50), None);
+        assert_eq!(step(-9., -592., 200), Some(-1184.));
+        assert_eq!(step(-1., -1184., 400), Some(-1184.));
+        assert_eq!(step(1., -1184., 600), Some(-592.));
     }
 
     #[test]
