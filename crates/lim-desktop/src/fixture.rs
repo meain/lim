@@ -534,7 +534,15 @@ impl Fixture {
         events.extend(plan(ago(30)));
         events.push(widget(ago(5)));
         events.extend(page(ago(2)));
-        events.extend(review(ago(25)));
+        events.extend(review(ago));
+        for (i, (prompt, summary, _)) in TURNS.into_iter().enumerate() {
+            for body in [message(Role::User, prompt), message(Role::Agent, summary)] {
+                let mut item = self.item(body);
+                item.turn = Some(TurnId::new(format!("turn-{i}")));
+                let node = NodeId::new("a7");
+                events.push(Event::ItemAdded { node, item });
+            }
+        }
         events.extend(asks(ago));
         events.extend(self.jobs(ago));
         events
@@ -742,7 +750,11 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
                     },
                     0,
                 ),
-                Agent(status, age) => (NodeKind::Agent(Box::new(agent(status))), age),
+                Agent(status, age) => {
+                    let mut info = agent(status);
+                    (info.step, info.history) = doing(id.as_str(), &ago);
+                    (NodeKind::Agent(Box::new(info)), age)
+                }
             };
             Event::NodeAdded {
                 node: Node {
@@ -759,6 +771,32 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
             }
         })
         .collect()
+}
+
+/// What an agent is on, and its last hour.
+fn doing(id: &str, ago: impl Fn(i64) -> Timestamp) -> (Option<String>, Vec<Stint>) {
+    use Phase::{Failed, Idle, Waiting, Working};
+    let (step, past): (_, &[(i64, Phase)]) = match id {
+        "a1" => (None, &[(38, Working), (4, Waiting)]),
+        "a2" => (
+            Some("go test -run Burst ./limiter"),
+            &[(26, Working), (14, Idle), (9, Working)],
+        ),
+        "a3" => (None, &[(59, Working), (12, Waiting)]),
+        "a4" => (None, &[(44, Working), (31, Failed)]),
+        "a6" => (
+            Some("Replaying 100,000 events"),
+            &[(33, Working), (24, Idle), (13, Working)],
+        ),
+        "a7" => (None, &[(57, Working), (21, Idle)]),
+        "a9" => (Some("docker system df"), &[(30, Working)]),
+        _ => (None, &[]),
+    };
+    let past = past.iter().map(|&(minutes, phase)| Stint {
+        from: ago(minutes),
+        phase,
+    });
+    (step.map(str::to_owned), past.collect())
 }
 
 fn agent(status: AgentStatus) -> AgentInfo {
@@ -780,6 +818,8 @@ fn agent(status: AgentStatus) -> AgentInfo {
         },
         jobs: Vec::new(),
         turns_ended: 0,
+        step: None,
+        history: Vec::new(),
     }
 }
 
@@ -1079,7 +1119,7 @@ fn marked([prefix, mark, suffix]: [&str; 3]) -> Marked {
 }
 
 /// The turns and the review of the SDK upgrade.
-fn review(at: Timestamp) -> Vec<Event> {
+fn review(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
     let node = NodeId::new("a7");
     let mut events: Vec<Event> = TURNS
         .iter()
@@ -1090,8 +1130,8 @@ fn review(at: Timestamp) -> Vec<Event> {
                 id: TurnId::new(format!("turn-{i}")),
                 prompt: prompt.into(),
                 summary: Some(summary.into()),
-                started_at: at,
-                ended_at: Some(at),
+                started_at: ago(57 - 12 * i as i64),
+                ended_at: Some(ago(48 - 12 * i as i64)),
                 files: changed(example),
                 shared_with: Vec::new(),
             },

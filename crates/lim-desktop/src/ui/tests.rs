@@ -476,7 +476,7 @@ fn an_overflowing_strip_has_equal_columns(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     view.read_with(cx, |app, _| {
         let width = app.column_width.unwrap();
-        assert_eq!(width, (1440. - 256.) / 2.);
+        assert_eq!(width, (1440. - 272.) / 2.);
     });
 }
 
@@ -524,6 +524,61 @@ fn a_maximized_column_stays_on_screen(cx: &mut TestAppContext) {
         right <= px(1440.),
         "close button is off screen at {right:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_finished_turn_leads_to_its_review(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("a7".into());
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    click(cx, "review-turn-2");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.view.cols.last().unwrap().view, View::Review)
+    });
+}
+
+#[gpui_kit::test]
+fn the_header_finds_things_and_goes_to_what_waits(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    click(cx, "needs-you");
+    assert_eq!(cols(&view, cx), ["a1"]);
+    click(cx, "find");
+    view.read_with(cx, |app, _| assert!(app.view.overlay.is_some()));
+}
+
+/// A step comes many times a minute, so it redraws only what shows it.
+#[gpui_kit::test]
+fn a_step_shows_in_the_tree_and_under_the_chat(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("a2".into());
+            app.run(Vec::new(), window, cx);
+            let Backend::Demo(demo) = &mut app.backend else {
+                unreachable!()
+            };
+            demo.apply(&lim_proto::Envelope::new(
+                None,
+                lim_proto::Timestamp(0),
+                lim_proto::Event::AgentStepped {
+                    node: "a2".into(),
+                    step: "Reading burst_test.go".into(),
+                },
+            ));
+            app.poll(window, cx);
+        })
+    });
+    frame(cx);
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        let step = &replica.node(&"a2".into()).unwrap().agent().unwrap().step;
+        assert_eq!(step.as_deref(), Some("Reading burst_test.go"));
+    });
 }
 
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {

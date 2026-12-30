@@ -50,6 +50,10 @@ pub enum Update {
     Reset,
     /// Nodes, statuses or widgets.
     Tree,
+    /// What an agent is doing now.
+    Step {
+        node: NodeId,
+    },
     /// What an agent has used.
     Usage {
         node: NodeId,
@@ -453,6 +457,7 @@ impl Client {
             // An agent's jobs are part of its node.
             | Event::JobChanged { .. } => Update::Tree,
             Event::UsageUpdated { node, .. } => Update::Usage { node },
+            Event::AgentStepped { node, .. } => Update::Step { node },
             Event::AskOpened { .. } | Event::AskResolved { .. } => Update::Inbox,
             Event::ScheduleSaved { .. } | Event::ScheduleRemoved { .. } => Update::Schedules,
             Event::StartOptionsChanged { .. } => Update::StartOptions,

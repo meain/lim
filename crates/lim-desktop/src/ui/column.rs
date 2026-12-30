@@ -11,7 +11,7 @@ use lim_proto::{AgentStatus, AskKind, NodeId};
 use super::jobs::job_icon;
 use super::menu::Target;
 use super::sidebar::dot;
-use super::{App, hint, icon, kind_icon, replica};
+use super::{App, icon, kind_icon, label_of, replica};
 use crate::keys::Act;
 use crate::notify::plain;
 use crate::theme::Palette;
@@ -48,7 +48,7 @@ pub(super) fn button(
     p: Palette,
 ) -> Stateful<Div> {
     let (bg, fg, edge) = if primary {
-        (p.ink, p.surface, p.ink)
+        (p.accent, p.on, p.accent)
     } else {
         (p.surface, p.ink, p.edge)
     };
@@ -125,9 +125,9 @@ impl App {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
         let col = self.view.cols[i].clone();
         let id = col.node.clone();
+        let p = self.colors(&id);
         let replica = replica!(self);
         let node = replica.node(&id);
         let kind = column_kind(replica, &col);
@@ -143,15 +143,29 @@ impl App {
         };
         let agent = node.and_then(|n| n.agent());
         let waiting = replica.ask_of(&id).is_some();
+        let on = self.view.act == Some(i);
+        // On the project's colour while focused, on a wash of it otherwise.
+        let fg = if on { p.on } else { p.accent };
         let state = agent
             .filter(|_| col.view == View::Main)
-            .and_then(|a| dot(&a.status, waiting, p));
+            .map(|a| dot(&a.status, waiting, false, Some(fg), p));
         let glyph = match kind {
             ColumnKind::Review => Some(IconName::FileDiff),
             ColumnKind::Job => job.map(|j| job_icon(j.kind)),
             _ => node.map(|n| kind_icon(&n.kind)),
         };
-        let on = self.view.act == Some(i);
+        let aside = match agent.filter(|_| col.view == View::Main) {
+            Some(a) => a
+                .model
+                .as_ref()
+                .map(|m| label_of(&a.capabilities.models, m)),
+            // Whose this is, where its own name does not say.
+            None => replica
+                .path(&id)
+                .first()
+                .filter(|n| n.id != id)
+                .map(|n| n.title.clone()),
+        };
         let meta = agent
             .filter(|_| self.view.details && col.view == View::Main)
             .map(|a| format!("{}  ·  {}", a.harness.label, base_name(&a.cwd)));
@@ -162,7 +176,7 @@ impl App {
             p,
         };
         let main_chat = kind == ColumnKind::Chat;
-        let chip = main_chat.then(|| self.job_chip(i, &id, cx)).flatten();
+        let chip = main_chat.then(|| self.job_chip(i, &id, fg, cx)).flatten();
         let head = div()
             .id("head")
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -172,15 +186,17 @@ impl App {
             .gap(px(8.))
             .on_scroll(cx.listener(|this, event, _, cx| this.wheel_strip(event, true, cx)))
             // A second line says what runs where.
-            .h(px(if meta.is_some() { 48. } else { 34. }))
+            .h(px(if meta.is_some() { 52. } else { 40. }))
             .px(px(24.))
-            .font_weight(if on {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(if on { p.accent } else { p.wash(0.13) })
+            .text_color(fg)
+            // An agent's icon is its state.
+            .map(|d| match state {
+                Some(state) => d.child(state),
+                None => d.children(glyph.map(|g| icon(g, fg))),
             })
-            .text_color(if on { p.ink } else { p.ink2 })
-            .children(glyph.map(|g| icon(g, p.ink3)))
             .child(
                 div()
                     .flex()
@@ -192,7 +208,16 @@ impl App {
                             .items_center()
                             .gap(px(8.))
                             .child(div().truncate().child(title))
-                            .children(state),
+                            .children(aside.filter(|_| meta.is_none()).map(|a| {
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(180.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .opacity(0.85)
+                                    .child(a)
+                            })),
                     )
                     .children(meta.map(|m| {
                         div()
@@ -200,7 +225,7 @@ impl App {
                             .font_weight(FontWeight::NORMAL)
                             .text_size(px(12.))
                             .line_height(px(16.))
-                            .text_color(p.ink3)
+                            .opacity(0.85)
                             .child(m)
                     })),
             )
@@ -212,7 +237,7 @@ impl App {
                     .gap(px(8.))
                     .ml_auto()
                     .children(chip)
-                    .child(self.column_tools(i, &col, on, cx)),
+                    .child(self.column_tools(i, &col, on, fg, cx)),
             )
             .on_mouse_down(MouseButton::Right, {
                 let col = col.clone();
@@ -266,16 +291,13 @@ impl App {
                     cx.notify();
                 }),
             )
-            // The 2px line that says "you are here".
-            .child(div().flex_none().h(px(2.)).when(on, |d| d.bg(p.here)))
             .child(head)
             .child(body)
             .into_any_element()
     }
 
     /// "More" and close, on the focused or hovered column.
-    fn column_tools(&self, i: usize, col: &Col, on: bool, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
+    fn column_tools(&self, i: usize, col: &Col, on: bool, fg: Hsla, cx: &mut Context<Self>) -> Div {
         let tool = |id: &'static str, name: IconName| {
             div()
                 .id((id, i))
@@ -286,8 +308,8 @@ impl App {
                 .size(px(24.))
                 .rounded(px(5.))
                 .cursor_pointer()
-                .hover(move |d| d.bg(p.sel))
-                .child(icon(name, p.ink2))
+                .hover(move |d| d.bg(fg.opacity(0.2)))
+                .child(icon(name, fg))
         };
         let shown = col.clone();
         let more = tool("more", IconName::Ellipsis)
@@ -348,7 +370,7 @@ impl App {
 
     /// The request pinned under a chat that is waiting.
     pub(super) fn pinned(&self, id: &NodeId, column: usize, cx: &mut Context<Self>) -> Option<Div> {
-        let p = self.palette;
+        let p = self.colors(id);
         let replica = replica!(self);
         // Label, key and action of each button.
         let (question, detail, buttons, typed) = match &replica.ask_of(id)?.kind {
@@ -403,11 +425,10 @@ impl App {
         Some(
             div()
                 .flex_none()
-                .max_w(px(620.))
-                .mx(px(16.))
-                .mb(px(12.))
-                .p(px(12.))
-                .rounded(px(8.))
+                .px(px(24.))
+                .py(px(14.))
+                .border_t_3()
+                .border_color(p.needdot)
                 .bg(p.needbg)
                 .child(
                     div()
@@ -426,14 +447,25 @@ impl App {
                 }))
                 .child(div().flex().flex_wrap().gap(px(6.)).children(buttons))
                 .when(typed, |d| {
-                    d.child(div().mt(px(8.)).child(hint("i", "or type an answer", p)))
+                    d.child(
+                        div()
+                            .mt(px(8.))
+                            .text_size(px(12.))
+                            .text_color(p.ink2)
+                            .child("Or type an answer below"),
+                    )
                 }),
         )
     }
 
     /// A line under a chat saying what the agent is doing.
-    pub(super) fn agent_line(&self, id: &NodeId) -> Option<Div> {
-        let p = self.palette;
+    pub(super) fn agent_line(
+        &self,
+        id: &NodeId,
+        column: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let p = self.colors(id);
         let info = replica!(self).node(id)?.agent()?;
         let row = || {
             div()
@@ -446,14 +478,30 @@ impl App {
                 .text_size(px(12.))
                 .text_color(p.ink3)
         };
+        let link = |label: &'static str, act: Act| {
+            div()
+                .id(label)
+                .flex_none()
+                .text_color(p.accent)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act_in(column, act, window, cx);
+                    cx.notify();
+                }))
+        };
         Some(match &info.status {
             AgentStatus::Idle | AgentStatus::Waiting => return None,
             AgentStatus::Starting => row().child("Starting..."),
-            AgentStatus::Running => {
-                row()
-                    .child("Working...")
-                    .child(hint(self.keymap.shown(Act::Interrupt), "stop", p))
-            }
+            AgentStatus::Running => row()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(plain(info.step.as_deref().unwrap_or("Working"))),
+                )
+                .child(link("Stop", Act::Interrupt)),
             AgentStatus::Failed { error } => row()
                 .child(
                     div()
@@ -461,12 +509,10 @@ impl App {
                         .text_color(p.bad)
                         .child(format!("Failed: {error}")),
                 )
-                .child(hint(self.keymap.shown(Act::Resume), "resume", p)),
-            AgentStatus::Interrupted => {
-                row()
-                    .child("Interrupted")
-                    .child(hint(self.keymap.shown(Act::Resume), "resume", p))
-            }
+                .child(link("Resume", Act::Resume)),
+            AgentStatus::Interrupted => row()
+                .child("Interrupted")
+                .child(link("Resume", Act::Resume)),
         })
     }
 }

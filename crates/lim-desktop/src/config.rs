@@ -24,12 +24,20 @@ pub struct Config {
     pub keys: BTreeMap<String, Keys>,
 }
 
+/// Comes with macOS.
+#[cfg(target_os = "macos")]
+const UI_FONT: &str = "Avenir Next";
+#[cfg(not(target_os = "macos"))]
+const UI_FONT: &str = ".SystemUIFont";
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             dark: false,
-            ui_font: ".SystemUIFont".into(),
-            read_fonts: vec![".SystemUIFont".into(), "Charter".into(), "Menlo".into()],
+            ui_font: UI_FONT.into(),
+            read_fonts: [UI_FONT, ".SystemUIFont", "Charter", "Menlo"]
+                .map(str::to_owned)
+                .into(),
             mono_font: "Menlo".into(),
             notifications: true,
             menu_bar: true,
@@ -85,7 +93,7 @@ mod tests {
         let c = parse("dark = true\nmono_font = \"Monaco\"\n[keys]\nquick_note = \"Q\"").unwrap();
         assert!(c.dark);
         assert_eq!(c.mono_font, "Monaco");
-        assert_eq!(c.ui_font, ".SystemUIFont");
+        assert_eq!(c.ui_font, UI_FONT);
         assert!(c.keys.contains_key("quick_note"));
     }
 }

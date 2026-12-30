@@ -200,18 +200,6 @@ impl App {
                     .children(rail)
             })
             .collect();
-        let tips = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .gap(px(12.))
-            .mt(px(12.))
-            .child(hint("e", "edit", p))
-            .child(hint("c", "comment on the paragraph", p))
-            .when(has_comments, |d| {
-                d.child(hint("r", "reply", p))
-                    .child(hint("v", "resolve", p))
-            });
         container
             .text_size(px(14.))
             .line_height(px(22.))
@@ -233,7 +221,6 @@ impl App {
                     "Loading..."
                 }))
             })
-            .when(on, |d| d.child(tips))
             .into_any_element()
     }
 }

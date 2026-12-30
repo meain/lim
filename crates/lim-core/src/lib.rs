@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lim_proto::{
-    AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HarnessRef, Item, ItemBody, ItemId,
-    Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState,
-    Schedule, Screen, Seq, Snapshot, StartOptions, Turn, Viewed, put_job,
+    AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HISTORY, HarnessRef, Item, ItemBody,
+    ItemId, Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, Phase, ReviewProgress,
+    ReviewState, Schedule, Screen, Seq, Snapshot, StartOptions, Stint, Timestamp, Turn, Viewed,
+    put_job,
 };
 
 /// The content of a node, as far as this replica has it.
@@ -43,6 +44,19 @@ pub struct Content {
 fn next_version() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Adds to an agent's history, and drops what is too old to show.
+fn remember(history: &mut Vec<Stint>, at: Timestamp, phase: Phase) {
+    /// For an agent that asks all the time.
+    const MOST: usize = 120;
+    if history.last().is_none_or(|last| last.phase != phase) {
+        history.push(Stint { from: at, phase });
+    }
+    // The one under way an hour ago started before that.
+    let recent = history.partition_point(|s| s.from.0 <= at.0 - HISTORY);
+    let extra = history.len().saturating_sub(MOST);
+    history.drain(..recent.saturating_sub(1).max(extra));
 }
 
 impl PartialEq for Content {
@@ -395,6 +409,17 @@ impl Replica {
                         a.turns_ended += 1;
                     }
                     a.status = status.clone();
+                    if !matches!(status, AgentStatus::Running | AgentStatus::Waiting) {
+                        a.step = None;
+                    }
+                    remember(&mut a.history, envelope.at, status.phase());
+                }
+            }
+            Event::AgentStepped { node, step } => {
+                if let Some(a) = self.agent_mut(node)
+                    && matches!(a.status, AgentStatus::Running | AgentStatus::Waiting)
+                {
+                    a.step = Some(step.clone());
                 }
             }
             Event::AgentConfigured {

@@ -1,4 +1,5 @@
-//! Colours from the design. Amber means you are needed, blue means you are here.
+//! Colours from the design. Amber means you are needed, blue marks the cursor
+//! inside a column, and a project's own colour follows its work around.
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
@@ -6,6 +7,7 @@ use gpui_kit::{App, Hsla, px, rgb};
 use lim_proto::MarkColor;
 
 use crate::config::Config;
+use crate::project::Tint;
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -24,37 +26,48 @@ pub struct Palette {
     /// Text that says you are needed.
     pub need: Hsla,
     pub bad: Hsla,
+    /// Lines added, as a number.
+    pub plus: Hsla,
     pub del: Hsla,
     pub add: Hsla,
     /// The words that changed, inside a `del` or `add` line.
     pub delw: Hsla,
     pub addw: Hsla,
+    /// The colour of the project at hand, for what is filled with it.
+    pub accent: Hsla,
+    /// Text on `accent`.
+    pub on: Hsla,
     /// In the order of [`MarkColor::ALL`].
     marks: [Hsla; 5],
+    /// The same, dark enough to write on, and slate.
+    projects: [Hsla; 6],
 }
 
 impl Palette {
     pub fn new(dark: bool) -> Self {
         let c = |light: u32, dk: u32| Hsla::from(rgb(if dark { dk } else { light }));
         Self {
-            chrome: c(0xf3f4f5, 0x141415),
-            surface: c(0xffffff, 0x1b1c1e),
-            raised: c(0xf7f8f9, 0x222326),
-            ink: c(0x1c1d1f, 0xececee),
-            ink2: c(0x5b6068, 0xa9adb4),
-            ink3: c(0x666b72, 0x8d929a),
-            edge: c(0xdadce0, 0x34363a),
-            line: c(0xe8e9eb, 0x2a2c2f),
+            chrome: c(0xffffff, 0x17181b),
+            surface: c(0xffffff, 0x17181b),
+            raised: c(0xf3f4f6, 0x222428),
+            ink: c(0x17191c, 0xeff0f2),
+            ink2: c(0x4c525b, 0xb3b8c0),
+            ink3: c(0x5f6670, 0x949aa4),
+            edge: c(0xd5d8dc, 0x34373d),
+            line: c(0xe7e9ec, 0x2a2d32),
             sel: c(0xe4e6e9, 0x2e3034),
             here: c(0x2f5fd0, 0x86a8ff),
             needdot: c(0xe07a10, 0xf0932f),
             needbg: c(0xfff5e9, 0x2d2318),
             need: c(0xa44e00, 0xf2b066),
             bad: c(0xb42318, 0xff8a80),
+            plus: c(0x1a7f37, 0x6fd39a),
             del: c(0xfbe3e1, 0x47211f),
             add: c(0xddf1e1, 0x1c3a26),
             delw: c(0xf3b9b3, 0x7a3531),
             addw: c(0xa9dcb5, 0x2e6b41),
+            accent: c(0x56606e, 0xa5adb8),
+            on: c(0xffffff, 0x111315),
             marks: [
                 c(0xc4332b, 0xff8a80),
                 c(0x1f8a4c, 0x6fd39a),
@@ -62,11 +75,33 @@ impl Palette {
                 c(0x0e7f8c, 0x5fd0dc),
                 c(0xc0367c, 0xf58cc0),
             ],
+            projects: [
+                c(0xb03a30, 0xff8a80),
+                c(0x17734a, 0x6fd39a),
+                c(0x6b46b3, 0xb99aff),
+                c(0x0f7180, 0x5fd0dc),
+                c(0xad2f6d, 0xf58cc0),
+                c(0x56606e, 0xa5adb8),
+            ],
         }
     }
 
     pub fn mark(&self, color: MarkColor) -> Hsla {
         self.marks[color as usize]
+    }
+
+    /// With the colours of a project.
+    pub fn of(self, tint: Tint) -> Self {
+        let accent = match tint {
+            Tint::Mark(color) => self.projects[color as usize],
+            Tint::Slate => self.projects[MarkColor::ALL.len()],
+        };
+        Self { accent, ..self }
+    }
+
+    /// `part` of the project's colour over the surface.
+    pub fn wash(&self, part: f32) -> Hsla {
+        self.surface.blend(self.accent.opacity(part))
     }
 }
 

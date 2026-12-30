@@ -8,6 +8,7 @@ mod mermaid;
 mod notify;
 mod overlay;
 mod persist;
+mod project;
 mod scroll;
 mod selection;
 mod terminal;
@@ -91,8 +92,11 @@ fn main() -> ExitCode {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("Lim".into()),
-                ..Default::default()
+                // The header is drawn in its place.
+                appears_transparent: cfg!(target_os = "macos"),
+                traffic_light_position: Some(point(px(14.), px(14.))),
             }),
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             ..Default::default()
         };
         open_window(options, cx, move |window, cx| {

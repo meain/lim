@@ -219,6 +219,7 @@ impl Demo {
                 node: comment.node.clone(),
             },
             Event::UsageUpdated { node, .. } => Update::Usage { node: node.clone() },
+            Event::AgentStepped { node, .. } => Update::Step { node: node.clone() },
             _ => Update::Tree,
         };
         self.updates.push(update);

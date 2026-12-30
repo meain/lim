@@ -547,12 +547,23 @@ impl Actor_ {
             state.live.remove(&item.id);
         }
         let node = self.node.clone();
+        let step = self.turn.as_ref().and_then(|_| step(&item, started));
         let event = if started {
             Event::ItemAdded { node, item }
         } else {
             Event::ItemUpdated { node, item }
         };
-        self.commit(&mut state, vec![event], Vec::new());
+        let mut events = vec![event];
+        let info = state.replica.node(&self.node).and_then(Node::agent);
+        if let Some(step) = step
+            && info.is_some_and(|a| a.step.as_ref() != Some(&step))
+        {
+            events.push(Event::AgentStepped {
+                node: self.node.clone(),
+                step,
+            });
+        }
+        self.commit(&mut state, events, Vec::new());
     }
 
     /// Closes the turn: diff, inbox, status, and the next queued prompt.
@@ -623,6 +634,26 @@ pub(crate) fn mcp_server(inner: &Inner, token: &str) -> McpServer {
             ("LIM_MCP_ADDR".into(), inner.mcp_addr.to_string()),
             ("LIM_MCP_TOKEN".into(), token.into()),
         ],
+    }
+}
+
+/// What an agent is doing, going by the item it is on.
+fn step(item: &Item, started: bool) -> Option<String> {
+    if item.job.is_some() {
+        return None;
+    }
+    match &item.body {
+        ItemBody::Tool(call)
+            if matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
+                && !call.title.trim().is_empty() =>
+        {
+            Some(commands::headline(&call.title))
+        }
+        ItemBody::Thought { .. } if started => Some("Thinking".into()),
+        ItemBody::Message {
+            role: Role::Agent, ..
+        } if started => Some("Replying".into()),
+        _ => None,
     }
 }
 

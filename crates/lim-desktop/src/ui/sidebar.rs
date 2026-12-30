@@ -5,12 +5,13 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentStatus, NodeId, NodeKind, TerminalStatus};
+use lim_proto::{AgentInfo, AgentStatus, NodeId, NodeKind, Phase, TerminalStatus};
 
 use super::menu::Target;
 use super::{App, age, icon, kind_icon, replica};
 use crate::keys::Act;
 use crate::notify::plain;
+use crate::project::{self, Tint};
 use crate::theme::Palette;
 use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
 
@@ -50,30 +51,69 @@ fn ended(kind: &NodeKind) -> Option<String> {
     })
 }
 
-/// State by the shape of a dot: filled needs you, ring is busy, cross failed.
-pub(super) fn dot(status: &AgentStatus, waiting: bool, p: Palette) -> Option<Div> {
-    let round = div().flex_none().size(px(8.)).rounded_full();
-    if waiting {
-        return Some(round.bg(p.needdot));
-    }
-    match status {
-        AgentStatus::Idle => None,
-        AgentStatus::Waiting => Some(round.bg(p.needdot)),
-        AgentStatus::Starting | AgentStatus::Running => Some(round.border_1().border_color(p.ink3)),
-        AgentStatus::Failed { .. } | AgentStatus::Interrupted => Some(
-            div()
-                .flex_none()
-                .w(px(8.))
-                .text_color(p.bad)
-                .font_weight(FontWeight::BOLD)
-                .child("×"),
-        ),
-    }
+/// State by the shape of a dot, in a box the size of an icon: filled needs you,
+/// ring is busy, cross failed, small is idle. `unseen` fills an idle one.
+/// `fg` draws what is neither amber nor blue, over a coloured background.
+pub(super) fn dot(
+    status: &AgentStatus,
+    waiting: bool,
+    unseen: bool,
+    fg: Option<Hsla>,
+    p: Palette,
+) -> Div {
+    let round = |size: f32| div().flex_none().size(px(size)).rounded_full();
+    let waits = || match fg {
+        None => round(9.).bg(p.needdot),
+        // The rim keeps amber apart from a project's colour.
+        Some(_) => round(12.).bg(p.needdot).border_2().border_color(p.surface),
+    };
+    let shape = match status {
+        _ if waiting => waits(),
+        AgentStatus::Waiting => waits(),
+        AgentStatus::Starting | AgentStatus::Running => {
+            round(9.).border_2().border_color(fg.unwrap_or(p.accent))
+        }
+        AgentStatus::Idle if unseen => round(8.).bg(fg.unwrap_or(p.here)),
+        AgentStatus::Idle => round(5.).bg(fg.unwrap_or(p.ink3).opacity(0.5)),
+        AgentStatus::Failed { .. } | AgentStatus::Interrupted => div()
+            .flex_none()
+            .text_color(fg.unwrap_or(p.bad))
+            .text_size(px(15.))
+            .font_weight(FontWeight::BOLD)
+            .child("×"),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(14.))
+        .child(shape)
 }
 
-/// Of the tree and inbox.
+/// The last hour of an agent, if it did anything in it.
+fn track(info: &AgentInfo, p: Palette) -> Option<Div> {
+    let slots = project::last_hour(&info.history, crate::fixture::now())?;
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(1.))
+            .w(px(47.))
+            .h(px(9.))
+            .children(slots.map(|phase| {
+                div().flex_1().h_full().rounded(px(1.)).bg(match phase {
+                    Phase::Idle => p.line,
+                    Phase::Working => p.accent.opacity(0.6),
+                    Phase::Failed => p.bad,
+                    Phase::Waiting => p.needdot,
+                })
+            })),
+    )
+}
+
 /// How wide the tree is until its edge is dragged.
-const WIDTH: f32 = 256.;
+const WIDTH: f32 = 272.;
 const MIN_WIDTH: f32 = 180.;
 /// What a wide tree leaves to the columns.
 const MIN_STRIP: f32 = 360.;
@@ -151,8 +191,14 @@ impl App {
     }
 
     /// "Add inside" and "more", over the right end of the row under the pointer.
-    fn row_tools(&self, row: usize, id: &NodeId, holds: bool, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
+    fn row_tools(
+        &self,
+        row: usize,
+        id: &NodeId,
+        holds: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let tool = |name: &'static str, glyph: IconName, target: Target| {
             div()
                 .id((name, row))
@@ -183,7 +229,7 @@ impl App {
             .top(px(3.))
             .flex()
             .rounded(px(4.))
-            .bg(p.sel)
+            .bg(p.wash(0.15))
             .invisible()
             .group_hover("row", |s| s.visible())
             .children(add)
@@ -195,9 +241,10 @@ impl App {
         let replica = replica!(self);
         if replica.asks().is_empty() {
             return div()
-                .px(px(8.))
-                .py(px(4.))
-                .mb(px(12.))
+                .px(px(16.))
+                .py(px(10.))
+                .border_b_1()
+                .border_color(p.line)
                 .text_color(p.ink3)
                 .child("Nothing needs you");
         }
@@ -205,7 +252,6 @@ impl App {
         let asks = replica.asks().iter().take(INBOX).enumerate().map(|(i, a)| {
             let cur = i == self.view.cur;
             let node = replica.node(&a.agent);
-            let kind = node.map(|n| kind_icon(&n.kind));
             let who = node.map_or("", |n| &n.title);
             div()
                 .id(("ask", i))
@@ -213,13 +259,13 @@ impl App {
                 .px(px(8.))
                 .py(px(6.))
                 .rounded(px(4.))
-                .border_l_2()
+                .border_1()
                 .border_color(if cur && in_tree {
-                    p.here
+                    p.needdot
                 } else {
                     transparent_black()
                 })
-                .when(cur, |d| d.bg(p.sel))
+                .when(cur, |d| d.bg(p.needdot.opacity(0.16)))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| this.open_row(i, window, cx)))
                 .on_mouse_down(MouseButton::Right, {
@@ -234,7 +280,7 @@ impl App {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .children(kind.map(|k| icon(k, p.ink2)))
+                        .child(dot(&AgentStatus::Waiting, true, false, None, p))
                         .child(
                             div()
                                 .min_w_0()
@@ -259,9 +305,8 @@ impl App {
             .flex()
             .flex_col()
             .flex_none()
-            .p(px(4.))
-            .mb(px(12.))
-            .rounded(px(6.))
+            .px(px(8.))
+            .py(px(6.))
             .bg(p.needbg)
             .children(asks)
             .when(more > 0, |d| {
@@ -335,16 +380,13 @@ impl App {
                 .flex()
                 .flex_none()
                 .justify_between()
-                .mt(px(8.))
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(4.))
+                .px(px(16.))
+                .py(px(8.))
                 .text_size(px(12.))
                 .text_color(p.ink3)
                 .cursor_pointer()
                 .hover(move |d| d.bg(p.sel))
                 .child(said)
-                .child(self.keymap.shown(Act::Archived))
                 .on_click(cx.listener(|this, _, window, cx| {
                     let effects = this.view.run(Act::Archived, replica!(this), &this.keymap);
                     this.run(effects, window, cx);
@@ -361,12 +403,20 @@ impl App {
         let in_tree = self.view.act.is_none() && !self.view.dashboard;
         // Every move of a drag draws the window again, the first included.
         let dragging = cx.has_active_drag();
-        let rows: Vec<_> = self
-            .view
-            .visible(replica)
+        let tints = project::tints(replica);
+        let visible = self.view.visible(replica);
+        let mut tint = Tint::Slate;
+        let ends: Vec<bool> = (1..=visible.len())
+            .map(|next| visible.get(next).is_none_or(|(depth, _)| *depth == 0))
+            .collect();
+        let rows: Vec<_> = visible
             .into_iter()
             .enumerate()
             .map(|(row, (depth, n))| {
+                if depth == 0 {
+                    tint = tints.get(&n.id).copied().unwrap_or(Tint::Slate);
+                }
+                let p = p.of(tint);
                 let index = first + row;
                 let cur = index == self.view.cur;
                 let parent = !replica.children(Some(&n.id)).is_empty();
@@ -390,7 +440,27 @@ impl App {
                     Some(Target::Row(id) | Target::Add(id)) if *id == n.id
                 );
                 let id = n.id.clone();
-                let color = n.mark.color.map(|c| p.mark(c));
+                // The colour of a top-level row is that of all under it.
+                let color = match n.mark.color {
+                    _ if depth == 0 => Some(p.accent),
+                    color => color.map(|c| p.mark(c)),
+                };
+                let unseen = !faded && self.view.unseen.contains(&n.id);
+                let state = agent.map(|a| match faded {
+                    // Archiving is what stopped it, so that says nothing.
+                    true => dot(&AgentStatus::Idle, false, false, None, p),
+                    false => dot(&a.status, waiting, unseen, None, p),
+                });
+                // An emoji takes the icon's place, so the state goes to the end.
+                let (state, tail) = match n.mark.emoji {
+                    Some(_) => (None, state.filter(|_| !faded)),
+                    None => (state, None),
+                };
+                let own = state.is_some();
+                let kind = |color: Option<Hsla>| match state {
+                    Some(state) => state.into_any_element(),
+                    None => icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)).into_any_element(),
+                };
                 let glyph = match &n.mark.emoji {
                     Some(emoji) => div()
                         .flex_none()
@@ -400,17 +470,13 @@ impl App {
                         .when(faded, |d| d.opacity(0.4))
                         .child(emoji.clone())
                         .into_any_element(),
-                    None => {
-                        let color = color.filter(|_| !faded).unwrap_or(p.ink3);
-                        div()
-                            .flex_none()
-                            .when(faded, |d| d.opacity(0.5))
-                            .child(icon(kind_icon(&n.kind), color))
-                            .into_any_element()
-                    }
+                    None => div()
+                        .flex_none()
+                        .when(faded, |d| d.opacity(0.5))
+                        .child(kind(color.filter(|_| !faded)))
+                        .into_any_element(),
                 };
-                // A dot on the corner of the icon, clear of the status dots.
-                let unseen = !faded && self.view.unseen.contains(&n.id);
+                // On the corner of the icon; an agent's own dot says it by itself.
                 let glyph = div().relative().flex_none().child(glyph).when(unseen, |d| {
                     d.child(
                         div()
@@ -421,13 +487,23 @@ impl App {
                             .top(px(-3.))
                             .right(px(-3.))
                             .size(px(7.))
-                            .rounded_full()
-                            .bg(p.here),
+                            .when(!own, |d| d.rounded_full().bg(p.here)),
                     )
                 });
-                let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
+                let tools = self.row_tools(row, &n.id, holds_nodes(n), p, cx);
                 let zones = dragging.then(|| self.drop_zones(row, &n.id, holds_nodes(n), cx));
-                div()
+                let live = agent
+                    .filter(|a| !faded && a.status == AgentStatus::Running)
+                    .map(|a| {
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(15.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.ink2)
+                            .child(plain(a.step.as_deref().unwrap_or("Working")))
+                    });
+                let line = div()
                     .id(("row", row))
                     .test_support()
                     .debug_selector(move || format!("row-{row}"))
@@ -437,17 +513,20 @@ impl App {
                     .flex_none()
                     .items_center()
                     .gap(px(6.))
-                    .h(px(26.))
+                    .min_h(px(27.))
+                    .when(live.is_some(), |d| d.py(px(4.)))
                     .pl(px(4. + 14. * depth as f32))
-                    .pr(px(8.))
-                    .rounded(px(4.))
-                    .border_l_2()
+                    .pr(px(6.))
+                    .rounded(px(5.))
+                    .border_1()
+                    // The keyboard is here, not just in the column it opened.
                     .border_color(if cur && in_tree {
-                        p.here
+                        p.accent
                     } else {
                         transparent_black()
                     })
-                    .when(cur || menu_on, |d| d.bg(p.sel))
+                    .when(cur || menu_on, |d| d.bg(p.wash(0.15)))
+                    .when(!(cur || menu_on), |d| d.hover(move |d| d.bg(p.wash(0.07))))
                     .group("row")
                     .on_mouse_down(
                         MouseButton::Right,
@@ -456,7 +535,6 @@ impl App {
                             this.open_menu(Target::Row(id.clone()), event.position, window, cx);
                         }),
                     )
-                    .when(depth == 0 && row > 0, |d| d.mt(px(8.)))
                     .cursor_pointer()
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_row(index, window, cx)),
@@ -479,16 +557,26 @@ impl App {
                             })
                             .child(twisty),
                     )
-                    .child(glyph)
+                    .when(
+                        depth > 0 || agent.is_some() || n.mark.emoji.is_some(),
+                        |d| d.child(glyph),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .when(depth == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .when_some(color, |d, c| d.text_color(c))
-                            .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
-                            .child(n.title.clone()),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .line_height(px(17.))
+                                    .when(depth == 0, |d| {
+                                        d.text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
+                                    })
+                                    .when_some(color, |d, c| d.text_color(c))
+                                    .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
+                                    .child(n.title.clone()),
+                            )
+                            .children(live),
                     )
                     .children(ended(&n.kind).map(|how| {
                         div()
@@ -526,15 +614,35 @@ impl App {
                                     .child(icon(IconName::RefreshCw, p.ink3).size(px(10.)))
                             }),
                     )
-                    // Archiving is what stopped it, so that says nothing.
-                    .children(
-                        agent
-                            .filter(|_| !faded)
-                            .and_then(|a| dot(&a.status, waiting, p)),
-                    )
+                    .children(agent.filter(|_| !faded).and_then(|a| track(a, p)).map(|t| {
+                        // The row's buttons take its place.
+                        t.group_hover("row", |s| s.invisible())
+                    }))
+                    .children(tail)
                     .children(zones.into_iter().flatten())
                     // Over the drop zones, so that they take their clicks.
-                    .child(tools)
+                    .child(tools);
+                // The colour runs down the edge of everything in the project.
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .pl(px(9.))
+                    .pr(px(8.))
+                    .when(depth == 0, |d| d.pt(px(5.)))
+                    .when(ends[row], |d| {
+                        d.pb(px(6.)).border_b_1().border_color(p.line)
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(5.))
+                            .bg(if faded { p.line } else { p.accent }),
+                    )
+                    .child(line)
             })
             .collect();
         let archived = self.archived_foot(cx);
@@ -543,7 +651,7 @@ impl App {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(8.))
+            .pb(px(8.))
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.tree_scroll)

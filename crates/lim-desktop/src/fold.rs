@@ -85,6 +85,17 @@ pub fn summary(run: &[&Item]) -> String {
     text
 }
 
+/// How long something took, in milliseconds.
+pub fn took(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 if s % 60 == 0 => format!("{}m", s / 60),
+        60..3600 => format!("{}m {}s", s / 60, s % 60),
+        _ => format!("{}h {}m", s / 3600, s / 60 % 60),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +125,13 @@ mod tests {
             status,
             content: Vec::new(),
         }))
+    }
+
+    #[test]
+    fn times_are_short() {
+        let of = |s: i64| took(s * 1000);
+        assert_eq!([of(9), of(540), of(340)], ["9s", "9m", "5m 40s"]);
+        assert_eq!(of(3720), "1h 2m");
     }
 
     #[test]

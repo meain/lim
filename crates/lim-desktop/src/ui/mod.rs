@@ -40,6 +40,7 @@ use crate::keys::{Act, Keymap};
 use crate::notify::{self, Watch};
 use crate::overlay::Kind;
 use crate::persist::Saved;
+use crate::project;
 use crate::scroll::{self, AxisLock, Notches};
 use crate::selection::Selection;
 use crate::theme::{self, Palette};
@@ -495,6 +496,7 @@ impl App {
                     | Update::ItemAdded { .. }
                     | Update::ItemChanged { .. }
                     | Update::Usage { .. }
+                    | Update::Step { .. }
             )
         });
         if small && self.ready {
@@ -504,6 +506,10 @@ impl App {
                     | Update::TextAppended { node, .. }
                     | Update::ItemAdded { node, .. }
                     | Update::ItemChanged { node, .. } => self.redraw_node(node, cx),
+                    Update::Step { node } => {
+                        self.redraw_tree(cx);
+                        self.redraw_node(node, cx);
+                    }
                     _ => self.redraw_status(cx),
                 }
             }
@@ -1245,6 +1251,11 @@ impl App {
         }
     }
 
+    /// The palette with the colours of the project `node` is in.
+    fn colors(&self, node: &NodeId) -> Palette {
+        self.palette.of(project::tint(replica!(self), node))
+    }
+
     fn read_font(&self) -> SharedString {
         self.config.read_fonts[self.read_font % self.config.read_fonts.len()]
             .clone()
@@ -1299,7 +1310,8 @@ impl App {
         canvas(|_, _, _| (), paint).absolute()
     }
 
-    fn header(&self) -> impl IntoElement + use<> {
+    /// Also the title bar on macOS.
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = self.palette;
         let mut crumbs = if self.view.dashboard {
             vec!["Dashboard".to_owned()]
@@ -1307,22 +1319,76 @@ impl App {
             self.view.crumbs(replica!(self))
         };
         let here = crumbs.pop();
+        let lights = cfg!(target_os = "macos") && !window.is_fullscreen();
+        let act = |act: Act| {
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let before = this.position();
+                let effects = this.view.run(act, replica!(this), &this.keymap);
+                this.run(effects, window, cx);
+                this.reveal(before);
+                cx.notify();
+            })
+        };
+        let waiting = replica!(self).asks().len();
+        let need = (waiting > 0).then(|| {
+            div()
+                .id("needs-you")
+                .test_support()
+                .debug_selector(|| "needs-you".into())
+                .flex_none()
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .text_color(p.need)
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.needbg))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(act(Act::NextNeed))
+                .child(if waiting == 1 {
+                    "1 needs you".to_owned()
+                } else {
+                    format!("{waiting} need you")
+                })
+        });
+        let find = div()
+            .id("find")
+            .test_support()
+            .debug_selector(|| "find".into())
+            .flex_none()
+            .w(px(180.))
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(7.))
+            .border_1()
+            .border_color(p.edge)
+            .text_color(p.ink3)
+            .cursor_pointer()
+            .hover(move |d| d.bg(p.raised))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(act(Act::Palette))
+            .child("Go to or run");
         div()
+            .id("header")
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
-            .h(px(38.))
+            .gap(px(10.))
+            .h(px(42.))
             .px(px(12.))
+            // Clear of the window buttons.
+            .when(lights, |d| d.pl(px(84.)))
             .border_b_1()
             .border_color(p.edge)
-            // Clear of the window buttons on macOS.
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .mr(px(8.))
-                    .child("Lim"),
-            )
+            .when(cfg!(target_os = "macos"), |d| {
+                d.on_mouse_down(MouseButton::Left, |event, window, _| {
+                    if event.click_count == 2 {
+                        window.titlebar_double_click();
+                    } else {
+                        window.start_window_move();
+                    }
+                })
+            })
             .child(
                 div()
                     .flex_1()
@@ -1336,10 +1402,12 @@ impl App {
                             .into_iter()
                             .map(|c| div().text_color(p.ink3).child(format!("{c}  /"))),
                     )
-                    .children(here.map(|h| div().truncate().child(h))),
+                    .children(
+                        here.map(|h| div().truncate().font_weight(FontWeight::MEDIUM).child(h)),
+                    ),
             )
-            .child(hint(self.keymap.shown(Act::Palette), "commands", p))
-            .child(hint(self.keymap.shown(Act::Help), "keys", p))
+            .children(need)
+            .child(find)
     }
 
     /// Counts, the message of the moment and the meters of the focused agent.
@@ -1406,13 +1474,6 @@ impl App {
             )
             .children(restart.map(|r| div().text_color(p.need).child(r)))
             .child(format!("{} running", status.running))
-            .when(status.waiting > 0, |d| {
-                d.child(div().text_color(p.need).child(if status.waiting == 1 {
-                    "1 needs you".to_string()
-                } else {
-                    format!("{} need you", status.waiting)
-                }))
-            })
             .child(
                 div()
                     .flex_1()
@@ -1693,7 +1754,7 @@ impl Render for App {
             )
             // First, so that its capture listener runs before any other.
             .child(self.lock_scroll_axis(cx))
-            .child(self.header())
+            .child(self.header(window, cx))
             .child(
                 div()
                     .flex_1()

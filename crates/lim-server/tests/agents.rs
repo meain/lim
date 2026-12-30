@@ -46,6 +46,40 @@ fn a_prompt_runs_a_turn() {
 }
 
 #[test]
+fn a_running_agent_says_what_it_is_doing() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![permission(), say("done")]]);
+    let steps = Arc::new(Mutex::new(Vec::new()));
+    let seen = steps.clone();
+    server
+        .listen(Box::new(move |e| {
+            if let Event::AgentStepped { step, .. } = &e.event {
+                seen.lock().unwrap().push(step.clone());
+            }
+        }))
+        .unwrap();
+    let node = agent(&server, &w.work, Some("go"));
+    let open = ask(&server, &node);
+    run(
+        &server,
+        Command::Answer {
+            ask: open.id,
+            answer: Answer::Option { id: "allow".into() },
+        },
+    );
+    turns(&server, &node, 1);
+    let replica = server.replica();
+    let info = replica.node(&node).unwrap().agent().unwrap();
+    assert_eq!(info.step, None);
+    assert!(steps.lock().unwrap().contains(&"Replying".to_owned()));
+    let phases: Vec<_> = info.history.iter().map(|s| s.phase).collect();
+    assert!(
+        phases.ends_with(&[Phase::Working, Phase::Waiting, Phase::Working, Phase::Idle]),
+        "{phases:?}"
+    );
+}
+
+#[test]
 fn prompts_sent_while_busy_wait_their_turn() {
     let w = world();
     let (server, _) = w.open(vec![vec![permission()]]);

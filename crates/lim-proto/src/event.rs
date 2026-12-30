@@ -81,6 +81,11 @@ pub enum Event {
         node: NodeId,
         status: AgentStatus,
     },
+    /// It moved on to something else: [`crate::AgentInfo::step`].
+    AgentStepped {
+        node: NodeId,
+        step: String,
+    },
     /// What the harness reported about itself once its session was up.
     AgentConfigured {
         node: NodeId,

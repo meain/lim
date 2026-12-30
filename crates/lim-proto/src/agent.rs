@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Job;
+use crate::{Job, Timestamp};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct AgentInfo {
@@ -25,6 +25,33 @@ pub struct AgentInfo {
     /// it last looked.
     #[serde(default)]
     pub turns_ended: u64,
+    /// What it is doing now, in one line; `None` when it is not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// When it worked, waited or failed over [`HISTORY`], oldest first. Each
+    /// lasts until the next.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Stint>,
+}
+
+/// How far back [`AgentInfo::history`] goes, in milliseconds.
+pub const HISTORY: i64 = 60 * 60 * 1000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Stint {
+    pub from: Timestamp,
+    pub phase: Phase,
+}
+
+/// An [`AgentStatus`] as far as its history tells them apart. In the order in
+/// which one hides another when they share a mark: waiting shows over all.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Idle,
+    Working,
+    Failed,
+    Waiting,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -49,6 +76,17 @@ pub enum AgentStatus {
     },
     /// Was running when the server stopped; can be resumed.
     Interrupted,
+}
+
+impl AgentStatus {
+    pub fn phase(&self) -> Phase {
+        match self {
+            Self::Idle => Phase::Idle,
+            Self::Starting | Self::Running => Phase::Working,
+            Self::Waiting => Phase::Waiting,
+            Self::Failed { .. } | Self::Interrupted => Phase::Failed,
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]

@@ -79,8 +79,13 @@ impl App {
     }
 
     /// How many are running, in the header of the agent's chat.
-    pub(super) fn job_chip(&self, i: usize, id: &NodeId, cx: &mut Context<Self>) -> Option<Div> {
-        let p = self.palette;
+    pub(super) fn job_chip(
+        &self,
+        i: usize,
+        id: &NodeId,
+        fg: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let jobs = replica!(self).jobs(id);
         if jobs.is_empty() {
             return None;
@@ -98,18 +103,17 @@ impl App {
             .h(px(20.))
             .rounded(px(10.))
             .border_1()
-            .border_color(p.edge)
+            .border_color(fg.opacity(0.5))
             .text_size(px(12.))
+            .text_color(fg)
             .cursor_pointer()
-            .hover(move |d| d.bg(p.sel))
+            .hover(move |d| d.bg(fg.opacity(0.2)))
             .map(|d| {
                 if running > 0 {
-                    d.text_color(p.here)
-                        .child(icon(IconName::RefreshCw, p.here).size(px(11.)))
+                    d.child(icon(IconName::RefreshCw, fg).size(px(11.)))
                         .child(running.to_string())
                 } else {
-                    d.text_color(p.ink3)
-                        .child(icon(IconName::Clock, p.ink3).size(px(11.)))
+                    d.child(icon(IconName::Clock, fg).size(px(11.)))
                 }
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

@@ -656,6 +656,8 @@ pub(crate) fn add_node(
                 usage: Usage::default(),
                 jobs: Vec::new(),
                 turns_ended: 0,
+                step: None,
+                history: Vec::new(),
             }))
         }
     };

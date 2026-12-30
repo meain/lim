@@ -19,7 +19,7 @@ impl App {
         cursor: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let p = self.palette;
+        let p = self.colors(node);
         let mut pressed = 0;
         let blocks: Vec<Div> = widget
             .blocks

@@ -83,7 +83,7 @@ make stop
 | right click, or `+` `⋯` on a tree row | menu for a row, the tree, an inbox entry, a column header, a paragraph or a diff line |
 | `<` `>` `=` `q` | move, widen, close a column |
 | `Space b` | the agent's subagents and background commands: `j` `k` move, `Enter` opens one read only, `x` stops it and what is under it, `h` `l` fold |
-| dot on a row's icon | new, or an agent finished a turn, and not opened since |
+| blue dot | on a row's icon: new; in place of an agent's: it finished a turn, and you have not opened it since |
 | `A` / `Space Z` | archive (stops its agents) or restore; show archived rows, greyed, where they were |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
@@ -113,6 +113,12 @@ In a review:
 Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review. Agents answer in a comment's thread with the `reply_comment` MCP tool; what they say in chat stays in the chat.
 | `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
 
+## What the colours say
+
+Each top-level row has a colour, worn by everything under it and by the headers of its columns: the full colour on the column you are in, a tint on the rest. Mark the row (`Space k`) to choose it; others take turns.
+
+An agent's icon is its state: an amber dot needs you, a ring is working, a cross failed, a small dot is idle. Under a working agent's name is what it is doing. The bars beside it are its last hour, five minutes each: coloured for working, amber for waiting on you, red for failed.
+
 ## Terminals
 
 A terminal is a row in the tree and a column of its own. It opens a shell, or runs the command you give it, in the folder of the agent above it, else the default one. On the desktop your shell is filled in and selected: Enter starts it, typing replaces it.
@@ -139,8 +145,8 @@ App: `~/.config/lim/config.toml` (or `./lim.toml`, or `$LIM_CONFIG`). Restart to
 
 ```toml
 dark = false
-ui_font = ".SystemUIFont"
-read_fonts = [".SystemUIFont", "Charter", "Menlo"]
+ui_font = "Avenir Next"
+read_fonts = ["Avenir Next", ".SystemUIFont", "Charter", "Menlo"]
 mono_font = "Menlo"
 notifications = true
 menu_bar = true

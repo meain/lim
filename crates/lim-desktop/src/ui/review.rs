@@ -10,13 +10,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use lim_proto::{
-    Anchor, Comment, CommentId, DiffLine, Evidence, FileChange, LineKind, Marked, ReviewProgress,
-    Verdict,
+    Anchor, Comment, CommentId, DiffLine, Evidence, FileChange, LineKind, Marked, NodeId,
+    ReviewProgress, Verdict,
 };
 
 use super::column::button;
 use super::menu::Target;
-use super::{App, hint, replica};
+use super::{App, replica};
 use crate::keys::Act;
 use crate::view_state::diff::{CodeLine, Doc, Row, unsent};
 use crate::view_state::{Col, Writing, review_doc};
@@ -568,8 +568,8 @@ impl App {
     }
 
     /// The field for a comment, under its line.
-    fn composer(&self, ask: bool, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
+    fn composer(&self, node: &NodeId, ask: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.colors(node);
         let buttons = [
             ("Add to review", "Enter", false),
             ("Ask now", "\u{2318}Enter", true),
@@ -699,7 +699,7 @@ impl App {
                     .line_height(px(20.))
                     .child(line)
                     .children(threads)
-                    .when(writing, |d| d.child(self.composer(ask, cx)))
+                    .when(writing, |d| d.child(self.composer(&col.node, ask, cx)))
             }
             Row::NoText(f) => {
                 let file = &doc.files[*f];
@@ -951,7 +951,7 @@ impl App {
         on: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
+        let p = self.colors(&col.node);
         self.view.see(col, replica!(self));
         let scroll = self.scroll_handle(col);
         let tab = self.view.state(col).tab;
@@ -970,7 +970,7 @@ impl App {
                         .gap(px(5.))
                         .pb(px(4.))
                         .border_b_2()
-                        .border_color(if here { p.ink } else { transparent_black() })
+                        .border_color(if here { p.accent } else { transparent_black() })
                         .text_color(if here { p.ink } else { p.ink3 })
                         .when(here, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .cursor_pointer()
@@ -1077,16 +1077,6 @@ impl App {
                         ))
                     }),
                 )
-                .when(shown != 1, |d| {
-                    d.child(
-                        div()
-                            .ml_auto()
-                            .flex()
-                            .gap(px(10.))
-                            .child(hint("c", "comment", p))
-                            .child(hint("a", "ask", p)),
-                    )
-                })
         } else {
             let said = match verdict {
                 Some(Verdict::Accepted) => "Accepted",

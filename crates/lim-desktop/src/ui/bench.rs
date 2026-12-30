@@ -406,6 +406,13 @@ fn kept_panes_show_what_a_full_redraw_would() {
             },
         ),
         ("an agent runs", status("extra-0", AgentStatus::Running)),
+        (
+            "a step",
+            Event::AgentStepped {
+                node: node(),
+                step: "Reading limiter.go".into(),
+            },
+        ),
         ("another waits", status("extra-9", AgentStatus::Waiting)),
         (
             "usage",

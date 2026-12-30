@@ -15,7 +15,7 @@ use lim_proto::{
 };
 
 use super::jobs::state_word;
-use super::{App, hint, replica};
+use super::{App, replica};
 use crate::fold;
 use crate::mermaid;
 use crate::selection::{Pos, Selection};
@@ -211,7 +211,7 @@ impl App {
                 .absolute()
                 .left_0()
                 // Level with the first line of the message.
-                .top(px(if user { 16. } else { 0. }))
+                .top(px(if user { 10. } else { 0. }))
                 .w(px(if user { 11. } else { 18. }))
                 .flex()
                 .justify_end()
@@ -231,7 +231,7 @@ impl App {
 
     /// A tool call or a thought: one muted line, with the rest on demand.
     fn aside(&self, col: &Col, item: &Item, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
+        let p = self.colors(&col.node);
         let st = self.view.state(col);
         // The subagent or background command this line started.
         let job = replica!(self)
@@ -271,7 +271,7 @@ impl App {
                 .test_support()
                 .flex_none()
                 .cursor_pointer()
-                .text_color(p.here)
+                .text_color(p.accent)
                 .child("view")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -382,9 +382,80 @@ impl App {
             .children(more)
     }
 
+    /// What a turn changed, under the last thing said in it.
+    fn turn_foot(&self, col: &Col, ix: usize, cx: &mut Context<Self>) -> Option<Div> {
+        if col.view != View::Main {
+            return None;
+        }
+        let replica = replica!(self);
+        let items = items_of(replica, col);
+        let id = items.get(ix)?.turn.as_ref()?;
+        if items[ix + 1..].iter().any(|i| i.turn.as_ref() == Some(id)) {
+            return None;
+        }
+        let turns = replica.content(&col.node)?.turns();
+        let turn = turns.iter().rev().find(|t| t.id == *id)?;
+        let took = turn.ended_at?.0 - turn.started_at.0;
+        if turn.files.is_empty() {
+            return None;
+        }
+        let p = self.colors(&col.node);
+        let count = |kind| {
+            let lines = turn.files.iter().flat_map(|f| &f.hunks);
+            lines
+                .flat_map(|h| &h.lines)
+                .filter(|l| l.kind == kind)
+                .count()
+        };
+        let (added, removed) = (count(LineKind::Add), count(LineKind::Remove));
+        let files = match turn.files.len() {
+            1 => "1 file changed".to_owned(),
+            n => format!("{n} files changed"),
+        };
+        let node = col.node.clone();
+        let review = div()
+            .id(SharedString::from(format!("review-{id}")))
+            .test_support()
+            .debug_selector(|| format!("review-{id}"))
+            .ml_auto()
+            .flex_none()
+            .cursor_pointer()
+            .text_color(p.accent)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Review")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let before = this.position();
+                this.view.show_view(node.clone(), View::Review);
+                this.run(Vec::new(), window, cx);
+                this.reveal(before);
+                cx.notify();
+            }));
+        Some(
+            div()
+                .flex()
+                .max_w(px(540.))
+                .mx(px(24.))
+                .mb(px(18.))
+                .gap(px(10.))
+                .text_size(px(12.))
+                .text_color(p.ink2)
+                .child(files)
+                .when(added > 0, |d| {
+                    d.child(div().text_color(p.plus).child(format!("+{added}")))
+                })
+                .when(removed > 0, |d| {
+                    d.child(div().text_color(p.bad).child(format!("\u{2212}{removed}")))
+                })
+                .child(crate::fold::took(took))
+                .child(review),
+        )
+    }
+
     fn message(&mut self, col: &Col, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let id = &col.node;
-        let p = self.palette;
+        let p = self.colors(id);
         // Reaching the top asks for what came before.
         if ix == 0 && replica!(self).content(id).is_some_and(|c| c.more_before()) {
             let id = id.clone();
@@ -461,10 +532,12 @@ impl App {
                 prose
                     .max_w(px(564.))
                     .mx(px(-12.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .bg(p.raised),
+                    .pl(px(9.))
+                    .pr(px(12.))
+                    .py(px(2.))
+                    .border_l_3()
+                    .border_color(p.accent)
+                    .font_weight(FontWeight::MEDIUM),
             )
         } else {
             row.pb(px(8.)).child(prose)
@@ -568,7 +641,14 @@ impl App {
         let content = replica.content(&col.node);
         if !items_of(replica, col).is_empty() {
             let messages = list(state, move |ix, _, cx| {
-                view.update(cx, |app, cx| app.message(&at, ix, cx))
+                view.update(cx, |app, cx| match app.turn_foot(&at, ix, cx) {
+                    Some(foot) => div()
+                        .w_full()
+                        .child(app.message(&at, ix, cx))
+                        .child(foot)
+                        .into_any_element(),
+                    None => app.message(&at, ix, cx),
+                })
             })
             .size_full();
             return div().flex_1().min_h_0().pt(px(12.)).child(messages);
@@ -600,34 +680,32 @@ impl App {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
         let id = &col.node;
+        let p = self.colors(id);
         let input = self.input(id, window, cx);
         let body = self.messages(col, "No messages yet.", cx);
         let focused = input.focus_handle(cx).is_focused(window);
-        let tip = if focused {
-            hint("Enter", "send, Shift-Enter new line, Esc back", p)
-        } else {
-            hint("i", "type a message", p)
-        };
-        let on = self.view.act == Some(column);
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(body)
-            .children(self.agent_line(id))
+            .children(self.agent_line(id, column, cx))
             .children(self.pinned(id, column, cx))
             .child(
                 div()
                     .flex_none()
-                    .max_w(px(652.))
-                    .px(px(16.))
-                    .pb(px(8.))
-                    .child(Textarea::new(&input))
-                    // The hint keeps its line so that the field does not jump.
-                    .child(div().h(px(20.)).pt(px(4.)).when(on, |d| d.child(tip))),
+                    .px(px(14.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(if focused { p.accent } else { p.edge })
+                    .child(
+                        Textarea::new(&input)
+                            .appearance(false)
+                            .max_w(px(620.))
+                            .text_size(px(14.)),
+                    ),
             )
             .into_any_element()
     }

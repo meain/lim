@@ -37,6 +37,8 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
             usage: Usage::default(),
             jobs: Vec::new(),
             turns_ended: 0,
+            step: None,
+            history: Vec::new(),
         })),
     };
     Node {
@@ -91,9 +93,19 @@ fn event(rng: &mut Rng) -> Event {
             node: n,
             pinned: true,
         },
+        8 if rng.below(2) == 0 => Event::AgentStepped {
+            node: n,
+            step: text,
+        },
         8 => Event::AgentStatusChanged {
             node: n,
-            status: AgentStatus::Running,
+            status: [
+                AgentStatus::Running,
+                AgentStatus::Running,
+                AgentStatus::Waiting,
+                AgentStatus::Idle,
+            ][rng.below(4)]
+            .clone(),
         },
         27 => Event::TerminalStatusChanged {
             node: n,
@@ -273,6 +285,54 @@ fn snapshot_plus_tail_equals_full_replay() {
                 "seed {seed}, cut at {cut}"
             );
         }
+    }
+}
+
+#[test]
+fn an_agent_remembers_its_last_hour_and_what_it_is_doing() {
+    let id = NodeId::new("a");
+    let mut replica = Replica::new();
+    let mut seq = 0;
+    let mut at = |minute: i64, event| {
+        seq += 1;
+        replica.apply(&Envelope::new(
+            Some(Seq(seq)),
+            Timestamp(minute * 60_000),
+            event,
+        ));
+        replica.node(&id).unwrap().agent().unwrap().clone()
+    };
+    let status = |status| Event::AgentStatusChanged {
+        node: id.clone(),
+        status,
+    };
+    let step = |step: &str| Event::AgentStepped {
+        node: id.clone(),
+        step: step.into(),
+    };
+    at(
+        0,
+        Event::NodeAdded {
+            node: node(id.clone(), None, 5),
+            index: None,
+        },
+    );
+    assert_eq!(at(0, step("too early")).step, None);
+    at(1, status(AgentStatus::Running));
+    at(2, status(AgentStatus::Waiting));
+    // No change of phase, so nothing to add.
+    at(3, status(AgentStatus::Waiting));
+    at(4, status(AgentStatus::Running));
+    assert_eq!(at(5, step("Read a")).step.as_deref(), Some("Read a"));
+    let done = at(6, status(AgentStatus::Idle));
+    assert_eq!((done.step, done.history.len()), (None, 4));
+    // An hour before is 65: it was idle by then, and nothing older is kept.
+    let later = at(70, status(AgentStatus::Running)).history;
+    let phases: Vec<_> = later.iter().map(|s| s.phase).collect();
+    assert_eq!(phases, [Phase::Idle, Phase::Working]);
+    for minute in 0..400 {
+        let next = [AgentStatus::Waiting, AgentStatus::Running][minute % 2].clone();
+        assert!(at(71, status(next)).history.len() <= 120);
     }
 }
 
