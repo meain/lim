@@ -275,6 +275,17 @@ impl Shared {
 
     /// An update of a subagent's own session.
     fn child_update(&self, state: &mut State, session: &str, update: acp::SessionUpdate) {
+        // What it asks of a subagent of its own starts that one's transcript,
+        // and in this one would read as something it said.
+        if let acp::SessionUpdate::SessionMessage(message) = &update
+            && let Some(to) = message.recipient_session_id.value()
+            && state
+                .lanes
+                .get(to.0.as_ref())
+                .is_some_and(|child| child.parent == session)
+        {
+            return;
+        }
         let Some(lane) = state.lanes.get_mut(session) else {
             return;
         };
@@ -1957,6 +1968,24 @@ mod job_tests {
         assert_eq!(inner.title, "inner probe");
         assert_eq!(inner.parent.as_ref(), Some(&outer.id));
         assert!(jobs.iter().all(|j| j.state == JobState::Done));
+    }
+
+    #[test]
+    fn a_prompt_is_only_in_the_transcript_of_the_one_it_was_given_to() {
+        let events = replay(RECORDED, |_, _| {});
+        let messages: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::ItemStarted(item) => match &item.body {
+                    ItemBody::Message { role, text } => Some((*role, text)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let asked = "Run the Bash command `echo inner-probe` and reply done.";
+        let with_it: Vec<_> = messages.iter().filter(|(_, t)| *t == asked).collect();
+        assert_eq!(with_it, [&(Role::User, &asked.to_owned())]);
     }
 
     #[test]
