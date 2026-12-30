@@ -1,9 +1,9 @@
 mod backend;
-mod blocks;
 mod config;
 mod fixture;
 mod fold;
 mod keys;
+mod margin;
 mod mermaid;
 mod notify;
 mod overlay;

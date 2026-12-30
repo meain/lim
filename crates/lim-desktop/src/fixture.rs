@@ -8,8 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lim_core::Replica;
 use lim_proto::*;
 
-use crate::blocks;
-
 #[cfg(test)]
 thread_local! {
     /// The time for a test that compares what shows it.
@@ -949,13 +947,13 @@ const PLAN: [&str; 6] = [
     "When the limit is hit, the API answers `429` with the number of seconds to wait.",
     "Counts are stored in the database so a restart does not reset them.",
     "## Steps",
-    "- add the `invite_buckets` table\n- check the bucket before sending\n- test bursts and the refill",
+    "- [x] add the `invite_buckets` table\n- [ ] check the bucket before sending\n- [ ] test bursts and the refill",
 ];
 
 /// The plan note and the comment already in its margin.
 fn plan(at: Timestamp) -> Vec<Event> {
     let markdown = format!("# {PLAN_TITLE}\n\n{}", PLAN.join("\n\n"));
-    let block = blocks::body(&markdown)[1].clone();
+    let block = lim_core::units::units(&markdown)[2].range.clone();
     let comment = Comment {
         id: "c1".into(),
         node: "plan".into(),

@@ -1,0 +1,64 @@
+//! A note's units, and which of them its open comments are beside.
+
+use lim_core::Replica;
+use lim_core::units::{self, Unit};
+use lim_proto::{Anchor, Comment, NodeId};
+
+pub struct Margin<'a> {
+    pub markdown: &'a str,
+    pub units: Vec<Unit>,
+    /// Open comments with the unit each is on.
+    placed: Vec<(usize, &'a Comment)>,
+    /// Open comments whose text is gone, listed under the note.
+    pub lost: Vec<&'a Comment>,
+}
+
+impl<'a> Margin<'a> {
+    pub fn new(replica: &'a Replica, node: &NodeId) -> Option<Self> {
+        let content = replica.content(node)?;
+        let markdown = content.note()?.markdown.as_str();
+        let units = units::units(markdown);
+        let (mut placed, mut lost) = (Vec::new(), Vec::new());
+        for comment in content.comments().iter().filter(|c| !c.resolved) {
+            match unit_of(markdown, &units, &comment.anchor) {
+                Some(i) => placed.push((i, comment)),
+                None => lost.push(comment),
+            }
+        }
+        Some(Self {
+            markdown,
+            units,
+            placed,
+            lost,
+        })
+    }
+
+    /// How many places the cursor can be: the units, then the lost comments.
+    pub fn stops(&self) -> usize {
+        self.units.len() + self.lost.len()
+    }
+
+    pub fn source(&self, unit: usize) -> Option<&'a str> {
+        Some(&self.markdown[self.units.get(unit)?.range.clone()])
+    }
+
+    /// The comments at one of the stops.
+    pub fn comments(&self, stop: usize) -> Vec<&'a Comment> {
+        let lost = stop.checked_sub(self.units.len());
+        let lost = lost.and_then(|i| self.lost.get(i)).copied();
+        let placed = self.placed.iter().filter(|(i, _)| *i == stop);
+        placed.map(|(_, c)| *c).chain(lost).collect()
+    }
+
+    pub fn has_comments(&self) -> bool {
+        !self.placed.is_empty()
+    }
+}
+
+/// The unit `anchor` is on now.
+pub fn unit_of(markdown: &str, units: &[Unit], anchor: &Anchor) -> Option<usize> {
+    match anchor {
+        Anchor::Text { start, quote, .. } => units::place(markdown, units, quote, *start),
+        Anchor::Line { .. } => None,
+    }
+}

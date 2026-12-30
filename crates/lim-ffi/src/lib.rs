@@ -10,6 +10,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
+use lim_core::units;
 use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
 use serde::Serialize;
 
@@ -144,6 +145,71 @@ impl From<lim_client::Update> for Update {
             },
         }
     }
+}
+
+/// See [`lim_core::units::Kind`].
+#[derive(Clone, Copy, PartialEq, Debug, uniffi::Enum)]
+pub enum UnitKind {
+    Heading { level: u8 },
+    Paragraph,
+    Item,
+    Quote,
+    Table,
+    Fence,
+    Code,
+}
+
+/// A piece of a note that is commented on or edited by itself.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct NoteUnit {
+    pub kind: UnitKind,
+    /// How many list items it is inside.
+    pub depth: u32,
+    /// Byte offsets in the UTF-8 source, which anchors use.
+    pub start: u64,
+    pub end: u64,
+    pub source: String,
+    /// Whether its checkbox is ticked; `None` without one.
+    pub done: Option<bool>,
+}
+
+/// Splits a note.
+#[uniffi::export]
+pub fn note_units(markdown: String) -> Vec<NoteUnit> {
+    use units::Kind;
+    let all = units::units(&markdown).into_iter();
+    all.map(|u| NoteUnit {
+        kind: match u.kind {
+            Kind::Heading(level) => UnitKind::Heading { level },
+            Kind::Paragraph => UnitKind::Paragraph,
+            Kind::Item => UnitKind::Item,
+            Kind::Quote => UnitKind::Quote,
+            Kind::Table => UnitKind::Table,
+            Kind::Fence => UnitKind::Fence,
+            Kind::Code => UnitKind::Code,
+        },
+        depth: u.depth as u32,
+        start: u.range.start as u64,
+        end: u.range.end as u64,
+        source: markdown[u.range].into(),
+        done: u.task.map(|t| t.done),
+    })
+    .collect()
+}
+
+/// The unit a comment on `quote`, first made at byte `start`, is about now.
+#[uniffi::export]
+pub fn place_comment(markdown: String, quote: String, start: u64) -> Option<u32> {
+    let all = units::units(&markdown);
+    units::place(&markdown, &all, &quote, start as usize).map(|i| i as u32)
+}
+
+/// The note with the checkbox of the unit at byte `start` turned over.
+#[uniffi::export]
+pub fn tick_unit(markdown: String, start: u64) -> Option<String> {
+    let mut all = units::units(&markdown).into_iter();
+    let unit = all.find(|u| u.range.start as u64 == start)?;
+    Some(units::tick(&markdown, unit.task?))
 }
 
 #[derive(uniffi::Object)]
@@ -337,6 +403,17 @@ mod tests {
 
     impl Wake for Quiet {
         fn wake(&self) {}
+    }
+
+    #[test]
+    fn splits_and_ticks_notes() {
+        let md = "é\n\n- [ ] do it\n";
+        let all = note_units(md.into());
+        assert_eq!((all[1].start, all[1].end), (4, 15));
+        assert_eq!(all[1].done, Some(false));
+        assert_eq!(tick_unit(md.into(), 4).unwrap(), "é\n\n- [x] do it\n");
+        assert_eq!(tick_unit(md.into(), 0), None);
+        assert_eq!(place_comment(md.into(), "- [x] do it".into(), 0), Some(1));
     }
 
     #[test]

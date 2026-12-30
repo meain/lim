@@ -4,6 +4,7 @@ package dev.lim.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.lim_ffi.NoteUnit
 
 /** `null` for a missing or JSON null value, unlike [JSONObject.optString]. */
 fun JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key)
@@ -274,12 +275,15 @@ object Commands {
     )
     fun restartTerminal(node: String) = command("restart_terminal", "node" to node)
 
-    fun comment(node: String, revision: Long, block: Block, text: String, to: String?) = command(
+    fun comment(node: String, revision: Long, block: NoteUnit, text: String, to: String?) = command(
         "add_comment", "node" to node,
         "anchor" to JSONObject().put("type", "text").put("revision", revision)
-            .put("start", block.start).put("end", block.end).put("quote", block.source),
+            .put("start", block.start.toLong()).put("end", block.end.toLong()).put("quote", block.source),
         "text" to text, "to" to to,
     )
+    /** Merged with what changed since [revision]. */
+    fun editNote(node: String, revision: Long, markdown: String) =
+        command("edit_note", "node" to node, "base_revision" to revision, "markdown" to markdown)
     fun replyComment(node: String, comment: String, text: String) =
         command("reply_comment", "node" to node, "comment" to comment, "text" to text)
     fun resolveComment(node: String, comment: String) =

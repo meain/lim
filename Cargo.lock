@@ -4845,6 +4845,7 @@ name = "lim-ffi"
 version = "0.1.0"
 dependencies = [
  "lim-client",
+ "lim-core",
  "lim-proto",
  "serde",
  "serde_json",

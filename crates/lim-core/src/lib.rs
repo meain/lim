@@ -1,5 +1,7 @@
 //! The reducer the server and every client share. No IO, no clock, no randomness.
 
+pub mod units;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

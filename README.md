@@ -88,7 +88,8 @@ make stop
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |
-| `c` | comment on a paragraph or line |
+| `c` | comment on a paragraph, list item or line |
+| `t`, or click its box | in a note: tick or untick a step |
 | `Space c a` / `n` / `e` | start an agent, new note, new terminal |
 | `Space k`, then `r` `g` `p` `t` `i` | mark the row red, green, purple, teal, pink |
 | `Space k e` / `x` | mark with an emoji, clear the mark |
@@ -180,6 +181,8 @@ $server pair
 From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 A terminal shows its screen with a command line and the keys a phone lacks.
+
+In a note, tap a checkbox to tick it and a paragraph to comment on it.
 
 In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 

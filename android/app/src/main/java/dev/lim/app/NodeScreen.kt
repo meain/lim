@@ -39,12 +39,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import uniffi.lim_ffi.NoteUnit
+import uniffi.lim_ffi.UnitKind
+import uniffi.lim_ffi.noteUnits
+import uniffi.lim_ffi.placeComment
+import uniffi.lim_ffi.tickUnit
 
 @Composable
 fun ColumnScope.NodeScreen(store: Store, id: String) {
@@ -115,20 +121,23 @@ private fun Note(store: Store, node: Node, detail: Detail) {
         }
         return
     }
-    val parsed = remember(markdown) { blocks(markdown) }
+    val revision = note.getLong("revision")
+    val units = remember(markdown) { noteUnits(markdown) }
     val comments = detail.json.optJSONArray("comments").objects().filter { !it.optBoolean("resolved") }
     var picked by rememberSaveable(markdown) { mutableIntStateOf(-1) }
-    // A comment goes under the first block that holds its quote.
     val placed = comments.groupBy { c ->
-        val quote = c.getJSONObject("anchor").optString("quote")
-        parsed.indexOfFirst { quote.isNotEmpty() && (quote in it.source || it.source in quote) }
+        val anchor = c.getJSONObject("anchor")
+        placeComment(markdown, anchor.optString("quote"), anchor.optLong("start").toULong())?.toInt() ?: -1
     }
-    parsed.forEachIndexed { i, block ->
-        BlockView(block, Modifier.fillMaxWidth().background(if (picked == i) p.sel else p.surface).clickable { picked = if (picked == i) -1 else i })
-        placed[i]?.forEach { Comment(store, node.id, it) }
-        if (picked == i) {
-            NewComment(store, node, note.getLong("revision"), block) { picked = -1 }
+    units.forEachIndexed { i, unit ->
+        UnitView(
+            unit,
+            Modifier.fillMaxWidth().background(if (picked == i) p.sel else p.surface).clickable { picked = if (picked == i) -1 else i },
+        ) {
+            tickUnit(markdown, unit.start)?.let { store.send(Commands.editNote(node.id, revision, it)) }
         }
+        placed[i]?.forEach { Comment(store, node.id, it) }
+        if (picked == i) NewComment(store, node, revision, unit) { picked = -1 }
     }
     placed[-1]?.let { lost ->
         Dim("On text that has since changed")
@@ -136,8 +145,29 @@ private fun Note(store: Store, node: Node, detail: Detail) {
     }
 }
 
+/** One unit of a note. [tick] turns its checkbox over. */
 @Composable
-private fun NewComment(store: Store, node: Node, revision: Long, block: Block, close: () -> Unit) {
+private fun UnitView(unit: NoteUnit, modifier: Modifier, tick: () -> Unit) {
+    val source = unit.source.trimIndent()
+    val done = unit.done
+    Row(modifier.padding(start = (unit.depth.toInt() * 16).dp), verticalAlignment = Alignment.Top) {
+        if (done != null) Checkbox(done, { tick() }, Modifier.size(32.dp))
+        Column(Modifier.weight(1f).padding(top = if (done != null) 4.dp else 0.dp)) {
+            when {
+                done != null -> blocks(source.replaceFirst(BOX, "")).forEach { BlockView(it) }
+                unit.kind is UnitKind.Table -> Text(source, Modifier.horizontalScroll(rememberScrollState()), style = Code, softWrap = false)
+                unit.kind is UnitKind.Code -> BlockView(Block(BlockKind.Code, source, source, 0, 0))
+                else -> blocks(source).forEach { BlockView(it) }
+            }
+        }
+    }
+}
+
+/** What a checkbox stands for: the list marker and the brackets. */
+private val BOX = Regex("""^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]]\s*""")
+
+@Composable
+private fun NewComment(store: Store, node: Node, revision: Long, block: NoteUnit, close: () -> Unit) {
     val agents = store.rows.map { it.node }.filter { it.type == "agent" }
     // The likely reader: an agent under the note, else one beside it.
     var to by rememberSaveable {

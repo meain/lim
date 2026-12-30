@@ -115,6 +115,7 @@ actions! {
     Browser "browser" ["b"] [Page] "Open in the browser";
 
     EditNote "edit" ["e", "i"] [Note] "Edit markdown";
+    Tick "tick" ["t"] [Note] "Tick or untick";
     Comment "comment" ["c"] [Note, Review] "Comment";
     Reply "reply" ["r"] [Note, Review] "Reply to comment";
     Resolve "resolve" ["v"] [Note, Review] "Resolve comment";

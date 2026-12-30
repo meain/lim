@@ -6,13 +6,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use lim_core::Replica;
+use lim_core::units;
 use lim_proto::*;
 
 pub mod diff;
 pub mod jobs;
 
-use crate::blocks;
 use crate::keys::{Act, Ctx, Keymap, Match};
+use crate::margin::Margin;
 use crate::overlay::{AgentFlow, Choice as Item_, Kind, Overlay};
 use diff::{At, Doc, Row, Shape};
 
@@ -132,10 +133,8 @@ impl Default for ColState {
 /// Where the comment being typed goes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Writing {
-    Block {
-        node: NodeId,
-        block: usize,
-    },
+    /// On a unit of a note, found by its text as the note changes.
+    Block { node: NodeId, anchor: Anchor },
     Line {
         node: NodeId,
         /// The line the field is shown under.
@@ -975,12 +974,8 @@ impl ViewState {
         let mut open = content.comments().iter().filter(|c| !c.resolved);
         match self.ctx(replica) {
             Ctx::Note => {
-                let range = blocks::body(&content.note()?.markdown)
-                    .get(st.cursor)?
-                    .clone();
-                open.find(
-                    |c| matches!(c.anchor, Anchor::Text { start, .. } if range.contains(&start)),
-                )
+                let margin = Margin::new(replica, &col.node)?;
+                margin.comments(st.cursor).first().copied()
             }
             Ctx::Review if self.shown_tab(replica, col) != 1 => {
                 let doc = self.doc(replica, col);
@@ -1171,9 +1166,7 @@ impl ViewState {
         let scroll = vec![Effect::Scroll(if down { 60. } else { -60. })];
         match column_kind(replica, &col) {
             ColumnKind::Note => {
-                let len = replica
-                    .note(&col.node)
-                    .map_or(0, |n| blocks::body(&n.markdown).len());
+                let len = Margin::new(replica, &col.node).map_or(0, |m| m.stops());
                 let st = self.state_mut(&col);
                 st.cursor = step(st.cursor, len);
                 Vec::new()
@@ -1774,6 +1767,16 @@ impl ViewState {
                 self.editing = Some((col.node, note.revision));
                 return vec![Effect::StartEdit(note.markdown.clone())];
             }
+            Tick => {
+                let Some(col) = col else { return none };
+                let margin = Margin::new(replica, &col.node);
+                let cursor = self.state(&col).cursor;
+                let task = margin.and_then(|m| m.units.get(cursor)?.task);
+                return match task {
+                    Some(task) => Self::tick(replica, &col.node, task),
+                    None => Self::toast("No checkbox here"),
+                };
+            }
             Comment => return self.start_comment(replica),
             Reply => {
                 let Some(c) = self.comment_at_cursor(replica) else {
@@ -1873,15 +1876,21 @@ impl ViewState {
         let st = self.state(&col);
         match column_kind(replica, &col) {
             ColumnKind::Note => {
-                let blocks = replica
-                    .note(&col.node)
-                    .map_or(0, |n| blocks::body(&n.markdown).len());
-                if st.cursor >= blocks {
-                    return Self::toast("Nothing to comment on yet: press e to write");
-                }
+                let note = replica.note(&col.node);
+                let margin = Margin::new(replica, &col.node);
+                let unit = margin.as_ref().and_then(|m| m.units.get(st.cursor));
+                let (Some(note), Some(unit)) = (note, unit) else {
+                    return Self::toast("Nothing to comment on here: press e to write");
+                };
+                let anchor = Anchor::Text {
+                    revision: note.revision,
+                    start: unit.range.start,
+                    end: unit.range.end,
+                    quote: note.markdown[unit.range.clone()].into(),
+                };
                 self.writing = Some(Writing::Block {
                     node: col.node,
-                    block: st.cursor,
+                    anchor,
                 });
             }
             ColumnKind::Review => {
@@ -1981,13 +1990,7 @@ impl ViewState {
             return Vec::new();
         }
         match writing {
-            Writing::Block { node, block } => {
-                let Some(note) = replica.note(&node) else {
-                    return Vec::new();
-                };
-                let Some(range) = blocks::body(&note.markdown).get(block).cloned() else {
-                    return Vec::new();
-                };
+            Writing::Block { node, anchor } => {
                 let to = Self::comment_target(replica, &node);
                 let said = match &to {
                     Some(a) => format!("Sent to {}", Self::title_of(replica, Some(a))),
@@ -1995,12 +1998,7 @@ impl ViewState {
                 };
                 vec![
                     send(Command::AddComment {
-                        anchor: Anchor::Text {
-                            revision: note.revision,
-                            start: range.start,
-                            end: range.end,
-                            quote: note.markdown[range].into(),
-                        },
+                        anchor,
                         node,
                         text: text.into(),
                         to,
@@ -2074,6 +2072,18 @@ impl ViewState {
                 node,
                 text: text.into(),
             },
+        })]
+    }
+
+    /// Turns the checkbox `task` of a note over.
+    pub fn tick(replica: &Replica, node: &NodeId, task: units::Task) -> Vec<Effect> {
+        let Some(note) = replica.note(node) else {
+            return Vec::new();
+        };
+        vec![send(Command::EditNote {
+            node: node.clone(),
+            base_revision: note.revision,
+            markdown: units::tick(&note.markdown, task),
         })]
     }
 

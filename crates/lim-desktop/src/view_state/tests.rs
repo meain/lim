@@ -356,14 +356,12 @@ fn palette_runs_an_action() {
 fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
     let mut s = Sim::new();
     s.view.act = Some(1);
-    s.press("j c");
-    assert_eq!(
-        s.view.writing,
-        Some(Writing::Block {
-            node: "plan".into(),
-            block: 1
-        })
-    );
+    s.press("j j c");
+    let Some(Writing::Block { node, anchor }) = &s.view.writing else {
+        panic!("{:?}", s.view.writing);
+    };
+    assert_eq!(*node, "plan".into());
+    assert!(anchor.quote().starts_with("Each workspace"), "{anchor:?}");
     let effects = s.view.add_comment("shorter window?", false, &s.replica);
     s.run(effects);
     let comments = s.replica.content(&"plan".into()).unwrap().comments();
@@ -372,6 +370,31 @@ fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
     s.press("v");
     let comments = s.replica.content(&"plan".into()).unwrap().comments();
     assert!(comments.iter().any(|c| c.resolved));
+}
+
+#[test]
+fn a_step_is_ticked_and_a_comment_on_lost_text_stays_reachable() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.press("t");
+    assert_eq!(s.replica.note(&"plan".into()).unwrap().revision, 1);
+    s.press("j j j j j j j t");
+    let note = s.replica.note(&"plan".into()).unwrap();
+    assert!(note.markdown.contains("- [x] check the bucket"));
+    assert!(note.markdown.contains("- [ ] test bursts"));
+    // The text of the comment goes: it is the last stop.
+    let markdown = note.markdown.replace("**20 invites an hour**", "a few");
+    s.run(vec![Effect::Send {
+        command: Box::new(Command::EditNote {
+            node: "plan".into(),
+            base_revision: 2,
+            markdown,
+        }),
+        open: false,
+    }]);
+    s.press("j j j j j v");
+    let comments = s.replica.content(&"plan".into()).unwrap().comments();
+    assert!(comments.iter().all(|c| c.resolved));
 }
 
 #[test]

@@ -10,6 +10,7 @@ use lim_proto::{AgentStatus, AskKind, MarkColor, NodeId, NodeKind, TerminalStatu
 
 use super::{App, icon, replica};
 use crate::keys::Act;
+use crate::margin::Margin;
 use crate::view_state::{Col, ColumnKind, EMOJI, Effect, View, column_kind};
 
 /// What a menu is about.
@@ -262,8 +263,18 @@ impl App {
                 vec![place, content, manage]
             }
             Target::Block(col, block) => {
+                let margin = Margin::new(replica, &col.node);
+                let commented = margin.is_some_and(|m| !m.comments(*block).is_empty());
+                let thread = if commented {
+                    vec![
+                        entry(Act::Reply, "Reply", IconName::Reply),
+                        entry(Act::Resolve, "Resolve", IconName::Check),
+                    ]
+                } else {
+                    Vec::new()
+                };
                 let Some(source) = self.block_source(col, *block) else {
-                    return Vec::new();
+                    return vec![thread];
                 };
                 let copy = Entry {
                     run: Run::Copy(source),
@@ -276,6 +287,7 @@ impl App {
                         entry(Act::Comment, "Comment", IconName::MessageSquare),
                         entry(Act::EditNote, "Edit markdown", IconName::SquarePen),
                     ],
+                    thread,
                 ]
             }
             Target::Line(col, line) => {
@@ -298,9 +310,8 @@ impl App {
     }
 
     fn block_source(&self, col: &Col, block: usize) -> Option<String> {
-        let markdown = &replica!(self).note(&col.node)?.markdown;
-        let range = crate::blocks::body(markdown).get(block)?.clone();
-        Some(markdown[range].to_owned())
+        let margin = Margin::new(replica!(self), &col.node)?;
+        margin.source(block).map(str::to_owned)
     }
 
     fn run_entry(&mut self, target: Target, run: Run, window: &mut Window, cx: &mut Context<Self>) {

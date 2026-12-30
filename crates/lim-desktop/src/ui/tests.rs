@@ -664,6 +664,18 @@ fn the_more_button_of_a_row_toggles_its_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_checkbox_is_ticked_with_the_mouse(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    let row = cx.debug_bounds("para-7").unwrap();
+    cx.simulate_click(row.origin + point(px(16.), px(11.)), Modifiers::default());
+    view.read_with(cx, |app, _| {
+        let note = app.backend.replica().unwrap().note(&"plan".into()).unwrap();
+        assert!(note.markdown.contains("- [x] check"), "{}", note.markdown);
+        assert_eq!(note.revision, 2);
+    });
+}
+
+#[gpui_kit::test]
 fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     right_click(cx, "para-1");
@@ -672,7 +684,7 @@ fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
         assert_eq!(app.view.act, Some(1));
         assert!(matches!(
             app.view.writing,
-            Some(crate::view_state::Writing::Block { block: 1, .. })
+            Some(crate::view_state::Writing::Block { .. })
         ));
     });
     keys(cx, "escape");
