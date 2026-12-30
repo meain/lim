@@ -998,7 +998,7 @@ fn stop_job(
     shared: &Arc<Shared>,
     job: &JobId,
 ) -> Result<(), agent_client_protocol::Error> {
-    let state = shared.lock();
+    let mut state = shared.lock();
     if let Some((session, lane)) = state.lanes.iter().find(|(_, l)| l.job.id == *job) {
         if lane.job.running() {
             let session = acp::SessionId::new(session.clone());
@@ -1014,7 +1014,13 @@ fn stop_job(
     let Some((key, output)) = command else {
         return Ok(());
     };
+    // Its exit can be reported before the kill has returned.
+    let State { mapper, lanes, .. } = &mut *state;
+    for mapper in std::iter::once(mapper).chain(lanes.values_mut().map(|l| &mut l.mapper)) {
+        mapper.stopping(&key, true);
+    }
     let (group, shared) = (state.group, shared.clone());
+    drop(state);
     // Waits for the processes to go, so not here.
     tokio::task::spawn_blocking(move || {
         let stopped = output.is_some_and(|path| process::stop_writers(&path, group));
@@ -1024,6 +1030,8 @@ fn stop_job(
         for mapper in std::iter::once(mapper).chain(lanes.values_mut().map(|l| &mut l.mapper)) {
             if stopped {
                 events.extend(mapper.finish(&key, JobState::Stopped));
+            } else {
+                mapper.stopping(&key, false);
             }
         }
         if !stopped {

@@ -53,6 +53,8 @@ struct Command {
     job: Job,
     /// The file it writes to.
     output: Option<PathBuf>,
+    /// It is being stopped, so however it ends, it was stopped.
+    stopping: bool,
 }
 
 fn now() -> Timestamp {
@@ -138,11 +140,22 @@ impl Mapper {
         out
     }
 
+    /// Says that a command is being stopped, or that it could not be.
+    pub(super) fn stopping(&mut self, key: &str, stopping: bool) {
+        if let Some(command) = self.commands.get_mut(key) {
+            command.stopping = stopping;
+        }
+    }
+
     /// Records how a background command ended. Only the first end counts.
     pub(super) fn finish(&mut self, key: &str, state: JobState) -> Vec<HarnessEvent> {
         match self.commands.get_mut(key) {
             Some(command) if command.job.running() => {
-                command.job.state = state;
+                command.job.state = if command.stopping {
+                    JobState::Stopped
+                } else {
+                    state
+                };
                 command.job.ended_at = Some(now());
                 vec![HarnessEvent::Job(command.job.clone())]
             }
@@ -194,8 +207,14 @@ impl Mapper {
         };
         let output = output_file(meta, &tool.output);
         out.push(HarnessEvent::Job(job.clone()));
-        self.commands
-            .insert(key.to_owned(), Command { job, output });
+        self.commands.insert(
+            key.to_owned(),
+            Command {
+                job,
+                output,
+                stopping: false,
+            },
+        );
     }
 
     fn item(&mut self, body: ItemBody) -> Item {

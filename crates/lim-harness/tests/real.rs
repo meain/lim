@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use lim_harness::acp::{AcpConfig, AcpHarness, Direction};
 use lim_harness::{Harness, HarnessEvent, McpServer, Session, SessionSpec, Sink};
-use lim_proto::{Answer, AskKind, Capabilities, ItemBody};
+use lim_proto::{Answer, AskKind, Capabilities, ItemBody, Job, JobKind, JobState, put_job};
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -27,6 +27,7 @@ struct Run {
     session: Option<Box<dyn Session>>,
     events: mpsc::Receiver<HarnessEvent>,
     id: String,
+    jobs: Vec<Job>,
 }
 
 impl Run {
@@ -106,6 +107,45 @@ impl Run {
                     return;
                 }
                 HarnessEvent::Exited { error } => panic!("exited: {error:?}"),
+                HarnessEvent::Job(job) => {
+                    println!("  {job:?}");
+                    put_job(&mut self.jobs, job);
+                }
+                other => println!("  {other:?}"),
+            }
+        }
+    }
+
+    /// A subagent and a background command, then the command stopped.
+    fn jobs(&mut self) {
+        self.turn(
+            "jobs",
+            "Do both of these. Run `sleep 300` with your shell tool in the background \
+             (run_in_background). Then use your agent tool to start one subagent that \
+             runs `echo child` and reports the output. Then say done, leaving the \
+             background command running.",
+            false,
+        );
+        let subagent = self.jobs.iter().find(|j| j.kind == JobKind::Subagent);
+        assert!(subagent.is_some_and(|j| !j.running()), "{:?}", self.jobs);
+        let command = self
+            .jobs
+            .iter()
+            .find(|j| j.kind == JobKind::Command && j.running())
+            .expect("a running command")
+            .id
+            .clone();
+        let session = self.session.as_mut().unwrap();
+        session.stop_job(&command).expect("stops");
+        loop {
+            match self.next() {
+                HarnessEvent::Job(job) => {
+                    println!("  {job:?}");
+                    if job.id == command && !job.running() {
+                        assert_eq!(job.state, JobState::Stopped);
+                        return;
+                    }
+                }
                 other => println!("  {other:?}"),
             }
         }
@@ -157,6 +197,7 @@ fn real() {
         session: None,
         events: mpsc::channel().1,
         id: String::new(),
+        jobs: Vec::new(),
     };
     let capabilities = run.start();
     println!("session {}", run.id);
@@ -214,6 +255,7 @@ fn real() {
                     }
                 }
             }
+            "jobs" => run.jobs(),
             "cancel" => run.turn(step, "Count from 1 to 300, one number per line.", true),
             "resume" => {
                 println!("=== resume");
