@@ -83,13 +83,6 @@ menu 1 interrupt
 run 'wait 1000'
 check "stop" "$(sql 'Add limiter' kind.status.state)" idle
 
-run 'click id:row-0' 'wait 600'
-menu 2 toggle_done
-check "toggle task done" "$(sql 'Ship invite rate limiting' kind.done)" 1
-shot task-done
-$d tap id:close-2
-run 'wait 300'
-
 menu 1 archive
 check "archive" "$(sql 'Add limiter' archived)" 1
 

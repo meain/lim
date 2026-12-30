@@ -20,7 +20,7 @@ The diagram shows the desktop layout. The phone has its own screens.
 
 | Term | Meaning |
 |---|---|
-| **Node** | Anything in the tree: note, task, agent, file, artifact or widget |
+| **Node** | Anything in the tree: note, agent, file, artifact or widget |
 | **Tree** | All nodes, nested. Both the data and the view of it |
 | **Sidebar** | The left side: the inbox above the tree |
 | **Inbox** | The place that lists what needs you |

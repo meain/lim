@@ -361,13 +361,6 @@ impl Replica {
                     n.archived = *archived;
                 }
             }
-            Event::TaskChecked { node, done } => {
-                if let Some(NodeKind::Task { done: d }) =
-                    self.nodes.get_mut(node).map(|n| &mut n.kind)
-                {
-                    *d = *done;
-                }
-            }
             Event::WidgetUpdated { node, widget } => {
                 if let Some(NodeKind::Widget(w)) = self.nodes.get_mut(node).map(|n| &mut n.kind) {
                     *w = widget.clone();

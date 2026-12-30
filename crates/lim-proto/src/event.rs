@@ -67,10 +67,6 @@ pub enum Event {
         node: NodeId,
         archived: bool,
     },
-    TaskChecked {
-        node: NodeId,
-        done: bool,
-    },
     WidgetUpdated {
         node: NodeId,
         widget: Widget,

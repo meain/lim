@@ -6,7 +6,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 
 ## Product
 
-- A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget, terminal. Nests freely.
+- A typed-node tree: note, agent (leaf), file, artifact, widget, terminal. Nests freely.
 - A "needs you" inbox pinned above the tree.
 - A horizontal strip of columns. A column opens right of the focused one (from the tree, right of the one last focused); an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
 - Columns: agent chat, markdown note with margin comments that go to the agent, change review with comments on lines, rendered HTML page, terminal.
@@ -55,7 +55,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Agent names:** an unnamed agent is first called after its prompt, then takes the title the harness reports: Claude Code pushes it (`session_info_update`), OpenCode is asked with `session/list` after each turn. The server keeps the name it gave (`agents.auto_title`) and replaces it only while the node still has it, so a chosen name stays.
 - **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node". Comments are answered only through `reply_comment`: prompts carry the comment's id, and an agent may reply only to comments sent to it. Nothing is read out of its chat messages.
 - **Per-turn diffs:** snapshot the working directory at turn start and end into a Lim-owned bare git dir (its own `GIT_DIR` and index, respecting ignores), never touching the user's repo or jj state. ACP diff content is only a hint, since it misses shell edits. Agents sharing a directory are labelled as such.
-- **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, task note and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
+- **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, the note it hangs under and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
 - **Changes under review:** at the end of each turn the server records the diff from the last accept to the new snapshot (`ChangesChanged`), so reading it needs no model. Accept and send back name the snapshot the reader saw and fail if it moved on. Each file has a hash of its change; a viewed mark is stored on the server and lapses when the hash changes. Unchanged lines are read on demand (`File` frame), only for paths in the changes.
 - **Line comments:** anchored to path, side, line range and the quoted text; one whose text is gone is listed as outdated. A comment waits for the verdict. Asking now prompts the agent at once (queued if busy), tells it to answer without editing (an instruction, not enforced), and keeps the change up for review.
 
@@ -64,7 +64,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 Each ends in a usable app.
 
 0. Workspace split, protocol types, reducer, fake agent; desktop runs on a fixture replica.
-1. Server, storage, client: real tree, notes, tasks, quick notes, persistence.
+1. Server, storage, client: real tree, notes, quick notes, persistence.
 2. Claude Code, then OpenCode: chat, permissions, questions, inbox, resume, meters.
 3. Note editor, margin comments, turn snapshots, the three review tabs.
 4. MCP, agent-to-agent, widgets, dashboard, schedules.

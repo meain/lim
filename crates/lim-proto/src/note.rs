@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Actor, CommentId, NodeId, Timestamp};
 
-/// The current text of a note or task.
+/// The current text of a note.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct NoteDoc {
     /// Edits carry the revision they were made on.

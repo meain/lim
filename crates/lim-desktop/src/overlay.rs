@@ -23,7 +23,6 @@ pub enum Kind {
     Jump,
     Move(NodeId),
     Title {
-        task: bool,
         parent: Option<NodeId>,
     },
     Terminal {

@@ -1365,8 +1365,8 @@ impl App {
             _ if replica!(self).children(None).is_empty() => (
                 "Nothing here yet",
                 format!(
-                    "{} makes a task, {} starts an agent.",
-                    self.keymap.shown(Act::NewTask),
+                    "{} makes a note, {} starts an agent.",
+                    self.keymap.shown(Act::NewNote),
                     self.keymap.shown(Act::NewAgent)
                 ),
             ),
@@ -1459,8 +1459,6 @@ pub fn icon(name: IconName, color: Hsla) -> Icon {
 /// The icon for a node of the tree.
 pub fn kind_icon(kind: &NodeKind) -> IconName {
     match kind {
-        NodeKind::Task { done: true } => IconName::SquareCheck,
-        NodeKind::Task { done: false } => IconName::Square,
         NodeKind::Note => IconName::NotebookText,
         NodeKind::Agent(_) => IconName::Bot,
         kind if kind.is_page() => IconName::Globe,

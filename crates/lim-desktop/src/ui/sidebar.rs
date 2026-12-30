@@ -402,7 +402,6 @@ impl App {
                 };
                 let fold = n.id.clone();
                 let waiting = replica.ask_of(&n.id).is_some();
-                let done = matches!(n.kind, NodeKind::Task { done: true });
                 // Greyed with everything under what is archived.
                 let faded = replica.is_archived(&n.id);
                 let menu_on = matches!(
@@ -506,7 +505,6 @@ impl App {
                             .truncate()
                             .when(depth == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .when_some(color, |d, c| d.text_color(c))
-                            .when(done, |d| d.line_through().text_color(p.ink3))
                             .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
                             .child(n.title.clone()),
                     )

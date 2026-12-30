@@ -143,7 +143,7 @@ fn typing_does_not_navigate_and_ime_text_is_marked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_task_is_made_and_an_agent_started_from_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
-    keys(cx, "space h space c t");
+    keys(cx, "space h space c n");
     cx.simulate_input("Ship the thing");
     keys(cx, "enter");
     assert_eq!(cols(&view, cx).len(), 1);
@@ -157,13 +157,13 @@ fn a_task_is_made_and_an_agent_started_from_the_keyboard(cx: &mut TestAppContext
     view.read_with(cx, |app, _| {
         assert!(app.view.overlay.is_none());
         let replica = app.backend.replica().unwrap();
-        let task = replica
+        let note = replica
             .walk()
             .find(|(_, n)| n.title == "Ship the thing")
             .unwrap()
             .1;
-        assert!(matches!(task.kind, NodeKind::Task { .. }));
-        let agent = replica.node(&replica.children(Some(&task.id))[0]).unwrap();
+        assert_eq!(note.kind, NodeKind::Note);
+        let agent = replica.node(&replica.children(Some(&note.id))[0]).unwrap();
         assert_eq!(agent.agent().unwrap().cwd, "/tmp");
         assert_eq!(app.view.cols.len(), 2);
     });

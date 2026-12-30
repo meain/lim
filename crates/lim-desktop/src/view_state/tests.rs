@@ -212,7 +212,7 @@ fn create_rename_move_and_delete() {
     let mut s = Sim::new();
     s.view.act = None;
     s.view.put_cursor(&"flaky".into(), &s.replica);
-    s.press("space c t");
+    s.press("space c n");
     s.enter("");
     assert!(s.view.overlay.is_some(), "a title is required");
     s.enter("Write it down");
@@ -224,9 +224,6 @@ fn create_rename_move_and_delete() {
     assert_eq!(s.view.overlay.as_ref().unwrap().query, "Write it down");
     s.enter("Notes");
     assert_eq!(s.replica.node(&id).unwrap().title, "Notes");
-
-    s.press("t");
-    assert_eq!(s.node("Notes").kind, NodeKind::Task { done: true });
 
     s.press("space m");
     s.enter("research: event");
@@ -352,24 +349,6 @@ fn palette_runs_an_action() {
         Some(&Command::QuickNote {
             text: "Buy milk".into()
         })
-    );
-}
-
-#[test]
-fn a_quick_note_can_be_made_a_task() {
-    let mut s = Sim::new();
-    s.press("space q");
-    s.enter("Buy milk");
-    let id = s.node("Buy milk").id.clone();
-    s.view.show(id);
-    s.press("t");
-    assert_eq!(s.node("Buy milk").kind, NodeKind::Task { done: false });
-    assert_eq!(
-        s.replica
-            .walk()
-            .filter(|(_, n)| n.title == "Buy milk")
-            .count(),
-        1
     );
 }
 

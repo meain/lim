@@ -71,10 +71,6 @@ fun ColumnScope.NodeScreen(store: Store, id: String) {
 private fun ColumnScope.Plain(store: Store, node: Node, detail: Detail) {
     Scroll {
         when (node.type) {
-            "task" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(node.done, { store.send(Commands.taskDone(node.id, it)) })
-                Text(if (node.done) "Done" else "To do")
-            }
             "file" -> Text(node.kind.optString("path"), style = Code)
             "artifact" -> Dim(node.kind.optString("mime") + " · " + node.kind.optString("blob"))
         }

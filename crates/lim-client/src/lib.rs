@@ -439,7 +439,6 @@ impl Client {
             | Event::NodePinned { .. }
             | Event::NodeMarked { .. }
             | Event::NodeArchived { .. }
-            | Event::TaskChecked { .. }
             | Event::WidgetUpdated { .. }
             | Event::TerminalStatusChanged { .. }
             | Event::AgentStatusChanged { .. }

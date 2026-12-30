@@ -435,7 +435,7 @@ fn a_review_is_generated_cached_and_decided() {
         &server,
         None,
         "The task",
-        NewNode::Task {
+        NewNode::Note {
             markdown: "Make two files".into(),
         },
     );
@@ -739,7 +739,7 @@ fn agents_write_only_below_their_own_node() {
     let child = made(
         call(
             "add_node",
-            json!({"kind": "task", "title": "mine", "markdown": "m"}),
+            json!({"kind": "note", "title": "mine", "markdown": "m"}),
         )
         .unwrap(),
     );
@@ -757,7 +757,7 @@ fn agents_write_only_below_their_own_node() {
     assert!(server.replica().node(&grand).is_some());
     call(
         "edit_node",
-        json!({"node": child.as_str(), "done": true, "markdown": "m2", "base_revision": 1}),
+        json!({"node": child.as_str(), "markdown": "m2", "base_revision": 1}),
     )
     .unwrap();
     assert_eq!(detail(&server, &child).note.unwrap().markdown, "m2");

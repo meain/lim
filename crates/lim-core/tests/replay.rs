@@ -17,8 +17,7 @@ impl Rng {
 
 fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
     let kind = match kind {
-        0 => NodeKind::Note,
-        1 => NodeKind::Task { done: false },
+        0 | 1 => NodeKind::Note,
         2 => NodeKind::Widget(Widget::default()),
         4 => NodeKind::Terminal(TerminalInfo {
             cwd: "/tmp".into(),
@@ -91,10 +90,6 @@ fn event(rng: &mut Rng) -> Event {
         6 => Event::NodePinned {
             node: n,
             pinned: true,
-        },
-        7 => Event::TaskChecked {
-            node: n,
-            done: true,
         },
         8 => Event::AgentStatusChanged {
             node: n,

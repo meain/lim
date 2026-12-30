@@ -90,6 +90,21 @@ impl Store {
              UPDATE comments SET json = json_set(json, '$.sent', json('true'))
                  WHERE delivered = 1 AND json_extract(json, '$.sent') IS NOT 1;",
         )?;
+        // Tasks are notes now; a ticked one keeps that as its mark. Events are
+        // rewritten too, since a client catching up is sent them again.
+        db.execute_batch(
+            "BEGIN;
+             UPDATE nodes SET json = json_set(json, '$.mark',
+                     json_set(coalesce(json_extract(json, '$.mark'), '{}'), '$.emoji', '\u{2705}'))
+                 WHERE json_extract(json, '$.kind.type') = 'task'
+                 AND json_extract(json, '$.kind.done') AND json_extract(json, '$.mark.emoji') IS NULL;
+             UPDATE nodes SET json = json_set(json_remove(json, '$.kind.done'), '$.kind.type', 'note')
+                 WHERE json_extract(json, '$.kind.type') = 'task';
+             UPDATE events SET payload =
+                     json_set(json_remove(payload, '$.node.kind.done'), '$.node.kind.type', 'note')
+                 WHERE node IS NULL AND json_extract(payload, '$.node.kind.type') = 'task';
+             COMMIT;",
+        )?;
         let titled: bool = db.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info('agents') WHERE name = 'auto_title'",
             [],
@@ -573,7 +588,6 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
         | Event::NodePinned { node, .. }
         | Event::NodeMarked { node, .. }
         | Event::NodeArchived { node, .. }
-        | Event::TaskChecked { node, .. }
         | Event::WidgetUpdated { node, .. }
         | Event::TerminalStatusChanged { node, .. }
         | Event::AgentStatusChanged { node, .. }

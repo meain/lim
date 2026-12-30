@@ -1,4 +1,4 @@
-//! A note or task: rendered markdown with margin comments, or its source in the
+//! A note: rendered markdown with margin comments, or its source in the
 //! editor. Files and artifacts are shown here too, read only.
 
 use gpui_kit::base::TestSupportExt as _;

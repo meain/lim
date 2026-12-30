@@ -271,15 +271,15 @@ pub fn seed(server: &Server) -> Result<(), lim_proto::Error> {
             Actor::User,
         )
     };
-    let task = add(
+    let ship = add(
         None,
         "Ship invite rate limiting",
-        NewNode::Task {
+        NewNode::Note {
             markdown: "Limit how fast a workspace can send invites.".into(),
         },
     )?;
     add(
-        task.clone(),
+        ship.clone(),
         "Plan",
         NewNode::Note {
             markdown: "# Invite rate limiting\n\nEach workspace gets **20 invites an hour**."
@@ -287,7 +287,7 @@ pub fn seed(server: &Server) -> Result<(), lim_proto::Error> {
         },
     )?;
     add(
-        task,
+        ship,
         "Add limiter",
         NewNode::Agent(StartAgent {
             harness: "fake".into(),

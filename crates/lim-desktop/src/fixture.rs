@@ -71,7 +71,7 @@ const CHATS: [(&str, [&str; 4]); 7] = [
             "Compare event stores for one server and one user.",
             "SQLite in WAL mode is enough for this load and needs no extra process.",
             "Read 6 notes in this branch",
-            "I added a task, **Try SQLite**, under this note.",
+            "I added a note, **Try SQLite**, under this note.",
         ],
     ),
     (
@@ -245,7 +245,6 @@ impl Fixture {
             Command::SetArchived { node, archived } => {
                 vec![Event::NodeArchived { node, archived }]
             }
-            Command::SetTaskDone { node, done } => vec![Event::TaskChecked { node, done }],
             Command::EditNote {
                 node,
                 base_revision,
@@ -418,10 +417,6 @@ impl Fixture {
             NewNode::Note { markdown: m } => {
                 markdown = Some(m);
                 NodeKind::Note
-            }
-            NewNode::Task { markdown: m } => {
-                markdown = Some(m);
-                NodeKind::Task { done: false }
             }
             NewNode::File { path } => NodeKind::File { path },
             NewNode::Widget(w) => NodeKind::Widget(w),
@@ -691,22 +686,21 @@ fn filler(i: usize) -> ItemBody {
 fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
     use AgentStatus::{Idle, Running, Waiting};
     enum K {
-        Task,
         Note,
         File,
         Agent(AgentStatus, i64),
     }
-    use K::{Agent, File, Note, Task};
+    use K::{Agent, File, Note};
     let failed = AgentStatus::Failed {
         error: "the test still fails".into(),
     };
     let rows = [
-        (0, "ship", "Ship invite rate limiting", Task),
+        (0, "ship", "Ship invite rate limiting", Note),
         (1, "plan", "Plan", Note),
         (1, "a1", "Add limiter", Agent(Waiting, 4)),
         (1, "a2", "Write burst tests", Agent(Running, 9)),
         (1, "lim", "limiter.go", File),
-        (0, "flaky", "Fix flaky sync test", Task),
+        (0, "flaky", "Fix flaky sync test", Note),
         (1, "a3", "Find the race", Agent(Waiting, 12)),
         (
             1,
@@ -716,9 +710,9 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
         ),
         (0, "research", "Research: event storage", Note),
         (1, "a5", "Compare stores", Agent(Idle, 120)),
-        (1, "sqlite", "Try SQLite", Task),
+        (1, "sqlite", "Try SQLite", Note),
         (2, "a6", "Prototype", Agent(Running, 3)),
-        (0, "tel", "Upgrade telemetry SDK", Task),
+        (0, "tel", "Upgrade telemetry SDK", Note),
         (1, "a7", "Upgrade to v3", Agent(Waiting, 21)),
         (0, "home", "Home server", Note),
         (1, "a9", "Disk cleanup", Agent(Running, 30)),
@@ -731,7 +725,6 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
             let parent = parents.last().cloned();
             parents.push(id.clone());
             let (kind, age) = match kind {
-                Task => (NodeKind::Task { done: false }, 0),
                 Note => (NodeKind::Note, 0),
                 File => (
                     NodeKind::File {

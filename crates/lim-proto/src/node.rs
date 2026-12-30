@@ -81,10 +81,6 @@ impl MarkColor {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
     Note,
-    /// A note with a checkbox.
-    Task {
-        done: bool,
-    },
     /// A leaf.
     Agent(Box<AgentInfo>),
     File {

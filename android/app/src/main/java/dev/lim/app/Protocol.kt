@@ -18,7 +18,7 @@ data class Node(
     val id: String,
     val parent: String?,
     val title: String,
-    /** note, task, agent, file, artifact, widget or terminal. */
+    /** note, agent, file, artifact, widget or terminal. */
     val type: String,
     val kind: JSONObject,
     val raw: String,
@@ -35,7 +35,6 @@ data class Node(
     val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
     val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
 
-    val done get() = kind.optBoolean("done")
     val status get() = kind.optJSONObject("status")?.optString("state")
 
     // JSONObject has no equality, so compare what it was read from.
@@ -274,7 +273,6 @@ object Commands {
         "text" to text, "to" to if (ask) node else null,
     )
     fun restartTerminal(node: String) = command("restart_terminal", "node" to node)
-    fun taskDone(node: String, done: Boolean) = command("set_task_done", "node" to node, "done" to done)
 
     fun comment(node: String, revision: Long, block: Block, text: String, to: String?) = command(
         "add_comment", "node" to node,

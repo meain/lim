@@ -210,9 +210,8 @@ private fun Pair(store: Store) {
 }
 
 /** Monochrome, one per node type. */
-fun icon(type: String, done: Boolean = false) = when (type) {
+fun icon(type: String) = when (type) {
     "note" -> "≡"
-    "task" -> if (done) "☑" else "☐"
     "agent" -> "◆"
     "file" -> "▤"
     "artifact" -> "◫"
@@ -323,10 +322,10 @@ private fun Home(store: Store) {
                     if (node.id in parents) Dim(if (node.id in store.collapsed) "▸" else "▾")
                 }
                 val mark = p.mark(node.markColor)
-                Text(node.markEmoji ?: icon(node.type, node.done), Modifier.width(22.dp), color = mark ?: p.ink3)
+                Text(node.markEmoji ?: icon(node.type), Modifier.width(22.dp), color = mark ?: p.ink3)
                 Text(
                     node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (node.done) p.ink3 else mark ?: Color.Unspecified,
+                    color = mark ?: Color.Unspecified,
                 )
                 if (node.type == "terminal") endedTag(node)?.let { Dim(it) }
                 else StatusDot(node.status, node.id in needed)
@@ -420,7 +419,7 @@ private fun NewTerminal(store: Store, close: () -> Unit) {
     var parent by rememberSaveable { mutableStateOf<String?>(null) }
     TopBar("New terminal", close)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Under(store, parent, { it == "note" || it == "task" || it == "agent" }) { parent = it }
+        Under(store, parent, { it == "note" || it == "agent" }) { parent = it }
         OutlinedTextField(
             command, { command = it }, Modifier.fillMaxWidth(), singleLine = true, textStyle = Code,
             label = { Text("Command (optional)") },

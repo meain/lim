@@ -45,10 +45,6 @@ pub enum Command {
         node: NodeId,
         archived: bool,
     },
-    SetTaskDone {
-        node: NodeId,
-        done: bool,
-    },
     /// Merged three ways if `base_revision` is no longer current.
     EditNote {
         node: NodeId,
@@ -143,9 +139,6 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NewNode {
     Note {
-        markdown: String,
-    },
-    Task {
         markdown: String,
     },
     Agent(StartAgent),

@@ -205,10 +205,7 @@ pub enum Place {
 
 /// Whether other nodes can be put in this one by hand.
 pub fn holds_nodes(node: &Node) -> bool {
-    matches!(
-        node.kind,
-        NodeKind::Note | NodeKind::Task { .. } | NodeKind::Agent(_)
-    )
+    matches!(node.kind, NodeKind::Note | NodeKind::Agent(_))
 }
 
 /// How many asks the inbox shows.
@@ -582,7 +579,7 @@ impl ViewState {
         effects
     }
 
-    /// Where a new node goes: under the focused agent, task or note, else
+    /// Where a new node goes: under the focused agent or note, else
     /// beside the focused leaf.
     fn new_parent(&self, replica: &Replica) -> Option<NodeId> {
         let id = self.focused_id(replica)?;
@@ -609,10 +606,9 @@ impl ViewState {
             .join(" / ")
     }
 
-    fn title_overlay(replica: &Replica, task: bool, parent: Option<NodeId>) -> Overlay {
-        let what = if task { "task" } else { "note" };
-        let title = format!("New {what} in {}", Self::title_of(replica, parent.as_ref()));
-        Overlay::new(Kind::Title { task, parent }, title)
+    fn title_overlay(replica: &Replica, parent: Option<NodeId>) -> Overlay {
+        let title = format!("New note in {}", Self::title_of(replica, parent.as_ref()));
+        Overlay::new(Kind::Title { parent }, title)
             .hint("Enter creates it. Tab puts it at the top level.")
     }
 
@@ -899,7 +895,7 @@ impl ViewState {
         let path = replica.path(widget);
         let owner = path.iter().rev().find(|n| n.agent().is_some());
         owner.map(|n| n.id.clone()).or_else(|| {
-            // A widget under a task goes to the task's first agent.
+            // A widget under a note goes to the note's first agent.
             let parent = replica.node(widget)?.parent.as_ref();
             replica
                 .children(parent)
@@ -1183,7 +1179,7 @@ impl ViewState {
             .and_then(|p| replica.node(p))
             .is_none_or(holds_nodes);
         if !holds && parent != moved.parent {
-            return Self::toast("Only an agent, a note or a task can hold that");
+            return Self::toast("Only an agent or a note can hold that");
         }
         // The index counts the siblings without the node being moved.
         let siblings: Vec<_> = replica
@@ -1414,9 +1410,9 @@ impl ViewState {
             SiblingUp => return self.sibling(false, replica),
             SiblingDown => return self.sibling(true, replica),
 
-            NewTask | NewNote => {
+            NewNote => {
                 let parent = self.new_parent(replica);
-                return self.open_overlay(Self::title_overlay(replica, act == NewTask, parent));
+                return self.open_overlay(Self::title_overlay(replica, parent));
             }
             NewAgent => {
                 let flow = AgentFlow {
@@ -1561,17 +1557,6 @@ impl ViewState {
                 {
                     self.put_cursor(&id, replica);
                 }
-            }
-            ToggleDone => {
-                let Some(n) = node else { return none };
-                return match &n.kind {
-                    NodeKind::Task { done } => vec![send(Command::SetTaskDone {
-                        node: n.id.clone(),
-                        done: !done,
-                    })],
-                    NodeKind::Note => self.make_task(n, replica),
-                    _ => Self::toast("Only a task can be ticked"),
-                };
             }
             MarkRed | MarkGreen | MarkPurple | MarkTeal | MarkPink | MarkClear => {
                 let Some(n) = node else { return none };
@@ -1834,33 +1819,6 @@ impl ViewState {
         none
     }
 
-    /// A note becomes a task by being made again as one, since its kind is fixed.
-    fn make_task(&mut self, note: &Node, replica: &Replica) -> Vec<Effect> {
-        if !replica.children(Some(&note.id)).is_empty() {
-            return Self::toast("Only an empty note can become a task");
-        }
-        let Some(doc) = replica.note(&note.id) else {
-            return Self::toast("Open the note first, then make it a task");
-        };
-        let index = replica
-            .children(note.parent.as_ref())
-            .iter()
-            .position(|c| *c == note.id);
-        vec![
-            create(Command::AddNode {
-                parent: note.parent.clone(),
-                index,
-                title: note.title.clone(),
-                node: NewNode::Task {
-                    markdown: doc.markdown.clone(),
-                },
-            }),
-            send(Command::RemoveNode {
-                node: note.id.clone(),
-            }),
-        ]
-    }
-
     fn start_comment(&mut self, replica: &Replica) -> Vec<Effect> {
         let Some(col) = self.active().cloned() else {
             return Vec::new();
@@ -2091,7 +2049,7 @@ impl ViewState {
     pub fn overlay_to_top(&mut self, replica: &Replica) {
         let Some(o) = self.overlay.take() else { return };
         self.overlay = Some(match o.kind.clone() {
-            Kind::Title { task, .. } => Self::title_overlay(replica, task, None).query(o.query),
+            Kind::Title { .. } => Self::title_overlay(replica, None).query(o.query),
             Kind::Terminal { .. } => Self::terminal_overlay(replica, None).query(o.query),
             Kind::Harness(mut flow) => {
                 flow.parent = None;
@@ -2171,7 +2129,7 @@ impl ViewState {
                     index: None,
                 })]
             }
-            Kind::Title { task, parent } => {
+            Kind::Title { parent } => {
                 if let Some(p) = &parent {
                     self.closed.remove(p);
                 }
@@ -2180,11 +2138,7 @@ impl ViewState {
                     parent,
                     index: None,
                     title: text,
-                    node: if task {
-                        NewNode::Task { markdown }
-                    } else {
-                        NewNode::Note { markdown }
-                    },
+                    node: NewNode::Note { markdown },
                 })]
             }
             Kind::Terminal { parent } => {

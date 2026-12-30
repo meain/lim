@@ -9,16 +9,59 @@ use lim_proto::*;
 use lim_server::Server;
 
 #[test]
+fn stored_tasks_become_notes() {
+    let w = world();
+    let (server, _) = w.open(Vec::new());
+    let open = note(&server, None, "open");
+    let ticked = note(&server, None, "ticked");
+    server.shutdown();
+
+    let db = rusqlite::Connection::open(w.data().join("lim.db")).unwrap();
+    for (id, done) in [(&open, false), (&ticked, true)] {
+        db.execute(
+            "UPDATE nodes SET json = json_set(json, '$.kind.type', 'task',
+                 '$.kind.done', json(?)) WHERE id = ?",
+            [done.to_string().as_str(), id.as_str()],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "UPDATE events SET payload = json_set(payload, '$.node.kind.type', 'task',
+             '$.node.kind.done', json('false')) WHERE json_extract(payload, '$.type') = 'node_added'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let (server, _) = w.open(Vec::new());
+    let replica = server.replica();
+    for (id, emoji) in [(&open, None), (&ticked, Some("\u{2705}"))] {
+        let node = replica.node(id).unwrap();
+        assert_eq!(node.kind, NodeKind::Note);
+        assert_eq!(node.mark.emoji.as_deref(), emoji);
+    }
+    let db = rusqlite::Connection::open(w.data().join("lim.db")).unwrap();
+    let left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE payload LIKE '%\"task\"%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn the_tree_and_notes_survive_a_restart() {
     let w = world();
     let (server, _) = w.open(Vec::new());
     let a = note(&server, None, "a");
     let b = note(&server, None, "b");
-    let task = add(
+    let milk = add(
         &server,
         Some(&a),
         "",
-        NewNode::Task {
+        NewNode::Note {
             markdown: "# Buy milk\n\nmore".into(),
         },
     );
@@ -29,13 +72,6 @@ fn the_tree_and_notes_survive_a_restart() {
             node: b.clone(),
             parent: Some(a.clone()),
             index: Some(0),
-        },
-    );
-    run(
-        &server,
-        Command::SetTaskDone {
-            node: task.clone(),
-            done: true,
         },
     );
     run(
@@ -88,10 +124,10 @@ fn the_tree_and_notes_survive_a_restart() {
     );
     let replica = server.replica();
     assert_eq!(replica.children(None).len(), 2, "one Quick notes node");
-    assert_eq!(replica.node(&task).unwrap().title, "Buy milk");
+    assert_eq!(replica.node(&milk).unwrap().title, "Buy milk");
     assert_eq!(
         replica.children(Some(&a)),
-        [b.clone(), task.clone(), c.clone()]
+        [b.clone(), milk.clone(), c.clone()]
     );
     let before = replica.snapshot([]);
     server.shutdown();
@@ -105,7 +141,7 @@ fn the_tree_and_notes_survive_a_restart() {
 
     run(&server, Command::RemoveNode { node: a.clone() });
     assert!(server.replica().node(&c).is_none());
-    assert!(server.detail(&task).unwrap().is_none());
+    assert!(server.detail(&milk).unwrap().is_none());
     server.shutdown();
     let (server, _) = w.open(Vec::new());
     assert_eq!(server.replica().children(None).len(), 1);

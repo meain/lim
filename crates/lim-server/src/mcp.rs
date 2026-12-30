@@ -142,23 +142,23 @@ fn agent_tools() -> Value {
         ),
         tool_spec(
             "add_node",
-            "Add a note or task under your own node (or a node below it).",
+            "Add a note under your own node (or a node below it).",
             schema(
                 &["kind", "title"],
-                json!({"kind": {"enum": ["note", "task"]}, "title": text,
+                json!({"kind": {"enum": ["note"]}, "title": text,
                 "markdown": text, "parent": node})
             )
         ),
         tool_spec(
             "edit_node",
-            "Change a node below your own: title, markdown, or done for a task. \
+            "Change a node below your own: title or markdown. \
             color and emoji mark a row in the tree so that the user notices it; \
             these two also work on your own node. \
             Editing markdown needs the revision from read_node.",
             schema(
                 &["node"],
                 json!({"node": node, "title": text, "markdown": text,
-                "base_revision": {"type": "integer"}, "done": {"type": "boolean"},
+                "base_revision": {"type": "integer"},
                 "color": {"type": "string",
                 "enum": ["red", "green", "purple", "teal", "pink", "none"]},
                 "emoji": {"type": "string",
@@ -247,7 +247,6 @@ struct Args {
     title: Option<String>,
     markdown: Option<String>,
     base_revision: Option<u64>,
-    done: Option<bool>,
     color: Option<String>,
     emoji: Option<String>,
     blocks: Option<Vec<WidgetBlock>>,
@@ -335,7 +334,6 @@ fn call(
             let markdown = args.markdown.unwrap_or_default();
             let new = match need(args.kind, "kind")?.as_str() {
                 "note" => NewNode::Note { markdown },
-                "task" => NewNode::Task { markdown },
                 other => return Err(format!("cannot add a {other}")),
             };
             let title = need(args.title, "title")?;
@@ -346,8 +344,7 @@ fn call(
         "edit_node" => {
             let node = need(args.node, "node")?;
             let marking = args.color.is_some() || args.emoji.is_some();
-            let only_mark =
-                marking && args.title.is_none() && args.markdown.is_none() && args.done.is_none();
+            let only_mark = marking && args.title.is_none() && args.markdown.is_none();
             under(state, own, &node, only_mark)?;
             if marking {
                 let mut mark = commands::node(state, &node).map_err(fail)?.mark.clone();
@@ -377,18 +374,6 @@ fn call(
                 out.events.push(Event::NodeRenamed {
                     node: node.clone(),
                     title,
-                });
-            }
-            if let Some(done) = args.done {
-                if !matches!(
-                    state.replica.node(&node).map(|n| &n.kind),
-                    Some(NodeKind::Task { .. })
-                ) {
-                    return Err("that node is not a task".into());
-                }
-                out.events.push(Event::TaskChecked {
-                    node: node.clone(),
-                    done,
                 });
             }
             if let Some(markdown) = args.markdown {
@@ -455,7 +440,7 @@ fn call(
             under(state, own, &parent, true)?;
             if !matches!(
                 state.replica.node(&parent).map(|n| &n.kind),
-                Some(NodeKind::Note | NodeKind::Task { .. } | NodeKind::Agent(_))
+                Some(NodeKind::Note | NodeKind::Agent(_))
             ) {
                 return Err("that node cannot hold others".into());
             }
@@ -672,7 +657,6 @@ fn tree(state: &State, own: &NodeId) -> String {
     for (depth, node) in state.replica.live() {
         let kind = match &node.kind {
             NodeKind::Note => "note".into(),
-            NodeKind::Task { done } => format!("task{}", if *done { ", done" } else { "" }),
             NodeKind::Agent(a) => format!("agent, {:?}", a.status),
             NodeKind::File { path } => format!("file {path}"),
             NodeKind::Artifact { mime, .. } => format!("artifact {mime}"),

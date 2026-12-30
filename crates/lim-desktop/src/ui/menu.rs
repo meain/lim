@@ -64,7 +64,6 @@ fn entry(act: Act, label: &'static str, icon: IconName) -> Entry {
 
 fn new_entries() -> Vec<Entry> {
     vec![
-        entry(Act::NewTask, "New task", IconName::SquareCheck),
         entry(Act::NewNote, "New note", IconName::NotebookText),
         entry(Act::NewAgent, "Start an agent", IconName::Bot),
         entry(Act::NewTerminal, "New terminal", IconName::SquareTerminal),
@@ -154,15 +153,6 @@ impl App {
             Some(NodeKind::Terminal(t)) if t.status != TerminalStatus::Running => {
                 vec![entry(Act::Reload, "Start again", IconName::RefreshCw)]
             }
-            Some(NodeKind::Task { done }) => vec![
-                entry(
-                    Act::ToggleDone,
-                    if *done { "Mark not done" } else { "Mark done" },
-                    IconName::SquareCheck,
-                ),
-                entry(Act::NewNote, "Add note inside", IconName::Plus),
-                entry(Act::NewAgent, "Start agent on this task", IconName::Bot),
-            ],
             _ => Vec::new(),
         };
         match target {
@@ -250,15 +240,8 @@ impl App {
                             entry(Act::Expand, "Show tool details", IconName::ChevronsUpDown),
                         ]);
                     }
-                    (ColumnKind::Note, kind) => {
+                    (ColumnKind::Note, _) => {
                         content.push(entry(Act::EditNote, "Edit markdown", IconName::SquarePen));
-                        if matches!(kind, Some(NodeKind::Task { .. })) {
-                            content.push(entry(
-                                Act::ToggleDone,
-                                "Toggle task done",
-                                IconName::SquareCheck,
-                            ));
-                        }
                     }
                     (ColumnKind::Terminal, _) => content = own(&col.node),
                     (ColumnKind::Page, _) => content.extend([

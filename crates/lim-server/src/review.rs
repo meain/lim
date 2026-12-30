@@ -344,13 +344,9 @@ fn prompt(state: &State, node: &NodeId, files: &[FileDiff], items: &[Item]) -> S
          Never mention the diff, the repository state, tools, commands you lack, or \
          what you did or did not check.\n",
     );
-    // The task or note this work hangs under.
+    // The note this work hangs under.
     let path = state.replica.path(node);
-    let task = path
-        .iter()
-        .rev()
-        .skip(1)
-        .find(|n| matches!(n.kind, NodeKind::Task { .. } | NodeKind::Note));
+    let task = path.iter().rev().skip(1).find(|n| n.kind == NodeKind::Note);
     if let Some(task) = task {
         text.push_str(&format!("\n## Task: {}\n", task.title));
         if let Ok(Some(note)) = state.store.note(&task.id) {

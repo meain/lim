@@ -379,12 +379,6 @@ fn run(
             }
             out.events.push(Event::NodeArchived { node: id, archived });
         }
-        Command::SetTaskDone { node: id, done } => {
-            if !matches!(node(state, &id)?.kind, NodeKind::Task { .. }) {
-                return Err(invalid("that node is not a task"));
-            }
-            out.events.push(Event::TaskChecked { node: id, done });
-        }
         Command::EditNote {
             node: id,
             base_revision,
@@ -657,10 +651,6 @@ pub(crate) fn add_node(
             note = Some(markdown);
             NodeKind::Note
         }
-        NewNode::Task { markdown } => {
-            note = Some(markdown);
-            NodeKind::Task { done: false }
-        }
         NewNode::File { path } => {
             if title.is_empty() {
                 title = Path::new(&path)
@@ -887,10 +877,7 @@ pub(crate) fn edit_note(
     markdown: String,
     by: &Actor,
 ) -> Result<(), Error> {
-    if !matches!(
-        node(state, &id)?.kind,
-        NodeKind::Note | NodeKind::Task { .. }
-    ) {
+    if node(state, &id)?.kind != NodeKind::Note {
         return Err(invalid("that node has no note"));
     }
     let current = state.store.note(&id).map_err(internal)?;

@@ -37,7 +37,6 @@ macro_rules! actions {
 
 actions! {
     // In the order the leader menu and the palette list them.
-    NewTask "new_task" ["space c t"] [] "New task";
     NewNote "new_note" ["space c n"] [] "New note";
     NewAgent "new_agent" ["space c a"] [] "Start an agent";
     NewTerminal "new_terminal" ["space c e"] [] "New terminal";
@@ -55,7 +54,6 @@ actions! {
     Delete "delete" ["space backspace", "D"] [] "Delete";
     Archive "archive" ["space z", "A"] [] "Archive";
     Archived "archived" ["space Z"] [] "Show or hide archived";
-    ToggleDone "toggle_done" ["space x", "t"] [] "Toggle task done";
     Pin "pin" ["space p"] [] "Pin to dashboard";
     MarkRed "mark_red" ["space k r"] [] "Mark red";
     MarkGreen "mark_green" ["space k g"] [] "Mark green";
