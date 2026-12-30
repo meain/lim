@@ -4,7 +4,7 @@ An agent development environment: a server that owns your tree and runs coding a
 
 ## Install on a Mac
 
-For Apple Silicon and macOS 14 or later. Build the disk image with `make app` (it lands in `target/bundle/Lim.dmg`), or take it from a GitHub release, then drag Lim into Applications.
+For Apple Silicon and macOS 14 or later. Build the disk image with `make app` (it lands in `target/bundle/Lim.dmg`), or take it from a GitHub release (pushing a `v*` tag makes one), then drag Lim into Applications.
 
 The app is not signed with an Apple Developer ID, so macOS blocks the first launch. Open it once, then choose "Open Anyway" under System Settings → Privacy & Security. macOS may ask for access to your folders again after an update.
 
