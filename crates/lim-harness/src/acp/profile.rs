@@ -79,7 +79,8 @@ impl AcpConfig {
             subagents: true,
             questions: true,
             login_hint: "Claude Code is not logged in: run `claude` and use /login".into(),
-            install_hint: "install @agentclientprotocol/claude-agent-acp or set LIM_CLAUDE_ACP"
+            install_hint: "run `npm install -g @agentclientprotocol/claude-agent-acp`, then \
+                           `pkill lim-server` and reopen Lim"
                 .into(),
             login_is_fatal: true,
             title_from_list: false,
