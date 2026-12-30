@@ -120,7 +120,7 @@ impl App {
         let wide = self.view.wide.as_ref() == Some(&col);
         let meta = agent
             .filter(|_| self.view.details)
-            .map(|a| format!("{}  ·  {}", a.harness.label, a.cwd));
+            .map(|a| format!("{}  ·  {}", a.harness.label, base_name(&a.cwd)));
 
         let drag = DragColumn {
             col: col.clone(),
@@ -134,7 +134,8 @@ impl App {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            // A second line says what runs where.
+            .h(px(if meta.is_some() { 48. } else { 34. }))
             .px(px(24.))
             .font_weight(if on {
                 FontWeight::SEMIBOLD
@@ -143,18 +144,29 @@ impl App {
             })
             .text_color(if on { p.ink } else { p.ink2 })
             .children(glyph.map(|g| icon(g, p.ink3)))
-            .child(div().truncate().child(title))
-            .children(state)
-            .children(meta.map(|m| {
+            .child(
                 div()
-                    .ml_auto()
+                    .flex()
+                    .flex_col()
                     .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_size(px(12.))
-                    .text_color(p.ink3)
-                    .child(m)
-            }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().truncate().child(title))
+                            .children(state),
+                    )
+                    .children(meta.map(|m| {
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(p.ink3)
+                            .child(m)
+                    })),
+            )
             .child(self.column_tools(i, &col, on, cx))
             .on_mouse_down(MouseButton::Right, {
                 let col = col.clone();
@@ -443,4 +455,10 @@ pub(super) fn wanted_width(kind: ColumnKind) -> f32 {
 
 fn pick(n: usize) -> Option<Act> {
     Act::all().find(|a| a.number() == Some(n + 1))
+}
+
+/// The last folder of a path, or the path when it has none.
+fn base_name(path: &str) -> &str {
+    let name = std::path::Path::new(path).file_name();
+    name.and_then(|n| n.to_str()).unwrap_or(path)
 }
