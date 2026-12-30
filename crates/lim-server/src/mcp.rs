@@ -146,7 +146,7 @@ fn agent_tools() -> Value {
         ),
         tool_spec(
             "edit_node",
-            "Change a node below your own: title, markdown, or done for a task. \
+            "Change a node below your own: title, markdown, or done to mark it finished (false reopens it). \
             color and emoji mark a row in the tree so that the user notices it; \
             these two also work on your own node. \
             Editing markdown needs the revision from read_node.",
@@ -334,12 +334,6 @@ fn call(
                 });
             }
             if let Some(done) = args.done {
-                if !matches!(
-                    state.replica.node(&node).map(|n| &n.kind),
-                    Some(NodeKind::Task { .. })
-                ) {
-                    return Err("that node is not a task".into());
-                }
                 out.events.push(Event::TaskChecked {
                     node: node.clone(),
                     done,
@@ -425,6 +419,7 @@ fn call(
                     created_at: now(),
                     pinned: false,
                     archived: false,
+                    done: false,
                     mark: Default::default(),
                 },
                 index: None,
@@ -621,6 +616,10 @@ fn tree(state: &State, own: &NodeId) -> String {
             NodeKind::Artifact { mime, .. } => format!("artifact {mime}"),
             NodeKind::Widget(_) => "widget".into(),
             NodeKind::Terminal(t) => format!("terminal in {}, {:?}", t.cwd, t.status),
+        };
+        let kind = match node.done {
+            true => format!("{kind}, done"),
+            false => kind,
         };
         let you = if node.id == *own { " (you)" } else { "" };
         let color = node.mark.color.map(MarkColor::name);

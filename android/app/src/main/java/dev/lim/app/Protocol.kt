@@ -35,7 +35,8 @@ data class Node(
     val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
     val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
 
-    val done get() = kind.optBoolean("done")
+    /** A task says so in its kind, any other node on itself. */
+    val done get() = kind.optBoolean("done") || JSONObject(raw).optBoolean("done")
     val status get() = kind.optJSONObject("status")?.optString("state")
 
     // JSONObject has no equality, so compare what it was read from.
@@ -60,6 +61,15 @@ fun visible(rows: List<Row>, collapsed: Set<String>): List<Row> {
         if (it.depth > hidden) return@filter false
         hidden = if (it.node.id in collapsed) it.depth else Int.MAX_VALUE
         true
+    }
+}
+
+/** The done nodes and everything under them, which are greyed. */
+fun faded(rows: List<Row>): Set<String> {
+    var under = Int.MAX_VALUE
+    return rows.mapNotNullTo(HashSet()) {
+        if (it.depth <= under) under = if (it.node.done) it.depth else Int.MAX_VALUE
+        it.node.id.takeIf { _ -> under != Int.MAX_VALUE }
     }
 }
 

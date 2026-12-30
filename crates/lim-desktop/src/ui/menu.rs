@@ -131,6 +131,11 @@ impl App {
         let move_node = entry(Act::MoveNode, "Move to...", IconName::FolderInput);
         let archive = entry(Act::Archive, "Archive", IconName::Archive);
         let delete = entry(Act::Delete, "Delete", IconName::Trash);
+        let done = |id: &NodeId| {
+            let done = replica.node(id).is_some_and(|n| n.is_done());
+            let label = if done { "Reopen" } else { "Mark done" };
+            entry(Act::MarkDone, label, IconName::SquareCheck)
+        };
         // What only this kind of node can do.
         let own = |id: &NodeId| match replica.node(id).map(|n| &n.kind) {
             Some(NodeKind::Agent(agent)) => {
@@ -149,12 +154,7 @@ impl App {
             Some(NodeKind::Terminal(t)) if t.status != TerminalStatus::Running => {
                 vec![entry(Act::Reload, "Start again", IconName::RefreshCw)]
             }
-            Some(NodeKind::Task { done }) => vec![
-                entry(
-                    Act::ToggleDone,
-                    if *done { "Mark not done" } else { "Mark done" },
-                    IconName::SquareCheck,
-                ),
+            Some(NodeKind::Task { .. }) => vec![
                 entry(Act::NewNote, "Add note inside", IconName::Plus),
                 entry(Act::NewAgent, "Start agent on this task", IconName::Bot),
             ],
@@ -164,7 +164,7 @@ impl App {
             Target::Row(id) if replica.node(id).is_some() => vec![
                 vec![rename, move_node, pin(id)],
                 own(id),
-                vec![archive, delete],
+                vec![done(id), archive, delete],
             ],
             Target::Row(_) => Vec::new(),
             Target::Add(_) => vec![new_entries()],
@@ -217,7 +217,7 @@ impl App {
                 let main = col.view == View::Main;
                 if !more {
                     let node = if main {
-                        vec![rename, archive]
+                        vec![rename, done(&col.node), archive]
                     } else {
                         Vec::new()
                     };

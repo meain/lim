@@ -309,10 +309,11 @@ impl Replica {
                 }
             }
             Event::TaskChecked { node, done } => {
-                if let Some(NodeKind::Task { done: d }) =
-                    self.nodes.get_mut(node).map(|n| &mut n.kind)
-                {
-                    *d = *done;
+                if let Some(n) = self.nodes.get_mut(node) {
+                    match &mut n.kind {
+                        NodeKind::Task { done: d } => *d = *done,
+                        _ => n.done = *done,
+                    }
                 }
             }
             Event::WidgetUpdated { node, widget } => {

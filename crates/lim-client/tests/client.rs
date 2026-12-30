@@ -123,6 +123,7 @@ fn node(id: &str) -> Node {
         created_at: Timestamp(0),
         pinned: false,
         archived: false,
+        done: false,
         mark: Default::default(),
     }
 }

@@ -450,3 +450,41 @@ impl lim_harness::Session for Quiet {
         Ok(())
     }
 }
+
+#[test]
+fn any_node_can_be_done_and_reopened() {
+    let world = world();
+    let (server, _) = world.open(Vec::new());
+    let parent = note(&server, None, "Research");
+    let task = add(
+        &server,
+        Some(&parent),
+        "Try it",
+        NewNode::Task {
+            markdown: String::new(),
+        },
+    );
+    for node in [&parent, &task] {
+        for done in [true, false] {
+            run(
+                &server,
+                Command::SetTaskDone {
+                    node: node.clone(),
+                    done,
+                },
+            );
+            assert_eq!(server.replica().node(node).unwrap().is_done(), done);
+        }
+    }
+    run(
+        &server,
+        Command::SetTaskDone {
+            node: parent.clone(),
+            done: true,
+        },
+    );
+    drop(server);
+    let (server, _) = world.open(Vec::new());
+    assert!(server.replica().node(&parent).unwrap().is_done());
+    assert!(!server.replica().node(&task).unwrap().is_done());
+}

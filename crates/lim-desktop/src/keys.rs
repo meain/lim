@@ -53,6 +53,7 @@ actions! {
     Delete "delete" ["space backspace", "D"] [] "Delete";
     Archive "archive" ["space z", "A"] [] "Archive";
     Archived "archived" ["space Z"] [] "Archived items";
+    MarkDone "mark_done" ["space X", "C"] [] "Mark done or reopen";
     ToggleDone "toggle_done" ["space x", "t"] [] "Toggle task done";
     Pin "pin" ["space p"] [] "Pin to dashboard";
     MarkRed "mark_red" ["space k r"] [] "Mark red";

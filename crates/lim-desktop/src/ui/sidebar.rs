@@ -365,6 +365,8 @@ impl App {
                 let fold = n.id.clone();
                 let waiting = replica.ask_of(&n.id).is_some();
                 let done = matches!(n.kind, NodeKind::Task { done: true });
+                // Greyed with everything under what is done.
+                let faded = replica.path(&n.id).iter().any(|n| n.is_done());
                 let menu_on = matches!(
                     self.menu_target(),
                     Some(Target::Row(id) | Target::Add(id)) if *id == n.id
@@ -377,9 +379,17 @@ impl App {
                         .w(px(14.))
                         .text_center()
                         .text_size(px(12.))
+                        .when(faded, |d| d.opacity(0.4))
                         .child(emoji.clone())
                         .into_any_element(),
-                    None => icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)).into_any_element(),
+                    None => {
+                        let color = color.filter(|_| !faded).unwrap_or(p.ink3);
+                        div()
+                            .flex_none()
+                            .when(faded, |d| d.opacity(0.5))
+                            .child(icon(kind_icon(&n.kind), color))
+                            .into_any_element()
+                    }
                 };
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
                 div()
@@ -442,7 +452,8 @@ impl App {
                             .truncate()
                             .when(depth == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .when_some(color, |d, c| d.text_color(c))
-                            .when(done, |d| d.line_through().text_color(p.ink3))
+                            .when(done, |d| d.line_through())
+                            .when(faded, |d| d.text_color(p.ink3))
                             .child(n.title.clone()),
                     )
                     .children(ended(&n.kind).map(|how| {

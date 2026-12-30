@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -295,6 +296,7 @@ private fun Home(store: Store) {
         }
     }
     val needed = store.asks.mapTo(HashSet()) { it.agent }
+    val greyed = faded(store.rows)
     LazyColumn(Modifier.fillMaxSize()) {
         if (store.asks.isNotEmpty()) {
             item(key = "needs") {
@@ -320,10 +322,15 @@ private fun Home(store: Store) {
                     if (node.id in parents) Dim(if (node.id in store.collapsed) "▸" else "▾")
                 }
                 val mark = p.mark(node.markColor)
-                Text(node.markEmoji ?: icon(node.type, node.done), Modifier.width(22.dp), color = mark ?: p.ink3)
+                val grey = node.id in greyed
+                Text(
+                    node.markEmoji ?: icon(node.type, node.done),
+                    Modifier.width(22.dp).alpha(if (grey) 0.5f else 1f),
+                    color = mark?.takeUnless { grey } ?: p.ink3,
+                )
                 Text(
                     node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (node.done) p.ink3 else mark ?: Color.Unspecified,
+                    color = if (grey) p.ink3 else mark ?: Color.Unspecified,
                 )
                 if (node.type == "terminal") endedTag(node)?.let { Dim(it) }
                 else StatusDot(node.status, node.id in needed)
