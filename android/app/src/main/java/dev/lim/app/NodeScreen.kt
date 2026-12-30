@@ -233,6 +233,8 @@ private fun Widget(store: Store, node: Node) {
 
 @Composable
 private fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
+    val jobs = jobs(node.kind)
+    var viewing by rememberSaveable(node.id) { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable(node.id) {
         mutableStateOf(store.asks.any { it.agent == node.id && it.type == "review" })
     }
@@ -256,11 +258,16 @@ private fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
     node.kind.optJSONObject("status")?.str("error")?.let {
         Text(it, Modifier.padding(12.dp), color = LocalPalette.current.bad)
     }
-    if (reviewing) Review(store, node, detail) else Chat(store, node, detail)
+    val job = jobs.firstOrNull { it.id == viewing }
+    when {
+        job != null -> JobView(store, node, detail, jobs, job) { viewing = it }
+        reviewing -> Review(store, node, detail)
+        else -> Chat(store, node, detail, jobs) { viewing = it }
+    }
 }
 
 @Composable
-private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail) {
+private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: List<Job>, view: (String) -> Unit) {
     val list = rememberLazyListState()
     val newest = detail.items.lastOrNull()?.let { it.first to it.second.getJSONObject("body").optString("text").length }
     // Follow the stream, unless the reader has scrolled back.
@@ -276,8 +283,11 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail) {
             if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
             else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
         }
-        itemsIndexed(detail.items, key = { _, it -> it.first }) { _, (_, item) -> Item(item) }
+        itemsIndexed(detail.items, key = { _, it -> it.first }) { _, (id, item) ->
+            Item(item, jobs.firstOrNull { it.item == id }, view)
+        }
     }
+    if (jobs.isNotEmpty()) JobsBar(store, node, jobs, view)
     // Pinned above the composer.
     store.asks.filter { it.agent == node.id && it.type != "review" }.forEach { AskCard(store, it, header = false) }
     Composer("Reply", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -285,8 +295,9 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail) {
     }
 }
 
+/** [job] is what this line started, and [view] opens it. */
 @Composable
-private fun Item(item: JSONObject) {
+fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
     val p = LocalPalette.current
     val body = item.getJSONObject("body")
     val pad = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
@@ -300,7 +311,14 @@ private fun Item(item: JSONObject) {
         "tool" -> Column(pad) {
             val failed = body.optString("status") == "failed"
             val running = body.optString("status") == "running"
-            Fold(body.getString("title") + if (failed) "  × failed" else if (running) "  …" else "") {
+            val mark = when {
+                // Its call is over long before the job is.
+                job != null && job.state != "done" -> "  · " + job.state
+                failed -> "  × failed"
+                running -> "  …"
+                else -> ""
+            }
+            Fold(body.getString("title") + mark) {
                 for (content in body.optJSONArray("content").objects()) {
                     when (content.getString("type")) {
                         "text" -> SelectionContainer { Text(content.getString("text"), style = Code) }
@@ -312,6 +330,7 @@ private fun Item(item: JSONObject) {
                     }
                 }
             }
+            if (job != null) TextButton({ view(job.id) }) { Text("View " + job.kind) }
         }
     }
 }

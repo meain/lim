@@ -182,6 +182,75 @@ fun unsent(comments: List<JSONObject>): List<String> = comments
     .filter { it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") }
     .map { it.getString("id") }
 
+/** A subagent or a background command of an agent. */
+data class Job(
+    val id: String,
+    /** The subagent that started it; null for the agent itself. */
+    val parent: String?,
+    /** subagent or command. */
+    val kind: String,
+    val title: String,
+    /** running, done, failed or stopped. */
+    val state: String,
+    /** What a subagent is doing now. */
+    val step: String?,
+    val startedAt: Long,
+    /** The transcript item that shows it. */
+    val item: String?,
+) {
+    val running get() = state == "running"
+}
+
+fun jobs(agent: JSONObject): List<Job> = agent.optJSONArray("jobs").objects().map {
+    Job(
+        it.getString("id"), it.str("parent"), it.getString("kind"), it.getString("title"),
+        it.getString("state"), it.str("step"), it.optLong("started_at"), it.str("item"),
+    )
+}
+
+/** What the closed bar says. */
+fun jobSummary(jobs: List<Job>): String {
+    val running = jobs.filter { it.running }
+    fun count(kind: String) = running.count { it.kind == kind }
+        .takeIf { it > 0 }?.let { "$it $kind" + if (it > 1) "s" else "" }
+    val parts = listOfNotNull(count("subagent"), count("command"))
+    return if (parts.isEmpty()) "${jobs.size} finished" else parts.joinToString(" · ") + " running"
+}
+
+sealed interface JobRow {
+    val depth: Int
+
+    /** [open] is null when nothing is under it; [live] when it or something under it runs. */
+    data class One(override val depth: Int, val job: Job, val open: Boolean?, val live: Boolean) : JobRow
+
+    /** The fold over the finished ones of one level. */
+    data class Finished(override val depth: Int, val parent: String?, val count: Int, val open: Boolean) : JobRow
+}
+
+/** The tree, level by level: the running ones, then a fold of the rest. */
+fun jobRows(jobs: List<Job>, shut: Set<String>, unfolded: Set<String?>): List<JobRow> {
+    val ids = jobs.mapTo(HashSet()) { it.id }
+    // One whose parent was dropped moves up to the top.
+    val under = jobs.groupBy { job -> job.parent?.takeIf { it in ids } }
+    fun live(job: Job): Boolean = job.running || under[job.id].orEmpty().any(::live)
+    val out = mutableListOf<JobRow>()
+    fun level(parent: String?, depth: Int) {
+        val (running, finished) = under[parent].orEmpty().partition(::live)
+        fun push(job: Job) {
+            val open = if (job.id in under) job.id !in shut else null
+            out += JobRow.One(depth, job, open, live(job))
+            if (open == true) level(job.id, depth + 1)
+        }
+        running.forEach(::push)
+        if (finished.isEmpty()) return
+        val open = parent in unfolded
+        out += JobRow.Finished(depth, parent, finished.size, open)
+        if (open) finished.forEach(::push)
+    }
+    level(null, 0)
+    return out
+}
+
 /** Builders for `Command`. */
 object Commands {
     private fun command(type: String, vararg fields: Pair<String, Any?>): String {
@@ -193,6 +262,7 @@ object Commands {
     fun prompt(node: String, text: String) = command("prompt", "node" to node, "text" to text)
     fun interrupt(node: String) = command("interrupt", "node" to node)
     fun resume(node: String) = command("resume", "node" to node)
+    fun stopJob(node: String, job: String) = command("stop_job", "node" to node, "job" to job)
     fun choose(ask: String, option: String) =
         command("answer", "ask" to ask, "answer" to JSONObject().put("type", "option").put("id", option))
     fun reply(ask: String, text: String) =

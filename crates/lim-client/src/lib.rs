@@ -444,7 +444,9 @@ impl Client {
             | Event::TerminalStatusChanged { .. }
             | Event::AgentStatusChanged { .. }
             | Event::AgentConfigured { .. }
-            | Event::UsageUpdated { .. } => Update::Tree,
+            | Event::UsageUpdated { .. }
+            // An agent's jobs are part of its node.
+            | Event::JobChanged { .. } => Update::Tree,
             Event::AskOpened { .. } | Event::AskResolved { .. } => Update::Inbox,
             Event::ScheduleSaved { .. } | Event::ScheduleRemoved { .. } => Update::Schedules,
             Event::StartOptionsChanged { .. } => Update::StartOptions,

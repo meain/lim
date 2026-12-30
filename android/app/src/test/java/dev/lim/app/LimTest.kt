@@ -84,6 +84,31 @@ class LimTest {
     }
 
     @Test
+    fun jobsAreATreeWithTheFinishedFolded() {
+        val jobs = jobs(
+            JSONObject(
+                """{"jobs":[
+                {"id":"a","kind":"subagent","title":"A","state":"done","started_at":1},
+                {"id":"b","parent":"a","kind":"command","title":"B","state":"running","started_at":2},
+                {"id":"c","parent":"a","kind":"subagent","title":"C","state":"done","started_at":3},
+                {"id":"d","kind":"command","title":"D","state":"failed","started_at":4}]}""",
+            ),
+        )
+        fun shown(shut: Set<String>, unfolded: Set<String?>) = jobRows(jobs, shut, unfolded).map {
+            when (it) {
+                is JobRow.One -> "${it.depth} ${it.job.id} ${it.live}"
+                is JobRow.Finished -> "${it.depth} +${it.count}"
+            }
+        }
+        // A finished one with something running under it is not folded away.
+        assertEquals(listOf("0 a true", "1 b true", "1 +1", "0 +1"), shown(emptySet(), emptySet()))
+        assertEquals(listOf("0 a true", "0 +1", "0 d false"), shown(setOf("a"), setOf(null)))
+        assertEquals("1 command running", jobSummary(jobs))
+        assertEquals("4 finished", jobSummary(jobs.map { it.copy(state = "done") }))
+        assertEquals(emptyList<Job>(), jobs(JSONObject("{}")))
+    }
+
+    @Test
     fun asksOfEveryKind() {
         val parsed = asks(
             """[{"id":"1","agent":"a","at":0,"kind":{"type":"permission","title":"Run?","detail":null,"tool":null,

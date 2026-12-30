@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.lim_ffi.LimClient
 import uniffi.lim_ffi.LimException
@@ -20,7 +21,11 @@ import uniffi.lim_ffi.Wake
 class Detail {
     var loaded by mutableStateOf(false)
     var json by mutableStateOf(JSONObject())
+    /** The agent's own transcript. */
     val items = mutableStateListOf<Pair<String, JSONObject>>()
+    /** Goes up with every change, for what is read on demand. */
+    var revision by mutableIntStateOf(0)
+        private set
     /** A terminal's screen. */
     var screen by mutableStateOf<Screen?>(null)
     /**
@@ -35,9 +40,13 @@ class Detail {
         json = detail
         items.clear()
         items.addAll(detail.optJSONArray("items").objects().map { it.getString("id") to it })
+        revision++
     }
 
     fun put(item: JSONObject) {
+        revision++
+        // A subagent's is read when its transcript is open.
+        if (item.str("job") != null) return
         val id = item.getString("id")
         val i = items.indexOfLast { it.first == id }
         if (i < 0) items.add(id to item) else items[i] = id to item
@@ -209,6 +218,13 @@ class Store(app: Application) : AndroidViewModel(app) {
         show(node)
         client?.detailJson(node)?.let { detail.take(JSONObject(it)) }
     }
+
+    /** A subagent's transcript. */
+    fun jobItems(node: String, job: String): List<JSONObject> =
+        client?.jobItemsJson(node, job)?.let { JSONArray(it).objects() } ?: emptyList()
+
+    /** One item of an open node, wherever in it. */
+    fun itemOf(node: String, item: String): JSONObject? = client?.itemJson(node, item)?.let(::JSONObject)
 
     private fun item(node: String, item: String) {
         val detail = details[node] ?: return

@@ -10,7 +10,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
-use lim_proto::{Command, CommandId, Error, ItemId, NodeId};
+use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
 use serde::Serialize;
 
 uniffi::setup_scaffolding!();
@@ -298,7 +298,14 @@ impl LimClient {
         detail.map(|d| json(&d))
     }
 
-    /// One transcript `Item`.
+    /// `[Item]`: a subagent's transcript, as far as it is loaded.
+    pub fn job_items_json(&self, node: String, job: String) -> Option<String> {
+        let client = self.lock();
+        let content = client.replica().content(&NodeId::new(node))?;
+        Some(json(content.job_items(&JobId::new(job))))
+    }
+
+    /// One transcript `Item`, the agent's own or a subagent's.
     pub fn item_json(&self, node: String, item: String) -> Option<String> {
         let client = self.lock();
         let content = client.replica().content(&NodeId::new(node))?;
