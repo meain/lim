@@ -233,6 +233,7 @@ fn prompt_keeping_review(
                 role: Role::User,
                 text: text.clone(),
             },
+            job: None,
         },
     });
     if matches!(
@@ -424,6 +425,10 @@ fn run(
                 return Err(error(ErrorCode::Unsupported, "the agent cannot be stopped"));
             }
             out.after.push(After::Actor(node, agent::Msg::Cancel));
+        }
+        Command::StopJob { node, job } => {
+            agent_info(state, &node)?;
+            out.after.push(After::Actor(node, agent::Msg::StopJob(job)));
         }
         Command::Resume { node } => {
             let info = agent_info(state, &node)?;
@@ -705,6 +710,7 @@ pub(crate) fn add_node(
                 model: spec.model,
                 mode: spec.mode,
                 usage: Usage::default(),
+                jobs: Vec::new(),
             }))
         }
     };
@@ -751,6 +757,7 @@ pub(crate) fn add_node(
                     role: Role::User,
                     text: text.clone(),
                 },
+                job: None,
             },
         });
         out.after.push(After::Actor(

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Actor, AgentStatus, Answer, Ask, AskId, Capabilities, Changes, CommandId, Comment, CommentId,
-    EVENT_VERSION, FileDiff, Item, ItemId, Mark, Node, NodeId, NoteDoc, Reply, ReviewProgress,
+    EVENT_VERSION, FileDiff, Item, ItemId, Job, Mark, Node, NodeId, NoteDoc, Reply, ReviewProgress,
     Schedule, ScheduleId, Seq, StartOptions, TerminalStatus, Timestamp, Turn, TurnId, Usage,
     Verdict, Widget,
 };
@@ -95,6 +95,11 @@ pub enum Event {
     UsageUpdated {
         node: NodeId,
         usage: Usage,
+    },
+    /// A subagent or background command started or moved on.
+    JobChanged {
+        node: NodeId,
+        job: Job,
     },
 
     // The inbox and schedules, always synced.

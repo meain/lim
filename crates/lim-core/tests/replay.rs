@@ -36,6 +36,7 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
             model: None,
             mode: None,
             usage: Usage::default(),
+            jobs: Vec::new(),
         })),
     };
     Node {
@@ -70,6 +71,7 @@ fn event(rng: &mut Rng) -> Event {
             role: Role::Agent,
             text: text.clone(),
         },
+        job: None,
     };
     match rng.below(28) {
         0..=3 => Event::NodeAdded {

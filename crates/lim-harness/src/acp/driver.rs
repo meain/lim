@@ -1,24 +1,26 @@
 //! One agent process and the connection to it.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::io::{Read as _, Seek as _, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::{Agent, Client, ConnectTo, Lines};
 use lim_proto::{
-    Answer, AskId, AskKind, Capabilities, Choice, PermissionKind, PermissionOption, QuestionOption,
+    Answer, AskId, AskKind, Capabilities, Choice, Item, ItemBody, Job, JobId, JobKind, JobState,
+    PermissionKind, PermissionOption, QuestionOption, Role, Timestamp, ToolStatus,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{AcpConfig, Direction, Mapper};
+use super::{AcpConfig, Direction, Mapper, process};
 use crate::{Error, HarnessEvent, SessionSpec, Sink, StopReason};
 
 const STARTUP: Duration = Duration::from_secs(90);
@@ -28,6 +30,7 @@ pub(super) enum Command {
     Cancel,
     SetModel(String),
     SetMode(String),
+    StopJob(JobId),
     Shutdown,
 }
 
@@ -48,7 +51,40 @@ pub(super) struct State {
     capabilities: Capabilities,
     model: Option<Selector>,
     mode: Option<Selector>,
+    /// The subagents, by their session id.
+    lanes: HashMap<String, Lane>,
+    held: Option<Held>,
+    /// The process group of the agent.
+    group: Option<i32>,
 }
+
+/// One subagent.
+struct Lane {
+    mapper: Mapper,
+    job: Job,
+    /// The session that started it.
+    parent: String,
+    /// The line about it in that session's transcript.
+    line: Item,
+}
+
+/// A turn whose prompt is answered while subagents still run. The agent goes on
+/// by itself when they finish, and that is part of the turn.
+struct Held {
+    reason: StopReason,
+    /// Since the last thing that happened.
+    quiet: Instant,
+    /// The agent has started on what a subagent reported.
+    resumed: bool,
+}
+
+/// How long a held turn waits, with no subagent left, for the agent to speak,
+/// and how long it may then go silent.
+const FOLLOW_UP: Duration = Duration::from_secs(15);
+const SILENCE: Duration = Duration::from_secs(120);
+
+/// How much of a background command's output is shown.
+const TAIL: u64 = 4096;
 
 /// The current value of a model or mode setting.
 #[derive(Clone)]
@@ -80,6 +116,9 @@ impl Shared {
                 capabilities: Capabilities::default(),
                 model: None,
                 mode: None,
+                lanes: HashMap::new(),
+                held: None,
+                group: None,
             }),
             sink,
         }
@@ -142,9 +181,18 @@ impl Shared {
         }
     }
 
-    fn update(&self, update: acp::SessionUpdate) {
+    fn update(&self, session: &str, update: acp::SessionUpdate) {
         let mut state = self.lock();
+        let child = !state.session.is_empty() && session != state.session;
         match update {
+            acp::SessionUpdate::SubagentUpdate(update) if !state.replaying => {
+                self.subagent(&mut state, session, update)
+            }
+            update if child => {
+                if !state.replaying {
+                    self.child_update(&mut state, session, update);
+                }
+            }
             acp::SessionUpdate::ConfigOptionUpdate(update) => {
                 if apply_options(&mut state, &update.config_options) {
                     self.ready(&state);
@@ -165,11 +213,211 @@ impl Shared {
                 }
             }
             _ if state.replaying => {}
+            // The copy of what was said to or by a subagent; its own session
+            // has it too.
+            acp::SessionUpdate::SessionMessage(_) => {}
             update => {
+                // Claude Code says where a turn it started itself came from once
+                // that turn is over.
+                let over = matches!(
+                    &update,
+                    acp::SessionUpdate::UsageUpdate(u)
+                        if u.meta.as_ref().is_some_and(|m| m.contains_key("_claude/origin"))
+                );
+                let speaks = !matches!(&update, acp::SessionUpdate::UsageUpdate(_));
                 let events = state.mapper.apply(update);
                 self.emit(events);
+                let working = state.lanes.values().any(|l| l.job.running());
+                if let Some(held) = &mut state.held {
+                    held.quiet = Instant::now();
+                    held.resumed |= speaks;
+                    if over && !working {
+                        let reason = held.reason;
+                        self.end_turn(&mut state, reason);
+                    }
+                }
             }
         }
+    }
+
+    /// An update of a subagent's own session.
+    fn child_update(&self, state: &mut State, session: &str, update: acp::SessionUpdate) {
+        let Some(lane) = state.lanes.get_mut(session) else {
+            return;
+        };
+        let events = match update {
+            acp::SessionUpdate::SessionMessage(message) => {
+                let to_it = message
+                    .recipient_session_id
+                    .value()
+                    .is_some_and(|id| id.0.as_ref() == session);
+                let role = if to_it { Role::User } else { Role::Agent };
+                let text: Vec<_> = message
+                    .content
+                    .value()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|block| match block {
+                        acp::ContentBlock::Text(t) => Some(t.text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                lane.mapper.message(role, text.join("\n"))
+            }
+            // The meters and settings are the agent's own.
+            acp::SessionUpdate::UsageUpdate(_) => Vec::new(),
+            update => lane.mapper.apply(update),
+        };
+        let step = events.iter().rev().find_map(|event| match event {
+            HarnessEvent::ItemStarted(item) | HarnessEvent::ItemUpdated(item) => match &item.body {
+                ItemBody::Tool(call) => Some(call.title.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let moved = step.filter(|s| lane.job.step.as_ref() != Some(s)).map(|s| {
+            lane.job.step = Some(s);
+            HarnessEvent::Job(lane.job.clone())
+        });
+        self.emit(events.into_iter().chain(moved));
+    }
+
+    /// A subagent announced, or a change in what it is doing. `parent` is the
+    /// session that started it.
+    fn subagent(&self, state: &mut State, parent: &str, update: acp::SubagentUpdate) {
+        let id = update.session_id.0.to_string();
+        let mut out = Vec::new();
+        if !state.lanes.contains_key(&id) {
+            let title = update
+                .title
+                .value()
+                .cloned()
+                .unwrap_or_else(|| "Subagent".into());
+            let job_id = JobId::new(id.clone());
+            let from = state.lanes.get(parent).map(|l| l.job.id.clone());
+            let mapper = match state.lanes.get_mut(parent) {
+                Some(lane) => &mut lane.mapper,
+                None => &mut state.mapper,
+            };
+            let line = mapper.line(format!("Subagent: {title}"), &mut out);
+            let job = Job {
+                id: job_id.clone(),
+                parent: from,
+                kind: JobKind::Subagent,
+                title,
+                state: JobState::Running,
+                step: None,
+                started_at: now(),
+                ended_at: None,
+                item: Some(line.id.clone()),
+            };
+            out.push(HarnessEvent::Job(job.clone()));
+            state.lanes.insert(
+                id.clone(),
+                Lane {
+                    mapper: Mapper::for_job(job_id),
+                    job,
+                    parent: parent.to_owned(),
+                    line,
+                },
+            );
+        }
+        let now_doing = match update.state.value() {
+            Some(acp::StateUpdate::Idle(idle)) => Some(match &idle.stop_reason {
+                Some(acp::IdleStopReason::Cancelled) => JobState::Stopped,
+                None | Some(acp::IdleStopReason::EndTurn) => JobState::Done,
+                _ => JobState::Failed,
+            }),
+            Some(acp::StateUpdate::Running(_) | acp::StateUpdate::RequiresAction(_)) => {
+                Some(JobState::Running)
+            }
+            _ => None,
+        };
+        if let Some(new) = now_doing
+            && let Some(lane) = state.lanes.get_mut(&id)
+            && lane.job.state != new
+        {
+            lane.job.state = new;
+            lane.job.ended_at = (new != JobState::Running).then(now);
+            if new != JobState::Running {
+                lane.job.step = None;
+                out.extend(lane.mapper.end_turn());
+            }
+            if let ItemBody::Tool(call) = &mut lane.line.body {
+                call.status = match new {
+                    JobState::Running => ToolStatus::Running,
+                    JobState::Done => ToolStatus::Done,
+                    JobState::Failed | JobState::Stopped => ToolStatus::Failed,
+                };
+            }
+            out.push(HarnessEvent::ItemUpdated(lane.line.clone()));
+            out.push(HarnessEvent::Job(lane.job.clone()));
+            // The agent is told of its own subagents, and answers.
+            if lane.parent == state.session
+                && let Some(held) = &mut state.held
+            {
+                held.quiet = Instant::now();
+                held.resumed = false;
+            }
+        }
+        self.emit(out);
+    }
+
+    /// Looks after what runs beside the turn: reads what background commands
+    /// have written, and ends a held turn that nothing more will come of.
+    fn tick(&self, read: bool) {
+        let mut state = self.lock();
+        if read {
+            let mut events = Vec::new();
+            let State { mapper, lanes, .. } = &mut *state;
+            for mapper in std::iter::once(mapper).chain(lanes.values_mut().map(|l| &mut l.mapper)) {
+                let written: Vec<_> = mapper
+                    .running()
+                    .filter_map(|(key, _, path)| Some((key.to_owned(), tail(path?)?)))
+                    .collect();
+                for (key, text) in written {
+                    events.extend(mapper.set_output(&key, text));
+                }
+            }
+            self.emit(events);
+        }
+        let Some(held) = &state.held else { return };
+        let limit = if held.resumed { SILENCE } else { FOLLOW_UP };
+        if held.quiet.elapsed() > limit && !state.lanes.values().any(|l| l.job.running()) {
+            let reason = held.reason;
+            self.end_turn(&mut state, reason);
+        }
+    }
+
+    /// Ends the turn, unless subagents are still at work.
+    fn answered(&self, state: &mut State, reason: StopReason) {
+        if reason == StopReason::Done && state.lanes.values().any(|l| l.job.running()) {
+            state.held = Some(Held {
+                reason,
+                quiet: Instant::now(),
+                resumed: false,
+            });
+        } else {
+            self.end_turn(state, reason);
+        }
+    }
+
+    /// The session is over, and what it had running with it.
+    fn lose_jobs(&self, state: &mut State) {
+        let State { mapper, lanes, .. } = &mut *state;
+        let mut events = Vec::new();
+        for mapper in std::iter::once(mapper).chain(lanes.values_mut().map(|l| &mut l.mapper)) {
+            let keys: Vec<_> = mapper.running().map(|(key, ..)| key.to_owned()).collect();
+            for key in keys {
+                events.extend(mapper.finish(&key, JobState::Stopped));
+            }
+        }
+        for lane in lanes.values_mut().filter(|l| l.job.running()) {
+            lane.job.state = JobState::Stopped;
+            lane.job.ended_at = Some(now());
+            events.push(HarnessEvent::Job(lane.job.clone()));
+        }
+        self.emit(events);
     }
 
     /// Opens an ask and returns where its answer will come.
@@ -196,6 +444,7 @@ impl Shared {
         self.emit(events);
         state.busy = false;
         state.cancelling = false;
+        state.held = None;
         self.emit([HarnessEvent::TurnEnded { reason }]);
     }
 
@@ -207,6 +456,7 @@ impl Shared {
         self.withdraw_asks(&mut state);
         let events = state.mapper.end_turn();
         self.emit(events);
+        self.lose_jobs(&mut state);
         state.exited = true;
         state.busy = false;
         self.emit([HarnessEvent::Exited { error }]);
@@ -363,6 +613,7 @@ pub(super) async fn run(
         stderr,
     } = process;
     let pid = child.id();
+    shared.lock().group = pid.and_then(|p| i32::try_from(p).ok());
 
     let tap = config.tap.clone();
     let outgoing = futures::sink::unfold(stdin, move |mut stdin, line: String| {
@@ -461,7 +712,7 @@ async fn serve(
         .name("lim")
         .on_receive_notification(
             async move |notification: acp::SessionNotification, _cx| {
-                updates.update(notification.update);
+                updates.update(&notification.session_id.0, notification.update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
@@ -524,6 +775,9 @@ async fn serve(
                     },
                 }
             };
+            let mut ticks = tokio::time::interval(Duration::from_secs(1));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut count = 0u64;
             loop {
                 let command = match queued.pop_front() {
                     Some(command) => command,
@@ -532,6 +786,11 @@ async fn serve(
                         () = cx.incoming_closed() => {
                             return Err(agent_client_protocol::Error::internal_error()
                                 .data("the connection closed"));
+                        }
+                        _ = ticks.tick() => {
+                            count += 1;
+                            shared.tick(count.is_multiple_of(2));
+                            continue;
                         }
                     },
                 };
@@ -543,9 +802,20 @@ async fn serve(
                         if state.busy {
                             state.cancelling = true;
                             cx.send_notification(acp::CancelNotification::new(id.clone()))?;
+                            for (child, lane) in &state.lanes {
+                                if lane.job.running() {
+                                    let child = acp::SessionId::new(child.clone());
+                                    cx.send_notification(acp::CancelNotification::new(child))?;
+                                }
+                            }
                             shared.withdraw_asks(&mut state);
+                            // No prompt is open to answer for a held turn.
+                            if state.held.is_some() {
+                                shared.end_turn(&mut state, StopReason::Cancelled);
+                            }
                         }
                     }
+                    Command::StopJob(job) => stop_job(&cx, &shared, &job)?,
                     Command::SetModel(model) => set(&cx, &shared, &id, true, model),
                     Command::SetMode(mode) => set(&cx, &shared, &id, false, mode),
                 }
@@ -564,6 +834,9 @@ async fn open(
     let mut client = acp::ClientCapabilities::new();
     if !config.client_meta.is_empty() {
         client = client.meta(config.client_meta.clone());
+    }
+    if config.subagents {
+        client = client.subagents(acp::SubagentCapabilities::new());
     }
     if config.questions {
         client = client.elicitation(
@@ -719,6 +992,75 @@ async fn select(
     Ok(())
 }
 
+/// Stops a subagent through its session, or a command through its process.
+fn stop_job(
+    cx: &ConnectionTo<Agent>,
+    shared: &Arc<Shared>,
+    job: &JobId,
+) -> Result<(), agent_client_protocol::Error> {
+    let state = shared.lock();
+    if let Some((session, lane)) = state.lanes.iter().find(|(_, l)| l.job.id == *job) {
+        if lane.job.running() {
+            let session = acp::SessionId::new(session.clone());
+            cx.send_notification(acp::CancelNotification::new(session))?;
+        }
+        return Ok(());
+    }
+    let mappers = std::iter::once(&state.mapper).chain(state.lanes.values().map(|l| &l.mapper));
+    let command = mappers
+        .flat_map(Mapper::running)
+        .find(|(_, id, _)| *id == job)
+        .map(|(key, _, output)| (key.to_owned(), output.map(PathBuf::from)));
+    let Some((key, output)) = command else {
+        return Ok(());
+    };
+    let (group, shared) = (state.group, shared.clone());
+    // Waits for the processes to go, so not here.
+    tokio::task::spawn_blocking(move || {
+        let stopped = output.is_some_and(|path| process::stop_writers(&path, group));
+        let mut state = shared.lock();
+        let State { mapper, lanes, .. } = &mut *state;
+        let mut events = Vec::new();
+        for mapper in std::iter::once(mapper).chain(lanes.values_mut().map(|l| &mut l.mapper)) {
+            if stopped {
+                events.extend(mapper.finish(&key, JobState::Stopped));
+            }
+        }
+        if !stopped {
+            events.extend(
+                state
+                    .mapper
+                    .say("Could not find that command to stop it.".into()),
+            );
+        }
+        shared.emit(events);
+    });
+    Ok(())
+}
+
+/// The last of what a command wrote, from the start of a line.
+fn tail(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.take(TAIL).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let whole = match text.split_once('\n') {
+        Some((_, rest)) if length > TAIL => rest,
+        _ => &text,
+    };
+    Some(whole.to_owned())
+}
+
+fn now() -> Timestamp {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    Timestamp(since.as_millis() as i64)
+}
+
 /// [`select`] while the session runs.
 fn set(
     cx: &ConnectionTo<Agent>,
@@ -786,7 +1128,7 @@ fn prompt(
                 StopReason::Done
             }
         };
-        shared.end_turn(&mut state, reason);
+        shared.answered(&mut state, reason);
         if let Some(cwd) = state.list_titles.clone() {
             drop(state);
             read_title(&connection, &shared, session, cwd)?;
@@ -833,9 +1175,15 @@ fn permission(
 ) -> oneshot::Receiver<Answer> {
     let mut state = shared.lock();
     let key = request.tool_call.tool_call_id.0.to_string();
-    let (item, call, events) = state.mapper.ensure_tool(request.tool_call);
+    let State { mapper, lanes, .. } = &mut *state;
+    let mapper = match lanes.get_mut(request.session_id.0.as_ref()) {
+        Some(lane) => &mut lane.mapper,
+        None => mapper,
+    };
+    let (item, call, events) = mapper.ensure_tool(request.tool_call);
+    let input = mapper.tool_input(&key).cloned();
     shared.emit(events);
-    let detail = state.mapper.tool_input(&key).and_then(|input| {
+    let detail = input.as_ref().and_then(|input| {
         [
             "command",
             "file_path",
@@ -1226,11 +1574,186 @@ mod tests {
             json!({ "sessionUpdate": "session_info_update", "_meta": {} }),
             json!({ "sessionUpdate": "session_info_update", "title": "Fix it" }),
         ] {
-            shared.update(serde_json::from_value(update).unwrap());
+            shared.update("", serde_json::from_value(update).unwrap());
         }
         assert!(matches!(events.try_recv(), Ok(HarnessEvent::Title(t)) if t == "Fix it"));
         assert!(events.try_recv().is_err());
         assert!(is_placeholder("New session - 2026-12-30T04:11:22.496Z"));
         assert!(!is_placeholder("New session - naming"));
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+
+    /// Session updates recorded from `claude-agent-acp`: a subagent in the
+    /// background, which starts one of its own.
+    const RECORDED: &str = include_str!("../../tests/fixtures/subagents.jsonl");
+    /// The same, with the outer one cancelled.
+    const CANCELLED: &str = include_str!("../../tests/fixtures/subagents-cancel.jsonl");
+
+    type Log = Arc<Mutex<Vec<HarnessEvent>>>;
+
+    /// Feeds the recording through, looking after each line.
+    fn replay(
+        recording: &str,
+        mut after: impl FnMut(&Value, &[HarnessEvent]),
+    ) -> Vec<HarnessEvent> {
+        let log = Log::default();
+        let seen = log.clone();
+        let shared = Shared::new(Arc::new(move |e| seen.lock().unwrap().push(e)));
+        shared.lock().busy = true;
+        for line in recording.lines() {
+            let value: Value = serde_json::from_str(line).unwrap();
+            if value["answered"] == true {
+                shared.answered(&mut shared.lock(), StopReason::Done);
+            } else {
+                let n: acp::SessionNotification = serde_json::from_value(value.clone()).unwrap();
+                let id = n.session_id.0.to_string();
+                if shared.lock().session.is_empty() {
+                    shared.lock().session = id.clone();
+                }
+                shared.update(&id, n.update);
+            }
+            after(&value, &log.lock().unwrap());
+        }
+        log.lock().unwrap().clone()
+    }
+
+    /// The last word on each job, in the order they appeared.
+    fn jobs(events: &[HarnessEvent]) -> Vec<Job> {
+        let mut jobs = Vec::new();
+        for event in events {
+            if let HarnessEvent::Job(job) = event {
+                lim_proto::put_job(&mut jobs, job);
+            }
+        }
+        jobs
+    }
+
+    fn ended(events: &[HarnessEvent]) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, HarnessEvent::TurnEnded { .. }))
+    }
+
+    #[test]
+    fn a_turn_lasts_until_its_subagents_have_been_heard_out() {
+        let mut ends = Vec::new();
+        let events = replay(RECORDED, |line, events| {
+            ends.push((line.clone(), ended(events)))
+        });
+        // Not at the prompt's answer, nor when the subagents finish, but once
+        // the agent has replied to what they reported.
+        let first = ends.iter().position(|(_, ended)| *ended).unwrap();
+        assert_eq!(ends[first].0["update"]["sessionUpdate"], "usage_update");
+
+        let jobs = jobs(&events);
+        let [outer, inner] = &jobs[..] else {
+            panic!("{jobs:?}")
+        };
+        assert_eq!(outer.title, "Logging test probe");
+        assert_eq!(inner.title, "inner probe");
+        assert_eq!(inner.parent.as_ref(), Some(&outer.id));
+        assert!(jobs.iter().all(|j| j.state == JobState::Done));
+    }
+
+    #[test]
+    fn what_a_subagent_says_and_runs_is_in_its_own_transcript() {
+        let events = replay(RECORDED, |_, _| {});
+        let outer = jobs(&events)[0].id.clone();
+        let items: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::ItemStarted(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        let lane = |job: Option<&JobId>| {
+            items
+                .iter()
+                .filter(|i| i.job.as_ref() == job)
+                .map(|i| i.body.text().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let inside = lane(Some(&outer));
+        assert!(
+            inside[0].starts_with("First write the sentence"),
+            "{inside:?}"
+        );
+        assert!(inside.contains(&"sleep 20".to_owned()), "{inside:?}");
+        assert!(
+            inside.contains(&"Subagent: inner probe".to_owned()),
+            "{inside:?}"
+        );
+        // The agent's own has only the line saying it started one, and what it
+        // said itself.
+        let own = lane(None);
+        assert_eq!(own[0], "Subagent: Logging test probe");
+        assert!(!own.iter().any(|t| t.contains("sleep 20")), "{own:?}");
+    }
+
+    #[test]
+    fn a_cancelled_subagent_takes_those_under_it() {
+        let jobs = jobs(&replay(CANCELLED, |_, _| {}));
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            jobs.iter().all(|j| j.state == JobState::Stopped),
+            "{jobs:?}"
+        );
+    }
+
+    #[test]
+    fn a_background_command_runs_until_its_terminal_exits() {
+        let mut mapper = Mapper::new();
+        let update =
+            |value: Value| -> acp::SessionUpdate { serde_json::from_value(value).unwrap() };
+        let mut events = mapper.apply(update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "sleep 60",
+            "kind": "execute", "status": "pending",
+            "rawInput": {"command": "sleep 60", "run_in_background": true},
+        })));
+        assert!(jobs(&events).is_empty());
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": {"claudeCode": {"toolName": "Bash", "toolResponse": {
+                "backgroundTaskId": "b1", "backgroundOutputPath": "/tmp/b1.output"}}},
+        }))));
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+        }))));
+        events.extend(mapper.end_turn());
+        assert_eq!(jobs(&events)[0].state, JobState::Running);
+        let path = mapper.running().next().and_then(|(.., path)| path);
+        assert_eq!(path, Some(Path::new("/tmp/b1.output")));
+
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": {"terminal_exit": {"terminal_id": "t1", "exit_code": null}},
+        }))));
+        assert_eq!(jobs(&events)[0].state, JobState::Done);
+        assert_eq!(mapper.running().count(), 0);
+    }
+
+    /// Claude Code sends no structured result for a subagent's commands.
+    #[test]
+    fn a_background_command_is_also_known_by_its_result_text() {
+        let mut mapper = Mapper::for_job("s1".into());
+        let update =
+            |value: Value| -> acp::SessionUpdate { serde_json::from_value(value).unwrap() };
+        let mut events = mapper.apply(update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "make", "kind": "execute",
+            "status": "pending",
+            "rawInput": {"command": "make", "run_in_background": true},
+        })));
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+            "_meta": {"terminal_output": {"data": "Command running in background with ID: b2. \
+                Output is being written to: /tmp/b2.output. You will be notified."}},
+        }))));
+        assert_eq!(jobs(&events)[0].parent, Some("s1".into()));
+        let path = mapper.running().next().and_then(|(.., path)| path);
+        assert_eq!(path, Some(Path::new("/tmp/b2.output")));
     }
 }

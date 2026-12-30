@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Job;
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct AgentInfo {
     pub harness: HarnessRef,
@@ -16,6 +18,9 @@ pub struct AgentInfo {
     pub mode: Option<String>,
     #[serde(default)]
     pub usage: Usage,
+    /// Subagents and background commands, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<Job>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

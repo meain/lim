@@ -578,7 +578,8 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
         | Event::TerminalStatusChanged { node, .. }
         | Event::AgentStatusChanged { node, .. }
         | Event::AgentConfigured { node, .. }
-        | Event::UsageUpdated { node, .. } => save_node(db, replica, node)?,
+        | Event::UsageUpdated { node, .. }
+        | Event::JobChanged { node, .. } => save_node(db, replica, node)?,
         Event::AskOpened { ask } => {
             db.execute(
                 "INSERT INTO asks(id, json) VALUES(?1, ?2)

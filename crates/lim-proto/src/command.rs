@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Anchor, Answer, AskId, CommentId, Mark, NodeId, Schedule, ScheduleId, Verdict, Widget,
+    Anchor, Answer, AskId, CommentId, JobId, Mark, NodeId, Schedule, ScheduleId, Verdict, Widget,
 };
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -71,6 +71,11 @@ pub enum Command {
     },
     Resume {
         node: NodeId,
+    },
+    /// Stops a subagent, with those under it, or a background command.
+    StopJob {
+        node: NodeId,
+        job: JobId,
     },
     SetModel {
         node: NodeId,

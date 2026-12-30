@@ -64,6 +64,8 @@ ids!(
     AskId,
     CommentId,
     TurnId,
+    /// A subagent or background command of an agent, named by the harness.
+    JobId,
     ScheduleId,
     /// Chosen by the client; the server applies a command id once.
     CommandId,

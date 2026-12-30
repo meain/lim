@@ -117,6 +117,7 @@ impl Fixture {
             turn: None,
             at: now(),
             body,
+            job: None,
         }
     }
 
@@ -660,6 +661,7 @@ fn agent(status: AgentStatus) -> AgentInfo {
             cost_usd: Some(1.20),
             ..Usage::default()
         },
+        jobs: Vec::new(),
     }
 }
 

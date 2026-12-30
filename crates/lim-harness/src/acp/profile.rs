@@ -29,6 +29,8 @@ pub struct AcpConfig {
     pub client_meta: Map<String, Value>,
     /// `_meta` of `session/new`, `session/resume` and `session/load`.
     pub session_meta: Map<String, Value>,
+    /// Ask for each subagent as a session of its own.
+    pub subagents: bool,
     /// Offer form elicitation, which is how an agent asks questions.
     pub questions: bool,
     /// Said when the agent reports that it is not logged in.
@@ -74,6 +76,7 @@ impl AcpConfig {
             // Command output and exit codes on tool calls.
             client_meta: object(json!({ "terminal_output": true })),
             session_meta: Map::new(),
+            subagents: true,
             questions: true,
             login_hint: "Claude Code is not logged in: run `claude` and use /login".into(),
             install_hint: "install @agentclientprotocol/claude-agent-acp or set LIM_CLAUDE_ACP"
@@ -95,6 +98,7 @@ impl AcpConfig {
             env: Vec::new(),
             client_meta: Map::new(),
             session_meta: Map::new(),
+            subagents: false,
             questions: true,
             login_hint:
                 "OpenCode is not logged in to this model's provider: run `opencode auth login`"

@@ -5,15 +5,20 @@ use std::sync::Arc;
 
 use lim_proto::{
     AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HarnessRef, Item, ItemBody, ItemId,
-    Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState, Schedule,
-    Screen, Seq, Snapshot, StartOptions, Turn, Viewed,
+    Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, ReviewProgress, ReviewState,
+    Schedule, Screen, Seq, Snapshot, StartOptions, Turn, Viewed, put_job,
 };
 
 /// The content of a node, as far as this replica has it.
 #[derive(Clone, Default, Debug)]
 pub struct Content {
+    /// The agent's own transcript.
     items: Vec<Item>,
-    index: HashMap<ItemId, usize>,
+    /// Those of its subagents.
+    lanes: BTreeMap<JobId, Vec<Item>>,
+    /// Every item loaded, across the lanes, oldest first.
+    order: Vec<ItemId>,
+    index: HashMap<ItemId, (Option<JobId>, usize)>,
     more_before: bool,
     note: Option<NoteDoc>,
     comments: Vec<Comment>,
@@ -33,8 +38,10 @@ pub struct Content {
 
 impl PartialEq for Content {
     fn eq(&self, other: &Self) -> bool {
-        // `index` follows from `items`.
+        // `index` follows from the items.
         self.items == other.items
+            && self.lanes == other.lanes
+            && self.order == other.order
             && self.more_before == other.more_before
             && self.note == other.note
             && self.comments == other.comments
@@ -50,8 +57,44 @@ impl Content {
         &self.items
     }
 
+    /// The transcript of a subagent.
+    pub fn job_items(&self, job: &JobId) -> &[Item] {
+        self.lanes.get(job).map_or(&[], Vec::as_slice)
+    }
+
+    /// In the agent's own transcript or a subagent's.
     pub fn item(&self, id: &ItemId) -> Option<&Item> {
-        self.items.get(*self.index.get(id)?)
+        let (lane, at) = self.index.get(id)?;
+        match lane {
+            None => self.items.get(*at),
+            Some(job) => self.lanes.get(job)?.get(*at),
+        }
+    }
+
+    /// The oldest item loaded in any lane; older ones are paged from here.
+    pub fn oldest(&self) -> Option<&ItemId> {
+        self.order.first()
+    }
+
+    /// Every item loaded before `id`, oldest first.
+    pub fn before(&self, id: &ItemId) -> Vec<Item> {
+        let at = self.order.iter().position(|i| i == id).unwrap_or(0);
+        let older = self.order[..at].iter().filter_map(|i| self.item(i));
+        older.cloned().collect()
+    }
+
+    /// Every item loaded, oldest first.
+    fn all_items(&self) -> Vec<Item> {
+        let all = self.order.iter().filter_map(|i| self.item(i));
+        all.cloned().collect()
+    }
+
+    fn item_mut(&mut self, id: &ItemId) -> Option<&mut Item> {
+        let (lane, at) = self.index.get(id)?;
+        match lane {
+            None => self.items.get_mut(*at),
+            Some(job) => self.lanes.get_mut(job)?.get_mut(*at),
+        }
     }
 
     pub fn more_before(&self) -> bool {
@@ -101,18 +144,29 @@ impl Content {
 
     /// Adds the item, or replaces the one with its id.
     fn put(&mut self, item: &Item) {
-        match self.index.get(&item.id) {
-            Some(&i) => self.items[i] = item.clone(),
-            None => {
-                self.index.insert(item.id.clone(), self.items.len());
-                self.items.push(item.clone());
-            }
+        if let Some(old) = self.item_mut(&item.id) {
+            *old = item.clone();
+            return;
         }
+        let lane = match &item.job {
+            None => &mut self.items,
+            Some(job) => self.lanes.entry(job.clone()).or_default(),
+        };
+        self.index
+            .insert(item.id.clone(), (item.job.clone(), lane.len()));
+        lane.push(item.clone());
+        self.order.push(item.id.clone());
     }
 
-    fn reindex(&mut self) {
-        let ids = self.items.iter().enumerate();
-        self.index = ids.map(|(i, item)| (item.id.clone(), i)).collect();
+    /// Replaces the transcript with `items`, oldest first.
+    fn replace(&mut self, items: &[Item]) {
+        self.items.clear();
+        self.lanes.clear();
+        self.order.clear();
+        self.index.clear();
+        for item in items {
+            self.put(item);
+        }
     }
 
     fn comment(&mut self, id: &lim_proto::CommentId) -> Option<&mut Comment> {
@@ -200,7 +254,6 @@ impl Replica {
     /// Takes in the content of a node that was just subscribed to.
     pub fn load(&mut self, detail: NodeDetail) {
         let mut content = Content {
-            items: detail.items,
             more_before: detail.more_before,
             note: detail.note,
             comments: detail.comments,
@@ -214,7 +267,7 @@ impl Replica {
                 .collect(),
             ..Content::default()
         };
-        content.reindex();
+        content.replace(&detail.items);
         self.content.insert(detail.node, content);
     }
 
@@ -222,10 +275,10 @@ impl Replica {
     pub fn prepend(&mut self, node: &NodeId, mut items: Vec<Item>, more_before: bool) {
         let content = self.content.entry(node.clone()).or_default();
         items.retain(|item| !content.index.contains_key(&item.id));
-        items.append(&mut content.items);
-        content.items = items;
+        let have = content.all_items();
+        items.extend(have);
+        content.replace(&items);
         content.more_before = more_before;
-        content.reindex();
     }
 
     /// Takes in a whole changed file. Dropped if the changes have moved on.
@@ -348,6 +401,11 @@ impl Replica {
                     a.usage = usage.clone();
                 }
             }
+            Event::JobChanged { node, job } => {
+                if let Some(a) = self.agent_mut(node) {
+                    put_job(&mut a.jobs, job);
+                }
+            }
             Event::AskOpened { ask } => match self.asks.iter_mut().find(|a| a.id == ask.id) {
                 Some(open) => *open = ask.clone(),
                 None => self.asks.push(ask.clone()),
@@ -364,9 +422,8 @@ impl Replica {
                 self.content_mut(node).put(item);
             }
             Event::TextAppended { node, item, text } => {
-                let content = self.content_mut(node);
-                if let Some(&i) = content.index.get(item) {
-                    match &mut content.items[i].body {
+                if let Some(item) = self.content_mut(node).item_mut(item) {
+                    match &mut item.body {
                         ItemBody::Message { text: t, .. } | ItemBody::Thought { text: t } => {
                             t.push_str(text)
                         }
@@ -544,6 +601,16 @@ impl Replica {
 
     pub fn items(&self, node: &NodeId) -> &[Item] {
         self.content(node).map_or(&[], Content::items)
+    }
+
+    pub fn job_items(&self, node: &NodeId, job: &JobId) -> &[Item] {
+        self.content(node).map_or(&[], |c| c.job_items(job))
+    }
+
+    /// An agent's subagents and background commands, oldest first.
+    pub fn jobs(&self, node: &NodeId) -> &[Job] {
+        let agent = self.node(node).and_then(Node::agent);
+        agent.map_or(&[], |a| a.jobs.as_slice())
     }
 
     pub fn note(&self, node: &NodeId) -> Option<&NoteDoc> {

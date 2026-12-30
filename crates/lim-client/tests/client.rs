@@ -137,6 +137,7 @@ fn item(id: &str, text: &str) -> Item {
             role: Role::Agent,
             text: text.into(),
         },
+        job: None,
     }
 }
 

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileDiff, ItemId, Timestamp, TurnId};
+use crate::{FileDiff, ItemId, JobId, Timestamp, TurnId};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Item {
@@ -10,6 +10,9 @@ pub struct Item {
     #[serde(default)]
     pub turn: Option<TurnId>,
     pub at: Timestamp,
+    /// The subagent whose transcript it is in; `None` for the agent's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<JobId>,
     pub body: ItemBody,
 }
 

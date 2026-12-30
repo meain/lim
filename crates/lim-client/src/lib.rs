@@ -239,10 +239,9 @@ impl Client {
         if !self.connected || !content.more_before() || self.paging.contains_key(node) {
             return;
         }
-        let Some(first) = content.items().first() else {
+        let Some(before) = content.oldest().cloned() else {
             return;
         };
-        let before = first.id.clone();
         self.paging.insert(node.clone(), before.clone());
         self.request(Request::Page(node.clone(), before));
     }
@@ -328,7 +327,7 @@ impl Client {
             } => {
                 let asked = self.paging.remove(&node);
                 // Stale if the transcript has been reloaded since.
-                let first = self.replica.items(&node).first().map(|i| &i.id);
+                let first = self.replica.content(&node).and_then(|c| c.oldest());
                 if asked.is_some() && first == asked.as_ref() {
                     let had = self.replica.items(&node).len();
                     self.replica.prepend(&node, items, more_before);
@@ -379,10 +378,9 @@ impl Client {
         // paged in, if the two still overlap.
         let old = self.replica.content(&node);
         if let (Some(old), Some(first)) = (old, detail.items.first())
-            && let Some(at) = old.items().iter().position(|i| i.id == first.id)
-            && at > 0
+            && let mut items = old.before(&first.id)
+            && !items.is_empty()
         {
-            let mut items = old.items()[..at].to_vec();
             items.append(&mut detail.items);
             detail.items = items;
             detail.more_before = old.more_before();

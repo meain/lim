@@ -11,7 +11,9 @@ pub mod fake;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use lim_proto::{Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemId, Usage};
+use lim_proto::{
+    Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemId, Job, JobId, Usage,
+};
 
 /// Takes the events of a session. It may be called from inside a [`Session`]
 /// method, so it must only queue: no blocking, no calls back into the session.
@@ -56,6 +58,11 @@ pub trait Session: Send {
     /// Stops the current turn.
     fn cancel(&mut self) -> Result<(), Error>;
 
+    /// Stops a subagent or background command, without ending the turn.
+    fn stop_job(&mut self, _job: &JobId) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+
     fn set_model(&mut self, _model: &str) -> Result<(), Error> {
         Err(Error::Unsupported)
     }
@@ -98,6 +105,9 @@ pub enum HarnessEvent {
     TurnEnded {
         reason: StopReason,
     },
+    /// A subagent or background command started or moved on. Its `item` is one
+    /// this session reports.
+    Job(Job),
     /// The session is over.
     Exited {
         error: Option<String>,

@@ -1415,3 +1415,77 @@ fn a_database_from_before_marks_sent_comments_as_sent() {
     run(&server, Command::OpenReview { node: node.clone() });
     assert_eq!(changes(&server, &node).files[0].path, "f");
 }
+
+fn job(id: &str, parent: Option<&str>, kind: JobKind) -> Job {
+    Job {
+        id: id.into(),
+        parent: parent.map(Into::into),
+        kind,
+        title: id.into(),
+        state: JobState::Running,
+        step: None,
+        started_at: Timestamp(1),
+        ended_at: None,
+        item: None,
+    }
+}
+
+fn job_states(server: &Server, node: &NodeId) -> Vec<(String, JobState)> {
+    let replica = server.replica();
+    let jobs = replica.jobs(node).iter();
+    jobs.map(|j| (j.id.to_string(), j.state)).collect()
+}
+
+#[test]
+fn a_job_is_stopped_with_those_under_it_and_the_turn_goes_on() {
+    let w = world();
+    let inside = Item {
+        id: "i1".into(),
+        turn: None,
+        at: Timestamp(0),
+        job: Some("outer".into()),
+        body: ItemBody::Message {
+            role: Role::Agent,
+            text: "from the subagent".into(),
+        },
+    };
+    let script = vec![vec![
+        Step::Job(job("outer", None, JobKind::Subagent)),
+        Step::Job(job("inner", Some("outer"), JobKind::Command)),
+        Step::Job(job("other", None, JobKind::Command)),
+        Step::Item(inside),
+        Step::Hang,
+    ]];
+    let (server, _) = w.open(script);
+    let node = agent(&server, &w.work, Some("go"));
+    until("the jobs", || {
+        (job_states(&server, &node).len() == 3).then_some(())
+    });
+    let items = until("its item", || {
+        let items = detail(&server, &node).items;
+        items.iter().any(|i| i.job.is_some()).then_some(items)
+    });
+    assert_eq!(items.iter().filter(|i| i.job.is_some()).count(), 1);
+
+    let stop = Command::StopJob {
+        node: node.clone(),
+        job: "outer".into(),
+    };
+    run(&server, stop);
+    let stopped = JobState::Stopped;
+    until("the stop", || {
+        let states = job_states(&server, &node);
+        (states[0].1 == stopped && states[1].1 == stopped).then_some(())
+    });
+    assert_eq!(job_states(&server, &node)[2].1, JobState::Running);
+    assert_eq!(status(&server, &node), AgentStatus::Running);
+
+    // What still ran when the server went is not running when it returns.
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    assert!(
+        job_states(&server, &node)
+            .iter()
+            .all(|(_, s)| *s == stopped)
+    );
+}

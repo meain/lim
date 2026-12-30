@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use lim_proto::{
-    Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemBody, ItemId, Role, Timestamp,
-    ToolCall, Usage,
+    Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemBody, ItemId, Job, JobId, JobState,
+    Role, Timestamp, ToolCall, Usage,
 };
 
 use crate::{Error, Harness, HarnessEvent, Session, SessionSpec, Sink, StopReason};
@@ -32,6 +32,10 @@ pub enum Step {
     Usage(Usage),
     /// Names the session.
     Title(String),
+    /// A subagent or background command starting or moving on.
+    Job(Job),
+    /// An item of a subagent's transcript, or one a job points at.
+    Item(Item),
     /// Stays running until cancelled.
     Hang,
     /// The process dies.
@@ -86,6 +90,7 @@ impl Harness for FakeHarness {
             state: State::Idle,
             steps: VecDeque::new(),
             next_id: 0,
+            jobs: Vec::new(),
         }))
     }
 }
@@ -104,6 +109,7 @@ struct FakeSession {
     sink: Sink,
     state: State,
     next_id: u32,
+    jobs: Vec<Job>,
 }
 
 impl FakeSession {
@@ -118,6 +124,7 @@ impl FakeSession {
             turn: None,
             at: Timestamp(0),
             body,
+            job: None,
         }
     }
 
@@ -165,6 +172,12 @@ impl FakeSession {
                 }
                 Step::Usage(usage) => (self.sink)(HarnessEvent::Usage(usage)),
                 Step::Title(title) => (self.sink)(HarnessEvent::Title(title)),
+                Step::Job(job) => {
+                    self.jobs.retain(|j| j.id != job.id);
+                    self.jobs.push(job.clone());
+                    (self.sink)(HarnessEvent::Job(job));
+                }
+                Step::Item(item) => (self.sink)(HarnessEvent::ItemStarted(item)),
                 Step::Hang => {
                     self.state = State::Hanging;
                     return Ok(());
@@ -182,6 +195,23 @@ impl FakeSession {
 }
 
 impl Session for FakeSession {
+    /// Ends the job and every one under it.
+    fn stop_job(&mut self, job: &JobId) -> Result<(), Error> {
+        let mut stop = vec![job.clone()];
+        while let Some(id) = stop.pop() {
+            for job in &mut self.jobs {
+                if job.parent.as_ref() == Some(&id) {
+                    stop.push(job.id.clone());
+                }
+                if job.id == id && job.running() {
+                    job.state = JobState::Stopped;
+                    (self.sink)(HarnessEvent::Job(job.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn prompt(&mut self, text: &str) -> Result<(), Error> {
         match self.state {
             State::Idle => {}

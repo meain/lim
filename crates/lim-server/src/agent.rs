@@ -21,6 +21,7 @@ pub(crate) enum Msg {
     Respond(AskId, Answer),
     SetModel(String),
     SetMode(String),
+    StopJob(JobId),
     Harness(u64, Box<HarnessEvent>),
     Shutdown,
 }
@@ -130,6 +131,13 @@ impl Actor_ {
                         eprintln!("lim-server: {}: {e}", self.node);
                     }
                 }
+                Msg::StopJob(job) => {
+                    if let Some(s) = self.session.as_mut()
+                        && let Err(e) = s.stop_job(&job)
+                    {
+                        eprintln!("lim-server: {}: {e}", self.node);
+                    }
+                }
                 Msg::Harness(epoch, event) => {
                     if epoch == self.epoch && self.session.is_some() {
                         self.on_event(*event);
@@ -141,6 +149,10 @@ impl Actor_ {
             && !self.inner.stopping()
         {
             let _ = session.cancel();
+            // What it ran goes with it, and it can no longer say so.
+            let mut state = self.inner.state();
+            let events = lost_jobs(&state, &self.node);
+            self.commit(&mut state, events, Vec::new());
         }
         self.revoke();
     }
@@ -350,6 +362,22 @@ impl Actor_ {
                 self.commit(&mut state, events, side);
             }
             HarnessEvent::Title(title) => self.retitle(&title),
+            HarnessEvent::Job(mut job) => {
+                job.item = job.item.map(|i| ItemId::new(self.global(i.as_str())));
+                let mut state = self.inner.state();
+                // A job that moves on keeps the time it started.
+                let jobs = state.replica.jobs(&self.node);
+                if let Some(known) = jobs.iter().find(|j| j.id == job.id) {
+                    job.started_at = known.started_at;
+                    job.item = known.item.clone();
+                }
+                let node = self.node.clone();
+                self.commit(
+                    &mut state,
+                    vec![Event::JobChanged { node, job }],
+                    Vec::new(),
+                );
+            }
             HarnessEvent::ItemStarted(item) => self.item(item, true),
             HarnessEvent::ItemUpdated(item) => self.item(item, false),
             HarnessEvent::TextDelta { item, text } => {
@@ -426,6 +454,7 @@ impl Actor_ {
                                 role: Role::Agent,
                                 text: note.into(),
                             },
+                            job: None,
                         };
                         let mut state = self.inner.state();
                         let event = Event::ItemAdded {
@@ -763,9 +792,28 @@ fn last_message(state: &State, node: &NodeId, turn: &TurnId) -> Option<String> {
             ItemBody::Message {
                 role: Role::Agent,
                 text,
-            } if item.turn.as_ref() == Some(turn) && !text.is_empty() => Some(text),
+            } if item.turn.as_ref() == Some(turn) && item.job.is_none() && !text.is_empty() => {
+                Some(text)
+            }
             _ => None,
         })
+}
+
+/// Marks what an agent had running as stopped.
+fn lost_jobs(state: &State, node: &NodeId) -> Vec<Event> {
+    let running = state.replica.jobs(node).iter().filter(|j| j.running());
+    running
+        .map(|job| {
+            let mut job = job.clone();
+            job.state = JobState::Stopped;
+            job.step = None;
+            job.ended_at = Some(now());
+            Event::JobChanged {
+                node: node.clone(),
+                job,
+            }
+        })
+        .collect()
 }
 
 /// After a restart: nothing is running, so say so, and close what was open.
@@ -792,6 +840,9 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
             AgentStatus::Starting | AgentStatus::Running | AgentStatus::Waiting
         );
         if !busy && open.is_empty() {
+            let mut state = inner.state();
+            let events = lost_jobs(&state, &node);
+            state.commit(events, None, Vec::new())?;
             continue;
         }
         let mut closed = Vec::new();
@@ -826,6 +877,7 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
             ));
         }
         withdraw(&state, &node, &mut events);
+        events.extend(lost_jobs(&state, &node));
         events.extend(review.map(|changes| Event::ChangesChanged {
             node: node.clone(),
             changes,

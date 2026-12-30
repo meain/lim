@@ -1,12 +1,13 @@
 //! ACP session updates as harness events. No IO.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol::v1::schema as acp;
 use lim_proto::{
-    DiffLine, FileChange, FileDiff, Hunk, Item, ItemBody, ItemId, LineKind, Role, Timestamp,
-    ToolCall, ToolContent, ToolKind, ToolStatus, Usage,
+    DiffLine, FileChange, FileDiff, Hunk, Item, ItemBody, ItemId, Job, JobId, JobKind, JobState,
+    LineKind, Role, Timestamp, ToolCall, ToolContent, ToolKind, ToolStatus, Usage,
 };
 use serde_json::Value;
 
@@ -41,6 +42,17 @@ pub struct Mapper {
     tools: HashMap<String, Tool>,
     plan: Option<Item>,
     usage: Usage,
+    /// The subagent this is the transcript of.
+    job: Option<JobId>,
+    /// Background commands, by tool call id.
+    commands: HashMap<String, Command>,
+}
+
+/// A command left running in the background.
+struct Command {
+    job: Job,
+    /// The file it writes to.
+    output: Option<PathBuf>,
 }
 
 fn now() -> Timestamp {
@@ -68,16 +80,133 @@ impl Mapper {
             tools: HashMap::new(),
             plan: None,
             usage: Usage::default(),
+            job: None,
+            commands: HashMap::new(),
         }
+    }
+
+    /// For the transcript of a subagent.
+    pub fn for_job(job: JobId) -> Self {
+        Self {
+            job: Some(job),
+            ..Self::new()
+        }
+    }
+
+    /// Adds a line about something that goes on elsewhere, such as a subagent.
+    pub fn line(&mut self, title: String, out: &mut Vec<HarnessEvent>) -> Item {
+        self.close(out);
+        let item = self.item(ItemBody::Tool(ToolCall {
+            title,
+            kind: ToolKind::Other,
+            status: ToolStatus::Running,
+            content: Vec::new(),
+        }));
+        out.push(HarnessEvent::ItemStarted(item.clone()));
+        item
+    }
+
+    /// A whole message, such as what a subagent was asked.
+    pub fn message(&mut self, role: Role, text: String) -> Vec<HarnessEvent> {
+        let mut out = Vec::new();
+        self.close(&mut out);
+        let item = self.item(ItemBody::Message { role, text });
+        out.push(HarnessEvent::ItemStarted(item.clone()));
+        out.push(HarnessEvent::ItemUpdated(item));
+        out
+    }
+
+    /// The background commands still running, with their output files.
+    pub(super) fn running(&self) -> impl Iterator<Item = (&str, &JobId, Option<&Path>)> {
+        self.commands
+            .iter()
+            .filter(|(_, c)| c.job.running())
+            .map(|(key, c)| (key.as_str(), &c.job.id, c.output.as_deref()))
+    }
+
+    /// Takes what a background command has written so far.
+    pub(super) fn set_output(&mut self, key: &str, text: String) -> Vec<HarnessEvent> {
+        let mut out = Vec::new();
+        if let Some(tool) = self.tools.get_mut(key)
+            && tool.output != text
+            && !text.is_empty()
+        {
+            tool.output = text;
+            tool.item.body = ItemBody::Tool(render(tool));
+            out.push(HarnessEvent::ItemUpdated(tool.item.clone()));
+        }
+        out
+    }
+
+    /// Records how a background command ended. Only the first end counts.
+    pub(super) fn finish(&mut self, key: &str, state: JobState) -> Vec<HarnessEvent> {
+        match self.commands.get_mut(key) {
+            Some(command) if command.job.running() => {
+                command.job.state = state;
+                command.job.ended_at = Some(now());
+                vec![HarnessEvent::Job(command.job.clone())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Notices a command that went to the background, and its end. The tool
+    /// call itself completes as soon as the command is under way.
+    fn background(&mut self, key: &str, meta: Option<&acp::Meta>, out: &mut Vec<HarnessEvent>) {
+        let Some(tool) = self.tools.get(key) else {
+            return;
+        };
+        if let Some(command) = self.commands.get_mut(key) {
+            if command.output.is_none() {
+                command.output = output_file(meta, &tool.output);
+            }
+            if let Some(exit) = meta.and_then(|m| m.get("terminal_exit")) {
+                let state = match exit["exit_code"].as_i64() {
+                    Some(0) | None => JobState::Done,
+                    Some(_) => JobState::Failed,
+                };
+                out.extend(self.finish(key, state));
+            }
+            return;
+        }
+        let response = meta.and_then(|m| m.get("claudeCode"));
+        let named = response.is_some_and(|c| c["toolResponse"]["backgroundTaskId"].is_string());
+        let input = tool.call.raw_input.as_ref();
+        // A subagent's results carry no such id, so go by what was asked for.
+        let asked = input.is_some_and(|i| i["run_in_background"] == true)
+            && tool.call.status == acp::ToolCallStatus::Completed;
+        let Some(title) = input.and_then(|i| i["command"].as_str()) else {
+            return;
+        };
+        if !named && !asked {
+            return;
+        }
+        let job = Job {
+            id: JobId::new(key),
+            parent: self.job.clone(),
+            kind: JobKind::Command,
+            title: title.to_owned(),
+            state: JobState::Running,
+            step: None,
+            started_at: now(),
+            ended_at: None,
+            item: Some(tool.item.id.clone()),
+        };
+        let output = output_file(meta, &tool.output);
+        out.push(HarnessEvent::Job(job.clone()));
+        self.commands
+            .insert(key.to_owned(), Command { job, output });
     }
 
     fn item(&mut self, body: ItemBody) -> Item {
         self.next += 1;
+        let lane = self.job.as_ref().map_or("", JobId::as_str);
         Item {
-            id: ItemId::new(format!("{:x}-{}", self.run, self.next)),
+            id: ItemId::new(format!("{:x}-{lane}{}", self.run, self.next)),
             turn: None,
             at: now(),
             body,
+            job: self.job.clone(),
         }
     }
 
@@ -224,6 +353,7 @@ impl Mapper {
             terminal(tool, meta.as_ref());
             tool.item.body = ItemBody::Tool(render(tool));
             out.push(HarnessEvent::ItemUpdated(tool.item.clone()));
+            self.background(&key, meta.as_ref(), out);
             return;
         }
         let mut tool = Tool {
@@ -238,7 +368,8 @@ impl Mapper {
         terminal(&mut tool, meta.as_ref());
         tool.item.body = ItemBody::Tool(render(&tool));
         out.push(HarnessEvent::ItemStarted(tool.item.clone()));
-        self.tools.insert(key, tool);
+        self.tools.insert(key.clone(), tool);
+        self.background(&key, meta.as_ref(), out);
     }
 
     fn tool_update(&mut self, update: acp::ToolCallUpdate, out: &mut Vec<HarnessEvent>) {
@@ -258,6 +389,7 @@ impl Mapper {
             tool.item.body = ItemBody::Tool(after);
             out.push(HarnessEvent::ItemUpdated(tool.item.clone()));
         }
+        self.background(&key, update.meta.as_ref(), out);
     }
 
     fn plan(&mut self, plan: acp::Plan, out: &mut Vec<HarnessEvent>) {
@@ -300,6 +432,17 @@ impl Mapper {
             }
         }
     }
+}
+
+/// Where a background command writes, from its result or the text of it.
+fn output_file(meta: Option<&acp::Meta>, text: &str) -> Option<PathBuf> {
+    let response = meta.and_then(|m| m.get("claudeCode"));
+    if let Some(path) = response.and_then(|c| c["toolResponse"]["backgroundOutputPath"].as_str()) {
+        return Some(path.into());
+    }
+    let (_, rest) = text.split_once("Output is being written to: ")?;
+    let end = rest.find(".output")? + ".output".len();
+    Some(rest[..end].into())
 }
 
 fn body(stream: Stream, text: String) -> ItemBody {

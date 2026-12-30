@@ -10,6 +10,7 @@
 
 mod driver;
 mod map;
+mod process;
 mod profile;
 
 pub use map::Mapper;
@@ -18,7 +19,7 @@ pub use profile::{AcpConfig, Direction, FrameTap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lim_proto::{Answer, AskId, Capabilities, HarnessRef};
+use lim_proto::{Answer, AskId, Capabilities, HarnessRef, JobId};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
@@ -149,6 +150,13 @@ impl Session for AcpSession {
             return Err(Error::Exited);
         }
         self.send(Command::Cancel)
+    }
+
+    fn stop_job(&mut self, job: &JobId) -> Result<(), Error> {
+        if self.shared.lock().exited {
+            return Err(Error::Exited);
+        }
+        self.send(Command::StopJob(job.clone()))
     }
 
     fn set_model(&mut self, model: &str) -> Result<(), Error> {

@@ -70,6 +70,7 @@ mod tests {
                 role: Role::Agent,
                 text: text.into(),
             },
+            job: None,
         }
     }
 
