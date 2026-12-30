@@ -1,6 +1,7 @@
 //! What is open, kept in a file beside the data so that a restart changes
 //! nothing on screen. View state is the client's own: the server never sees it.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use lim_core::Replica;
@@ -21,6 +22,9 @@ pub struct Saved {
     details: bool,
     show_archived: bool,
     tree_width: Option<u32>,
+    /// Kept, so that what happens while the window is closed is marked too.
+    known: Option<HashMap<NodeId, u64>>,
+    unseen: HashSet<NodeId>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -54,6 +58,8 @@ impl Saved {
             details: view.details,
             show_archived: view.show_archived,
             tree_width: view.tree_width,
+            known: view.known.clone(),
+            unseen: view.unseen.clone(),
         }
     }
 
@@ -81,6 +87,8 @@ impl Saved {
         view.details = self.details;
         view.show_archived = self.show_archived;
         view.tree_width = self.tree_width;
+        view.known.clone_from(&self.known);
+        view.unseen.clone_from(&self.unseen);
         view.opened = view.act.is_some();
     }
 
@@ -113,6 +121,8 @@ mod tests {
         view.closed.insert("plan".into());
         view.tree_width = Some(320);
         view.show_archived = true;
+        view.notice(&replica);
+        view.unseen.insert("plan".into());
         let path = std::env::temp_dir().join(format!("lim-view-{}.json", std::process::id()));
         Saved::of(&view).store(&path).unwrap();
 
@@ -125,5 +135,7 @@ mod tests {
         assert!(back.closed.contains("plan"));
         assert_eq!(back.tree_width, Some(320));
         assert!(back.show_archived);
+        assert_eq!(back.known, view.known);
+        assert!(back.unseen.contains("plan"));
     }
 }

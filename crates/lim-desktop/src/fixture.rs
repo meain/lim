@@ -776,6 +776,7 @@ fn agent(status: AgentStatus) -> AgentInfo {
             ..Usage::default()
         },
         jobs: Vec::new(),
+        turns_ended: 0,
     }
 }
 

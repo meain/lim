@@ -713,6 +713,7 @@ pub(crate) fn add_node(
                 mode: spec.mode,
                 usage: Usage::default(),
                 jobs: Vec::new(),
+                turns_ended: 0,
             }))
         }
     };

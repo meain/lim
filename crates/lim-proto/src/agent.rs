@@ -21,6 +21,10 @@ pub struct AgentInfo {
     /// Subagents and background commands, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<Job>,
+    /// How many turns have ended, so that a client can tell that one has since
+    /// it last looked.
+    #[serde(default)]
+    pub turns_ended: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

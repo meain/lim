@@ -241,6 +241,11 @@ pub struct ViewState {
     pub dashboard: bool,
     /// Widget under the cursor on the dashboard.
     pub dash: usize,
+    /// Every node as of the last [`ViewState::notice`], with how many turns an
+    /// agent had ended. `None` before the first, when nothing counts as new.
+    pub known: Option<HashMap<NodeId, u64>>,
+    /// New, or an agent that finished a turn, and not opened since.
+    pub unseen: HashSet<NodeId>,
     /// The node of the column the tree last followed.
     followed: Option<NodeId>,
     /// Agents visited, most recent last.
@@ -386,6 +391,35 @@ impl ViewState {
             self.act = focused
                 .and_then(|f| self.cols.iter().position(|c| *c == f))
                 .or_else(|| self.act.and_then(|_| self.cols.len().checked_sub(1)));
+        }
+    }
+
+    /// Call after the replica changes: what is new or has finished since the
+    /// last call is unseen until it is looked at.
+    pub fn notice(&mut self, replica: &Replica) {
+        let before = self.known.take();
+        let known: HashMap<NodeId, u64> = replica
+            .walk()
+            .map(|(_, n)| (n.id.clone(), n.agent().map_or(0, |a| a.turns_ended)))
+            .collect();
+        if let Some(before) = before {
+            for (id, turns) in &known {
+                if before.get(id).is_none_or(|seen| turns > seen) {
+                    self.unseen.insert(id.clone());
+                }
+            }
+        }
+        self.unseen.retain(|id| known.contains_key(id));
+        self.known = Some(known);
+        self.look();
+    }
+
+    /// What the focused column shows has been seen.
+    pub fn look(&mut self) {
+        if !self.dashboard
+            && let Some(col) = self.act.and_then(|a| self.cols.get(a))
+        {
+            self.unseen.remove(&col.node);
         }
     }
 

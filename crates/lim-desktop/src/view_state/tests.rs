@@ -945,3 +945,36 @@ fn the_tree_follows_the_focused_column() {
     assert!(!s.view.follow(&s.replica));
     assert_eq!(marked(&s), parent.to_string());
 }
+
+#[test]
+fn a_new_node_or_a_finished_turn_is_unseen_until_opened() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.notice(&s.replica);
+    assert!(s.view.unseen.is_empty(), "the first look is the baseline");
+
+    let status = |s: &mut Sim, status| {
+        let node = "a1".into();
+        let event = lim_proto::Event::AgentStatusChanged { node, status };
+        let envelope = s.fixture.stamp(event);
+        s.replica.apply(&envelope);
+        s.view.notice(&s.replica);
+    };
+    status(&mut s, AgentStatus::Running);
+    assert!(s.view.unseen.is_empty());
+    status(&mut s, AgentStatus::Idle);
+    assert!(s.view.unseen.contains("a1"));
+    s.view.show("a1".into());
+    s.view.look();
+    assert!(s.view.unseen.is_empty());
+
+    // Nothing is marked while it is being looked at.
+    status(&mut s, AgentStatus::Running);
+    status(&mut s, AgentStatus::Idle);
+    assert!(s.view.unseen.is_empty());
+
+    s.view.act = None;
+    s.run(vec![send(Command::QuickNote { text: "hm".into() })]);
+    s.view.notice(&s.replica);
+    assert!(!s.view.unseen.is_empty());
+}

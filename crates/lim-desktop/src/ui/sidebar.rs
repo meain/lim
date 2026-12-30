@@ -429,6 +429,22 @@ impl App {
                             .into_any_element()
                     }
                 };
+                // A dot on the corner of the icon, clear of the status dots.
+                let unseen = !faded && self.view.unseen.contains(&n.id);
+                let glyph = div().relative().flex_none().child(glyph).when(unseen, |d| {
+                    d.child(
+                        div()
+                            .id(("unseen", row))
+                            .test_support()
+                            .debug_selector(move || format!("unseen-{row}"))
+                            .absolute()
+                            .top(px(-3.))
+                            .right(px(-3.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(p.here),
+                    )
+                });
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
                 div()
                     .id(("row", row))

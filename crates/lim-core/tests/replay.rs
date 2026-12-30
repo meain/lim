@@ -37,6 +37,7 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
             mode: None,
             usage: Usage::default(),
             jobs: Vec::new(),
+            turns_ended: 0,
         })),
     };
     Node {

@@ -380,6 +380,10 @@ impl Replica {
             }
             Event::AgentStatusChanged { node, status } => {
                 if let Some(a) = self.agent_mut(node) {
+                    let busy = matches!(a.status, AgentStatus::Running | AgentStatus::Waiting);
+                    if busy && matches!(status, AgentStatus::Idle | AgentStatus::Failed { .. }) {
+                        a.turns_ended += 1;
+                    }
                     a.status = status.clone();
                 }
             }

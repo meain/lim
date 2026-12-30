@@ -490,6 +490,7 @@ impl App {
             self.ready = true;
         }
         if self.ready {
+            self.view.notice(replica!(self));
             self.tell(window, cx);
         }
         self.run(effects, window, cx);
@@ -1477,6 +1478,8 @@ pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>, p: Pal
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Likewise, what you are now in is no longer unseen.
+        self.view.look();
         // However the focus moved, the tree marks the column you are in.
         if self.view.follow(replica!(self)) {
             self.reveal_row();
