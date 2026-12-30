@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.lim_ffi.LimClient
 import uniffi.lim_ffi.LimException
+import uniffi.lim_ffi.NoteDraft
 import uniffi.lim_ffi.Update
 import uniffi.lim_ffi.Wake
 
@@ -53,6 +54,14 @@ class Detail {
     }
 }
 
+/** A note being written in, or not saved yet. */
+class Writing(val draft: NoteDraft) {
+    /** Goes up when the draft changed other than by typing. */
+    var version by mutableIntStateOf(0)
+    /** The keyboard is in the middle of a word: others' changes wait. */
+    var composing = false
+}
+
 class Store(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lim", 0)
     private val main = Handler(Looper.getMainLooper())
@@ -80,6 +89,9 @@ class Store(app: Application) : AndroidViewModel(app) {
     var done by mutableIntStateOf(0)
         private set
     private val opening = mutableSetOf<String>()
+    val writings = mutableStateMapOf<String, Writing>()
+    /** Saves on their way, with the note each is of. */
+    private val saves = mutableMapOf<String, String>()
 
     init {
         pairing?.let(::connect)
@@ -108,6 +120,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         asks = emptyList()
         stack.clear()
         details.clear()
+        writings.clear()
+        saves.clear()
         prefs.edit().remove("url").remove("token").apply()
     }
 
@@ -159,13 +173,14 @@ class Store(app: Application) : AndroidViewModel(app) {
                 is Update.TextAppended -> item(update.node, update.item)
                 is Update.Screen -> screens += update.node
                 is Update.Scrollback -> freeze(update.node)
-                is Update.Done -> {
+                is Update.Done -> if (!saved(update.command, true)) {
                     done++
                     if (opening.remove(update.command)) update.created?.let(::open)
                 }
                 is Update.Failed -> {
                     opening.remove(update.command)
-                    failure = update.reason
+                    // One that met another change is merged and sent again.
+                    if (!saved(update.command, false) || update.code != "conflict") failure = update.reason
                 }
             }
         }
@@ -178,6 +193,51 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (inbox) asks = asks(client.asksJson())
         reload.forEach(::load)
         screens.forEach(::show)
+        writings.keys.toList().forEach(::catchUp)
+    }
+
+    /** The draft of an open note. */
+    fun writing(node: String): Writing? = writings[node] ?: details[node]?.json?.optJSONObject("note")?.let {
+        Writing(NoteDraft(it.getLong("revision").toULong(), it.getString("markdown"))).also { w -> writings[node] = w }
+    }
+
+    /** Takes in what others changed. */
+    fun catchUp(node: String) {
+        val writing = writings[node] ?: return
+        val note = details[node]?.json?.optJSONObject("note") ?: return
+        if (writing.composing) return
+        val before = writing.draft.text()
+        writing.draft.arrived(note.getLong("revision").toULong(), note.getString("markdown"))
+        if (writing.draft.text() != before) writing.version++
+    }
+
+    /** Saves a draft now; one that is on its way is followed by another. */
+    fun save(node: String) {
+        val client = client ?: return
+        val draft = writings[node]?.draft ?: return
+        val save = draft.save() ?: return
+        try {
+            saves[client.send(Commands.editNote(node, save.revision.toLong(), save.markdown))] = node
+        } catch (e: LimException) {
+            draft.saved(false)
+            failure = e.message
+        }
+    }
+
+    private fun saved(command: String, ok: Boolean): Boolean {
+        val node = saves.remove(command) ?: return false
+        val draft = writings[node]?.draft ?: return true
+        draft.saved(ok)
+        // After the poll, when what the note is now has been taken in.
+        main.post {
+            catchUp(node)
+            if (ok || !draft.dirty()) {
+                if (draft.dirty()) save(node) else if (node !in stack) writings.remove(node)
+            } else {
+                main.postDelayed({ save(node) }, 1000)
+            }
+        }
+        return true
     }
 
     private fun show(node: String) {
@@ -249,6 +309,12 @@ class Store(app: Application) : AndroidViewModel(app) {
     fun close(id: String) {
         if (stack.remove(id)) {
             live(id)
+            writings[id]?.let {
+                it.draft.leave()
+                it.composing = false
+                save(id)
+                if (!it.draft.saving()) writings.remove(id)
+            }
             details.remove(id)
             client?.unsubscribe(id)
         }

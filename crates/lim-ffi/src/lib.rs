@@ -10,6 +10,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
+use lim_core::draft::{Caret, Draft};
 use lim_core::units;
 use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
 use serde::Serialize;
@@ -173,28 +174,26 @@ pub struct NoteUnit {
     pub done: Option<bool>,
 }
 
-/// Splits a note.
-#[uniffi::export]
-pub fn note_units(markdown: String) -> Vec<NoteUnit> {
+fn shown(markdown: &str, all: Vec<units::Unit>) -> Vec<NoteUnit> {
     use units::Kind;
-    let all = units::units(&markdown).into_iter();
-    all.map(|u| NoteUnit {
-        kind: match u.kind {
-            Kind::Heading(level) => UnitKind::Heading { level },
-            Kind::Paragraph => UnitKind::Paragraph,
-            Kind::Item => UnitKind::Item,
-            Kind::Quote => UnitKind::Quote,
-            Kind::Table => UnitKind::Table,
-            Kind::Fence => UnitKind::Fence,
-            Kind::Code => UnitKind::Code,
-        },
-        depth: u.depth as u32,
-        start: u.range.start as u64,
-        end: u.range.end as u64,
-        source: markdown[u.range].into(),
-        done: u.task.map(|t| t.done),
-    })
-    .collect()
+    all.into_iter()
+        .map(|u| NoteUnit {
+            kind: match u.kind {
+                Kind::Heading(level) => UnitKind::Heading { level },
+                Kind::Paragraph => UnitKind::Paragraph,
+                Kind::Item => UnitKind::Item,
+                Kind::Quote => UnitKind::Quote,
+                Kind::Table => UnitKind::Table,
+                Kind::Fence => UnitKind::Fence,
+                Kind::Code => UnitKind::Code,
+            },
+            depth: u.depth as u32,
+            start: u.range.start as u64,
+            end: u.range.end as u64,
+            source: markdown[u.range].into(),
+            done: u.task.map(|t| t.done),
+        })
+        .collect()
 }
 
 /// The unit a comment on `quote`, first made at byte `start`, is about now.
@@ -204,12 +203,158 @@ pub fn place_comment(markdown: String, quote: String, start: u64) -> Option<u32>
     units::place(&markdown, &all, &quote, start as usize).map(|i| i as u32)
 }
 
-/// The note with the checkbox of the unit at byte `start` turned over.
+/// The units of a note being written in, and which of them is.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct DraftView {
+    pub units: Vec<NoteUnit>,
+    pub at: Option<u32>,
+    pub clashes: Vec<DraftClash>,
+}
+
+/// Lines that someone else changed too.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct DraftClash {
+    /// The unit it is shown under.
+    pub unit: u32,
+    pub theirs: String,
+}
+
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct DraftSave {
+    pub revision: u64,
+    pub markdown: String,
+}
+
+/// See [`lim_core::draft::Draft`]. Offsets are in UTF-16 units, as in Kotlin.
+#[derive(uniffi::Object)]
+pub struct NoteDraft {
+    inner: Mutex<Draft>,
+}
+
+fn utf16(text: &str, byte: usize) -> u32 {
+    let units = text.char_indices().take_while(|(i, _)| *i < byte);
+    units.map(|(_, c)| c.len_utf16() as u32).sum()
+}
+
+fn byte(text: &str, utf16: u32) -> usize {
+    let mut left = utf16 as usize;
+    for (i, c) in text.char_indices() {
+        if left < c.len_utf16() {
+            return i;
+        }
+        left -= c.len_utf16();
+    }
+    text.len()
+}
+
 #[uniffi::export]
-pub fn tick_unit(markdown: String, start: u64) -> Option<String> {
-    let mut all = units::units(&markdown).into_iter();
-    let unit = all.find(|u| u.range.start as u64 == start)?;
-    Some(units::tick(&markdown, unit.task?))
+impl NoteDraft {
+    #[uniffi::constructor]
+    pub fn new(revision: u64, markdown: String) -> Self {
+        Self {
+            inner: Mutex::new(Draft::new(revision, &markdown)),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        self.lock().text().into()
+    }
+
+    pub fn view(&self) -> DraftView {
+        let draft = self.lock();
+        let (units, at) = draft.units();
+        let clashes = draft.clashes().iter();
+        let clashes = clashes.map(|c| DraftClash {
+            unit: units
+                .partition_point(|u| u.range.start <= c.mine.start)
+                .saturating_sub(1) as u32,
+            theirs: c.theirs.clone(),
+        });
+        DraftView {
+            clashes: clashes.collect(),
+            units: shown(draft.text(), units),
+            at: at.map(|i| i as u32),
+        }
+    }
+
+    pub fn begin(&self, unit: u32) {
+        self.lock().begin(unit as usize, Caret::End);
+    }
+
+    pub fn leave(&self) {
+        self.lock().leave();
+    }
+
+    /// The source of the unit being written in.
+    pub fn value(&self) -> String {
+        self.lock().value().into()
+    }
+
+    pub fn caret(&self) -> u32 {
+        let draft = self.lock();
+        utf16(draft.value(), draft.selection().end)
+    }
+
+    /// `now` is in milliseconds, from any start.
+    pub fn typed(&self, value: String, caret: u32, now: u64) {
+        let at = byte(&value, caret);
+        self.lock().typed(&value, at..at, now);
+    }
+
+    /// False if a newline belongs there.
+    pub fn enter(&self, caret: u32) -> bool {
+        let mut draft = self.lock();
+        let at = byte(draft.value(), caret);
+        draft.moved(at..at);
+        draft.enter()
+    }
+
+    pub fn tick(&self, unit: u32) {
+        let mut draft = self.lock();
+        let task = draft.units().0.get(unit as usize).and_then(|u| u.task);
+        if let Some(task) = task {
+            draft.tick(task);
+        }
+    }
+
+    pub fn undo(&self) -> bool {
+        self.lock().undo()
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.lock().dirty()
+    }
+
+    pub fn saving(&self) -> bool {
+        self.lock().saving()
+    }
+
+    /// What to send, unless a save is on its way.
+    pub fn save(&self) -> Option<DraftSave> {
+        let (revision, markdown) = self.lock().save()?;
+        Some(DraftSave { revision, markdown })
+    }
+
+    pub fn saved(&self, ok: bool) {
+        self.lock().saved(ok);
+    }
+
+    pub fn arrived(&self, revision: u64, markdown: String) {
+        let mut draft = self.lock();
+        if draft.revision() != revision {
+            draft.arrived(revision, &markdown);
+        }
+    }
+
+    pub fn resolve(&self, clash: u32, theirs: bool) {
+        self.lock().resolve(clash as usize, theirs);
+    }
+}
+
+impl NoteDraft {
+    fn lock(&self) -> MutexGuard<'_, Draft> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -408,12 +553,26 @@ mod tests {
     #[test]
     fn splits_and_ticks_notes() {
         let md = "é\n\n- [ ] do it\n";
-        let all = note_units(md.into());
+        let draft = NoteDraft::new(1, md.into());
+        let all = draft.view().units;
         assert_eq!((all[1].start, all[1].end), (4, 15));
         assert_eq!(all[1].done, Some(false));
-        assert_eq!(tick_unit(md.into(), 4).unwrap(), "é\n\n- [x] do it\n");
-        assert_eq!(tick_unit(md.into(), 0), None);
+        draft.tick(1);
+        assert_eq!(draft.text(), "é\n\n- [x] do it\n");
         assert_eq!(place_comment(md.into(), "- [x] do it".into(), 0), Some(1));
+    }
+
+    #[test]
+    fn a_draft_counts_as_kotlin_does() {
+        let draft = NoteDraft::new(1, "a\n\nend".into());
+        draft.begin(0);
+        draft.typed("😀é b".into(), 3, 1);
+        assert_eq!(draft.caret(), 3);
+        assert!(draft.enter(3));
+        assert_eq!(draft.text(), "😀é\n\nb\n\nend");
+        assert_eq!((draft.value(), draft.caret()), ("b".into(), 0));
+        assert_eq!(draft.view().at, Some(1));
+        assert_eq!(draft.save().unwrap().revision, 1);
     }
 
     #[test]

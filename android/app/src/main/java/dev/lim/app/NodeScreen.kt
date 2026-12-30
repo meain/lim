@@ -45,12 +45,20 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.delay
+import android.os.SystemClock
 import org.json.JSONObject
 import uniffi.lim_ffi.NoteUnit
 import uniffi.lim_ffi.UnitKind
-import uniffi.lim_ffi.noteUnits
 import uniffi.lim_ffi.placeComment
-import uniffi.lim_ffi.tickUnit
 
 @Composable
 fun ColumnScope.NodeScreen(store: Store, id: String) {
@@ -121,27 +129,128 @@ private fun Note(store: Store, node: Node, detail: Detail) {
         }
         return
     }
-    val revision = note.getLong("revision")
-    val units = remember(markdown) { noteUnits(markdown) }
+    val writing = store.writing(node.id) ?: return
+    // Read so that a change of the draft draws this again.
+    var typed by remember(node.id) { mutableIntStateOf(0) }
+    val view = remember(node.id, markdown, writing.version, typed) { writing.draft.view() }
+    val text = remember(view) { writing.draft.text() }
+    val editable = node.type == "note"
+    val at = view.at?.toInt() ?: -1
     val comments = detail.json.optJSONArray("comments").objects().filter { !it.optBoolean("resolved") }
-    var picked by rememberSaveable(markdown) { mutableIntStateOf(-1) }
+    var picked by rememberSaveable(node.id) { mutableIntStateOf(-1) }
     val placed = comments.groupBy { c ->
         val anchor = c.getJSONObject("anchor")
-        placeComment(markdown, anchor.optString("quote"), anchor.optLong("start").toULong())?.toInt() ?: -1
+        placeComment(text, anchor.optString("quote"), anchor.optLong("start").toULong())?.toInt() ?: -1
     }
-    units.forEachIndexed { i, unit ->
-        UnitView(
-            unit,
-            Modifier.fillMaxWidth().background(if (picked == i) p.sel else p.surface).clickable { picked = if (picked == i) -1 else i },
-        ) {
-            tickUnit(markdown, unit.start)?.let { store.send(Commands.editNote(node.id, revision, it)) }
+    // A second after the last change; Store saves again what came after that.
+    LaunchedEffect(typed) {
+        if (typed > 0) {
+            delay(1000)
+            store.save(node.id)
+        }
+    }
+    // Leaving the app or the screen saves too.
+    DisposableEffect(node.id) { onDispose { store.save(node.id) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { store.save(node.id) }
+    fun change(then: () -> Unit) {
+        then()
+        writing.version++
+        typed++
+    }
+    fun write(i: Int) {
+        picked = -1
+        writing.draft.begin(i.toUInt())
+        writing.version++
+    }
+    fun stop() {
+        writing.composing = false
+        writing.draft.leave()
+        writing.version++
+        store.save(node.id)
+        store.catchUp(node.id)
+    }
+    BackHandler(at >= 0) { stop() }
+    if (view.units.isEmpty() && editable) TextButton({ write(0) }) { Text("Write") }
+    view.units.forEachIndexed { i, unit ->
+        if (i == at) {
+            UnitField(writing, unit, { typed++ }) { stop() }
+        } else {
+            UnitView(
+                unit,
+                Modifier.fillMaxWidth().background(if (picked == i) p.sel else p.surface).clickable { picked = if (picked == i) -1 else i },
+            ) {
+                if (editable) {
+                    change { writing.draft.tick(i.toUInt()) }
+                    store.save(node.id)
+                }
+            }
+        }
+        view.clashes.forEachIndexed { n, clash ->
+            if (clash.unit.toInt() == i) {
+                Column(Modifier.fillMaxWidth().background(p.raised).padding(8.dp)) {
+                    Dim(if (clash.theirs.isBlank()) "Someone else deleted this meanwhile" else "Meanwhile changed to")
+                    if (clash.theirs.isNotBlank()) Text(clash.theirs)
+                    Row {
+                        TextButton({ change { writing.draft.resolve(n.toUInt(), true) } }) { Text("Use theirs") }
+                        TextButton({ change { writing.draft.resolve(n.toUInt(), false) } }) { Text("Keep mine") }
+                    }
+                }
+            }
         }
         placed[i]?.forEach { Comment(store, node.id, it) }
-        if (picked == i) NewComment(store, node, revision, unit) { picked = -1 }
+        if (picked == i && at < 0) {
+            if (editable) Button({ write(i) }) { Text("Edit") }
+            NewComment(store, node, note.getLong("revision"), unit) { picked = -1 }
+        }
     }
     placed[-1]?.let { lost ->
         Dim("On text that has since changed")
         lost.forEach { Comment(store, node.id, it) }
+    }
+}
+
+/** The unit being written in, as its source. */
+@Composable
+private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done: () -> Unit) {
+    val draft = writing.draft
+    fun now() = TextFieldValue(draft.value(), TextRange(draft.caret().toInt()))
+    var field by remember(writing.version) { mutableStateOf(now()) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val raw = unit.kind is UnitKind.Fence || unit.kind is UnitKind.Table || unit.kind is UnitKind.Code
+    val type = MaterialTheme.typography
+    val level = (unit.kind as? UnitKind.Heading)?.level?.toInt()
+    val style = when {
+        raw -> Code
+        level == 1 -> type.titleLarge
+        level != null -> type.titleMedium
+        else -> type.bodyLarge
+    }
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            field,
+            { next ->
+                val before = field
+                field = next
+                writing.composing = next.composition != null
+                if (next.text != before.text) {
+                    val caret = next.selection.end
+                    val newline = next.text.length == before.text.length + 1 && next.text.getOrNull(caret - 1) == '\n'
+                    if (!newline || !draft.enter((caret - 1).toUInt())) {
+                        draft.typed(next.text, caret.toUInt(), SystemClock.uptimeMillis().toULong())
+                    }
+                    // A new paragraph or item: the field moves there.
+                    if (draft.value() != next.text) {
+                        writing.composing = false
+                        writing.version++
+                    }
+                    typed()
+                }
+            },
+            Modifier.fillMaxWidth().focusRequester(focus),
+            textStyle = style,
+        )
+        Button(done) { Text("Done") }
     }
 }
 

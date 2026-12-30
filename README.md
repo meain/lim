@@ -89,6 +89,8 @@ make stop
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |
 | `c` | comment on a paragraph, list item or line |
+| `i` / `Enter` / `e`, or a click | in a note: write there. `Esc` stops, `↑` `↓` go on to the next piece, `Enter` starts a new one, `Tab` `Shift-Tab` indent a list item |
+| `⌘z` / `⇧⌘z` | undo, redo your changes to the note |
 | `t`, or click its box | in a note: tick or untick a step |
 | `Space c a` / `n` / `e` | start an agent, new note, new terminal |
 | `Space k`, then `r` `g` `p` `t` `i` | mark the row red, green, purple, teal, pink |
@@ -182,7 +184,7 @@ From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim
 
 A terminal shows its screen with a command line and the keys a phone lacks.
 
-In a note, tap a checkbox to tick it and a paragraph to comment on it.
+In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
 
 In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 
