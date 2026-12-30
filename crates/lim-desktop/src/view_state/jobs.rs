@@ -128,6 +128,8 @@ impl ViewState {
         if replica.jobs(&node).is_empty() {
             return Self::toast("No subagents or commands");
         }
+        // The popup hangs from the header of the agent's chat.
+        self.show(node.clone());
         self.jobs_menu = Some(JobsMenu::new(node));
         Vec::new()
     }

@@ -816,6 +816,19 @@ fn keys_walk_the_jobs_and_stop_one_with_those_under_it(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_popup_shows_when_asked_for_from_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx) = open_jobs(cx);
+    // From a job's column, and with the tree focused.
+    keys(cx, "space b enter space b");
+    assert!(cx.debug_bounds("job-row-0").is_some());
+    keys(cx, "escape");
+    cx.update(|_, cx| view.update(cx, |app, _| app.view.act = None));
+    frame(cx);
+    keys(cx, "space b");
+    assert!(cx.debug_bounds("job-row-0").is_some());
+}
+
+#[gpui_kit::test]
 fn a_command_opens_on_its_output_and_can_be_stopped_there(cx: &mut TestAppContext) {
     let (view, cx) = open_jobs(cx);
     keys(cx, "space b j enter");
