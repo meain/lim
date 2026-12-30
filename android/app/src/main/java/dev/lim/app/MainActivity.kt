@@ -37,4 +37,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         store.resume()
     }
+
+    override fun onPause() {
+        super.onPause()
+        store.pause()
+    }
 }

@@ -222,6 +222,7 @@ fn failed(inner: &Inner, schedule: &Schedule, parent: Option<NodeId>, error: &st
             usage: Usage::default(),
             jobs: Vec::new(),
             turns_ended: 1,
+            seen_turns: Some(0),
             step: None,
             history: Vec::new(),
         })),
@@ -367,6 +368,12 @@ pub(crate) fn wanted(state: &State, agent: &NodeId) -> bool {
 /// Archives a run with nothing in it to read.
 pub(crate) fn put_away(inner: &Arc<Inner>, state: &mut State, agent: &NodeId) {
     let mut out = Outcome::default();
+    if let Some(info) = state.replica.node(agent).and_then(Node::agent) {
+        out.events.push(Event::AgentSeen {
+            node: agent.clone(),
+            turns: info.turns_ended,
+        });
+    }
     commands::archive(state, &mut out, agent.clone());
     if let Err(e) = commands::finish(inner, state, None, out) {
         eprintln!("lim-server: {agent}: not archived: {}", e.message);

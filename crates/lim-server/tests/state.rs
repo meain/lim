@@ -474,6 +474,25 @@ impl lim_harness::Harness for Named {
     }
 }
 
+/// Its sessions never come up.
+struct Broken;
+
+impl lim_harness::Harness for Broken {
+    fn info(&self) -> HarnessRef {
+        Named("fake").info()
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+    fn start(
+        &self,
+        _: lim_harness::SessionSpec,
+        _: lim_harness::Sink,
+    ) -> Result<Box<dyn lim_harness::Session>, lim_harness::Error> {
+        Err(lim_harness::Error::Unsupported)
+    }
+}
+
 struct Quiet;
 
 impl lim_harness::Session for Quiet {
@@ -486,6 +505,50 @@ impl lim_harness::Session for Quiet {
     fn cancel(&mut self) -> Result<(), lim_harness::Error> {
         Ok(())
     }
+}
+
+#[test]
+fn what_was_read_on_one_device_is_read_on_all() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![say("one")], vec![say("two")]]);
+    let node = agent(&server, &w.work, Some("hi"));
+    let info = |server: &Server| {
+        let replica = server.replica();
+        replica.node(&node).unwrap().agent().unwrap().clone()
+    };
+    turns(&server, &node, 1);
+    assert!(info(&server).unread());
+    let seen = |turns| Command::MarkSeen {
+        node: node.clone(),
+        turns,
+    };
+    run(&server, seen(1));
+    assert!(!info(&server).unread());
+    prompt(&server, &node, "more");
+    turns(&server, &node, 2);
+    assert!(info(&server).unread());
+    // A device that is behind, or ahead of what there is, changes nothing.
+    run(&server, seen(1));
+    assert!(info(&server).unread());
+    run(&server, seen(9));
+    assert_eq!(info(&server).seen_turns, Some(2));
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    assert!(!info(&server).unread());
+}
+
+#[test]
+fn an_agent_that_never_starts_is_unread() {
+    let w = world();
+    let harness = std::sync::Arc::new(Broken);
+    let server = Server::open(w.config(), vec![harness]).unwrap();
+    let node = agent(&server, &w.work, Some("hi"));
+    until("it to fail", || {
+        matches!(status(&server, &node), AgentStatus::Failed { .. }).then_some(())
+    });
+    let replica = server.replica();
+    let info = replica.node(&node).unwrap().agent().unwrap();
+    assert!(info.unread());
 }
 
 #[test]

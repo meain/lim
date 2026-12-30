@@ -484,6 +484,7 @@ impl Client {
             | Event::WidgetUpdated { .. }
             | Event::TerminalStatusChanged { .. }
             | Event::AgentStatusChanged { .. }
+            | Event::AgentSeen { .. }
             | Event::AgentConfigured { .. }
             // An agent's jobs are part of its node.
             | Event::JobChanged { .. } => Update::Tree,

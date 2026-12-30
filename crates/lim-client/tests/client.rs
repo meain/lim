@@ -433,3 +433,26 @@ fn slash_commands_are_asked_for_once_and_again_after_a_reconnect() {
     client.send(Command::QuickNote { text: "hi".into() });
     assert!(matches!(conn.recv(), ClientFrame::Command { .. }));
 }
+
+#[test]
+fn a_dead_connection_is_noticed_when_asked() {
+    let (server, mut client, wake) = Server::new();
+    let (mut conn, _) = server.accept();
+    conn.welcome(false);
+    conn.snapshot(0, &[]);
+    until(&mut client, &wake, |u| *u == Update::Reset);
+    // This end answers nothing, as one behind a sleeping phone's old route.
+    let asked = Instant::now();
+    client.retry_now();
+    let (mut next, _) = server.accept();
+    assert!(asked.elapsed() < Duration::from_secs(8));
+    next.welcome(true);
+    until(&mut client, &wake, |u| *u == Update::Connected);
+    // One that answers stays.
+    client.retry_now();
+    client.send(Command::QuickNote { text: "hi".into() });
+    assert!(matches!(next.recv(), ClientFrame::Command { .. }));
+    next.event(Some(1), added("b"));
+    until(&mut client, &wake, |u| *u == Update::Tree);
+    assert!(client.connected());
+}

@@ -86,6 +86,41 @@ class LimTest {
     }
 
     @Test
+    fun finishedAgentsAreTheUnreadOnesThatAreDone() {
+        fun of(id: String, status: String, seen: String) = Row(0, node(JSONObject(
+            """{"id":"$id","parent":null,"title":"$id","kind":{"type":"agent","status":{"state":"$status"},"turns_ended":2$seen}}""",
+        )))
+        val rows = listOf(
+            of("read", "idle", ",\"seen_turns\":2"),
+            of("before", "idle", ""),
+            of("a", "idle", ",\"seen_turns\":1"),
+            of("busy", "running", ",\"seen_turns\":1"),
+            of("asks", "idle", ",\"seen_turns\":1"),
+            of("b", "failed", ",\"seen_turns\":0"),
+        )
+        assertEquals(listOf("a", "b"), finished(rows, setOf("asks"), emptyList()).map { it.id })
+        assertEquals(listOf("b", "a"), finished(rows, setOf("asks"), listOf("a")).map { it.id })
+    }
+
+    @Test
+    fun aCardSaysWhatWasAskedAndWhatCameOfIt() {
+        fun message(turn: String, role: String, text: String, job: String = "") =
+            JSONObject("""{"id":"x","turn":"$turn"$job,"body":{"type":"message","role":"$role","text":"$text"}}""")
+        val detail = JSONObject(
+            """{"turns":[{"id":"t1","prompt":"old","started_at":0,"ended_at":1000,"files":[]},
+            {"id":"t2","prompt":"Last: `finish_run`\n\n---\n\nlook at CI","started_at":0,"ended_at":2520000,"files":[{},{}]}]}""",
+        )
+        val items = listOf(
+            message("t1", "agent", "first"), message("t2", "agent", "done"),
+            message("t2", "agent", "inner", ",\"job\":\"j\""),
+        )
+        assertEquals(Outcome("look at CI", "done", "42 min · 2 files changed"), outcome(detail, items))
+        val never = outcome(JSONObject("{}"), listOf(message("t", "user", "hi")))
+        assertEquals(Outcome("hi", null, "Did not start"), never)
+        assertEquals("1 h 5 min", lasted(65 * 60_000L))
+    }
+
+    @Test
     fun collapsingHidesTheWholeSubtree() {
         val tree = listOf("a" to 0, "b" to 1, "c" to 2, "d" to 0).map { (id, depth) ->
             Row(depth, node(JSONObject("""{"id":"$id","parent":null,"title":"$id","kind":{"type":"note"}}""")))

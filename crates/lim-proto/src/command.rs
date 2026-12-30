@@ -61,6 +61,12 @@ pub enum Command {
         node: NodeId,
         text: String,
     },
+    /// The user has seen what came of its first `turns` turns
+    /// ([`crate::AgentInfo::turns_ended`]).
+    MarkSeen {
+        node: NodeId,
+        turns: u64,
+    },
     Interrupt {
         node: NodeId,
     },

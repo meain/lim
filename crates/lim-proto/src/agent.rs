@@ -25,6 +25,10 @@ pub struct AgentInfo {
     /// it last looked.
     #[serde(default)]
     pub turns_ended: u64,
+    /// How many of them the user has seen, on any device. `None` is all: a turn
+    /// that ends after that sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_turns: Option<u64>,
     /// What it is doing now, in one line; `None` when it is not running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
@@ -32,6 +36,13 @@ pub struct AgentInfo {
     /// lasts until the next.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<Stint>,
+}
+
+impl AgentInfo {
+    /// Whether a turn has ended that the user has not seen.
+    pub fn unread(&self) -> bool {
+        self.seen_turns.is_some_and(|seen| self.turns_ended > seen)
+    }
 }
 
 /// How far back [`AgentInfo::history`] goes, in milliseconds.

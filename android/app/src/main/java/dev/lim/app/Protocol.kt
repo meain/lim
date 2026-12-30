@@ -41,6 +41,15 @@ data class Node(
     val harness get() = kind.optJSONObject("harness")?.optString("id").orEmpty()
 
     val status get() = kind.optJSONObject("status")?.optString("state")
+    /** Why an agent failed. */
+    val error get() = kind.optJSONObject("status")?.str("error")
+
+    val model get() = kind.str("model")
+    val models get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("models"))
+
+    val turnsEnded get() = kind.optLong("turns_ended")
+    /** A turn has ended that was seen on no device. Without a count, all were. */
+    val unread get() = type == "agent" && !kind.isNull("seen_turns") && turnsEnded > kind.optLong("seen_turns")
 
     // JSONObject has no equality, so compare what it was read from.
     override fun equals(other: Any?) = other is Node && other.raw == raw
@@ -64,6 +73,44 @@ fun visible(rows: List<Row>, collapsed: Set<String>): List<Row> {
         if (it.depth > hidden) return@filter false
         hidden = if (it.node.id in collapsed) it.depth else Int.MAX_VALUE
         true
+    }
+}
+
+/** The agents that are done and unread, those in [later] last, in that order. */
+fun finished(rows: List<Row>, needed: Set<String>, later: List<String>): List<Node> = rows.map { it.node }
+    .filter { it.unread && it.id !in needed && it.status !in setOf("running", "starting", "waiting") }
+    .sortedBy { later.indexOf(it.id) }
+
+/** What came of an agent's last turn. */
+data class Outcome(val asked: String?, val said: String?, val about: String)
+
+fun outcome(detail: JSONObject, items: List<JSONObject>): Outcome {
+    val turn = detail.optJSONArray("turns").objects().lastOrNull { !it.isNull("ended_at") }
+    fun last(role: String) = items.lastOrNull {
+        val body = it.optJSONObject("body")
+        body?.optString("type") == "message" && body.optString("role") == role && it.isNull("job") &&
+            body.optString("text").isNotBlank() && (turn == null || it.str("turn") == turn.optString("id"))
+    }?.getJSONObject("body")?.optString("text")
+    val asked = (turn?.str("prompt") ?: last("user"))?.let {
+        // What a schedule tells its agent before the user's own words.
+        if ("`finish_run`" in it) it.substringAfter("\n\n---\n\n") else it
+    }
+    val files = turn?.optJSONArray("files")?.length() ?: 0
+    val changed = when (files) {
+        0 -> "no files changed"
+        1 -> "1 file changed"
+        else -> "$files files changed"
+    }
+    val about = if (turn == null) "Did not start" else lasted(turn.optLong("ended_at") - turn.optLong("started_at")) + " · " + changed
+    return Outcome(asked?.takeIf { it.isNotBlank() }, last("agent"), about)
+}
+
+fun lasted(ms: Long): String {
+    val seconds = ms / 1000
+    return when {
+        seconds < 60 -> "$seconds s"
+        seconds < 3600 -> "${seconds / 60} min"
+        else -> "${seconds / 3600} h ${seconds / 60 % 60} min"
     }
 }
 
@@ -102,6 +149,8 @@ data class Harness(
     val unavailable: String?,
     val models: List<Option>,
     val modes: List<Option>,
+    /** The mode last chosen for one of its agents. */
+    val lastMode: String? = null,
 )
 
 data class StartOptions(
@@ -121,6 +170,7 @@ fun startOptions(json: String): StartOptions {
             Harness(
                 it.getString("id"), it.getString("label"), it.str("unavailable"),
                 choices(it.optJSONArray("models")), choices(it.optJSONArray("modes")),
+                it.str("last_mode"),
             )
         },
         o.str("default_cwd"),
@@ -261,6 +311,11 @@ object Commands {
         command("answer", "ask" to ask, "answer" to JSONObject().put("type", "option").put("id", option))
     fun reply(ask: String, text: String) =
         command("answer", "ask" to ask, "answer" to JSONObject().put("type", "text").put("text", text))
+    fun setArchived(node: String, archived: Boolean) = command("set_archived", "node" to node, "archived" to archived)
+    fun rename(node: String, title: String) = command("rename_node", "node" to node, "title" to title)
+    fun setModel(node: String, model: String) = command("set_model", "node" to node, "model" to model)
+    fun markSeen(node: String, turns: Long) = command("mark_seen", "node" to node, "turns" to turns)
+    fun quickNote(text: String) = command("quick_note", "text" to text)
     fun openReview(node: String) = command("open_review", "node" to node)
     /** [end] is the snapshot the reader saw; [comments] the unsent ones to send. */
     fun decide(node: String, accept: Boolean, note: String?, end: String? = null, comments: List<String>? = null) = command(

@@ -412,7 +412,14 @@ impl Replica {
             Event::AgentStatusChanged { node, status } => {
                 if let Some(a) = self.agent_mut(node) {
                     let busy = matches!(a.status, AgentStatus::Running | AgentStatus::Waiting);
-                    if busy && matches!(status, AgentStatus::Idle | AgentStatus::Failed { .. }) {
+                    // One that never got going is news as well.
+                    let ended = match status {
+                        AgentStatus::Idle => busy,
+                        AgentStatus::Failed { .. } => busy || a.status == AgentStatus::Starting,
+                        _ => false,
+                    };
+                    if ended {
+                        a.seen_turns.get_or_insert(a.turns_ended);
                         a.turns_ended += 1;
                     }
                     a.status = status.clone();
@@ -420,6 +427,12 @@ impl Replica {
                         a.step = None;
                     }
                     remember(&mut a.history, envelope.at, status.phase());
+                }
+            }
+            Event::AgentSeen { node, turns } => {
+                if let Some(a) = self.agent_mut(node) {
+                    let seen = (*turns).min(a.turns_ended);
+                    a.seen_turns = a.seen_turns.map(|before| before.max(seen));
                 }
             }
             Event::AgentStepped { node, step } => {

@@ -344,6 +344,7 @@ impl Fixture {
                     })
                     .collect()
             }
+            Command::MarkSeen { node, turns } => vec![Event::AgentSeen { node, turns }],
             Command::Resume { node } => vec![Event::AgentStatusChanged {
                 node,
                 status: AgentStatus::Running,
@@ -897,6 +898,7 @@ fn agent(status: AgentStatus) -> AgentInfo {
         },
         jobs: Vec::new(),
         turns_ended: 0,
+        seen_turns: None,
         step: None,
         history: Vec::new(),
     }

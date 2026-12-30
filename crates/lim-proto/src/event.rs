@@ -86,6 +86,11 @@ pub enum Event {
         node: NodeId,
         step: String,
     },
+    /// The user has seen what came of its first `turns` turns.
+    AgentSeen {
+        node: NodeId,
+        turns: u64,
+    },
     /// What the harness reported about itself once its session was up.
     AgentConfigured {
         node: NodeId,

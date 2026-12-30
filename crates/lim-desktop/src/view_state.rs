@@ -251,10 +251,12 @@ pub struct ViewState {
     /// Widget under the cursor on the dashboard.
     pub dash: usize,
     /// Every node as of the last [`ViewState::notice`], with how many turns an
-    /// agent had ended. `None` before the first, when nothing counts as new.
+    /// agent has ended. `None` before the first, when nothing counts as new.
     pub known: Option<HashMap<NodeId, u64>>,
     /// New, or an agent that finished a turn, and not opened since.
     pub unseen: HashSet<NodeId>,
+    /// How many turns of an agent the server was last told were seen.
+    told: HashMap<NodeId, u64>,
     /// The reader's changes to drafts agents wrote.
     pub letters: crate::ui::letters::Edits,
     /// The node of the column the tree last followed.
@@ -480,33 +482,45 @@ impl ViewState {
         }
     }
 
-    /// Call after the replica changes: what is new or has finished since the
-    /// last call is unseen until it is looked at.
+    /// Call after the replica changes. An agent is unseen when a turn has ended
+    /// that no device has shown; anything else when it is new since the last
+    /// call and has not been looked at here.
     pub fn notice(&mut self, replica: &Replica) {
         let before = self.known.take();
-        let known: HashMap<NodeId, u64> = replica
-            .walk()
-            .map(|(_, n)| (n.id.clone(), n.agent().map_or(0, |a| a.turns_ended)))
-            .collect();
-        if let Some(before) = before {
-            for (id, turns) in &known {
-                if before.get(id).is_none_or(|seen| turns > seen) {
+        let mut known = HashMap::new();
+        for (_, node) in replica.walk() {
+            let id = &node.id;
+            let ended = node.agent().map_or(0, |a| a.turns_ended);
+            known.insert(id.clone(), ended);
+            if let Some(agent) = node.agent() {
+                let told = self.told.get(id).is_some_and(|told| *told >= ended);
+                if agent.unread() && !told {
                     self.unseen.insert(id.clone());
+                } else {
+                    self.unseen.remove(id);
                 }
+            } else if before.as_ref().is_some_and(|b| !b.contains_key(id)) {
+                self.unseen.insert(id.clone());
             }
         }
         self.unseen.retain(|id| known.contains_key(id));
+        self.told.retain(|id, _| known.contains_key(id));
         self.known = Some(known);
-        self.look();
     }
 
-    /// What the focused column shows has been seen.
-    pub fn look(&mut self) {
-        if !self.dashboard
-            && let Some(col) = self.act.and_then(|a| self.cols.get(a))
-        {
-            self.unseen.remove(&col.node);
+    /// What the focused column shows has been seen. For an agent the server is
+    /// to be told, with the command this returns, so that other devices know.
+    pub fn look(&mut self, replica: &Replica) -> Option<Command> {
+        if self.dashboard || self.unseen.is_empty() {
+            return None;
         }
+        let node = self.act.and_then(|a| self.cols.get(a))?.node.clone();
+        if !self.unseen.remove(&node) {
+            return None;
+        }
+        let turns = replica.node(&node)?.agent()?.turns_ended;
+        self.told.insert(node.clone(), turns);
+        Some(Command::MarkSeen { node, turns })
     }
 
     /// Gives the keyboard to the tree.

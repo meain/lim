@@ -389,6 +389,13 @@ fn run(
                 out.events.push(Event::NodeRenamed { node, title });
             }
         }
+        Command::MarkSeen { node, turns } => {
+            let info = agent_info(state, &node)?;
+            // Two devices may both say so.
+            if info.seen_turns.is_some_and(|seen| turns > seen) {
+                out.events.push(Event::AgentSeen { node, turns });
+            }
+        }
         Command::Interrupt { node } => {
             if !agent_info(state, &node)?.capabilities_of(inner).interrupt {
                 return Err(error(ErrorCode::Unsupported, "the agent cannot be stopped"));
@@ -675,6 +682,7 @@ pub(crate) fn add_node(
                 usage: Usage::default(),
                 jobs: Vec::new(),
                 turns_ended: 0,
+                seen_turns: Some(0),
                 step: None,
                 history: Vec::new(),
             }))

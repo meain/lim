@@ -83,7 +83,7 @@ make stop
 | right click, or `+` `⋯` on a tree row | menu for a row, the tree, an inbox entry, a column header, a paragraph or a diff line |
 | `<` `>` `=` `q` | move, widen, close a column |
 | `Space b` | the agent's subagents and background commands: `j` `k` move, `Enter` opens one read only, `x` stops it and what is under it, `h` `l` fold |
-| blue dot | on a row's icon: new; in place of an agent's: it finished a turn, and you have not opened it since |
+| blue dot | on a row's icon: new; in place of an agent's: it finished a turn, and you have not opened it since, here or on the phone |
 | `A` / `Space Z` | archive (stops its agents) or restore; show archived rows, greyed, where they were |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
@@ -220,6 +220,10 @@ A terminal shows its screen with a command line and the keys a phone lacks.
 In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
 
 Typing `/` in a message lists the agent's commands on the phone too.
+
+**Finished**, under what needs you, goes through the agents that are done and unread, one at a time: what you asked, the last message, how long it took and how many files changed. Archive it, reply, or put it off with Later, which leaves it unread. What you read on one device is read on the others.
+
+`⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **+ Note** saves a quick note, and can start an agent under it.
 
 In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 

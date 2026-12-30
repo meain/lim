@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -224,15 +225,18 @@ fun TopBar(title: String, back: (() -> Unit)?, trailing: @Composable () -> Unit 
 @Composable
 fun App(store: Store, modifier: Modifier) {
     Column(modifier.fillMaxSize()) {
-        val open = store.stack.lastOrNull()
-        when {
-            store.pairing == null -> Pair(store)
-            open == null -> Home(store)
-            else -> {
-                BackHandler { store.close(open) }
-                NodeScreen(store, open)
+        Column(Modifier.weight(1f)) {
+            val open = store.stack.lastOrNull()
+            when {
+                store.pairing == null -> Pair(store)
+                open == null -> if (store.catching) CatchUp(store) else Home(store)
+                else -> {
+                    BackHandler { store.close(open) }
+                    NodeScreen(store, open)
+                }
             }
         }
+        UndoBar(store)
     }
     store.failure?.let {
         AlertDialog(
@@ -283,15 +287,16 @@ fun icon(type: String) = when (type) {
     else -> "·"
 }
 
-/** State by shape: filled needs you, ring running, cross failed, dash interrupted. */
+/** State by shape: filled needs you or, in the other colour, is done and unread, ring running, cross failed, dash interrupted. */
 @Composable
-fun StatusDot(status: String?, needed: Boolean) {
+fun StatusDot(status: String?, needed: Boolean, unread: Boolean = false) {
     val p = LocalPalette.current
     Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
         when {
             needed || status == "waiting" -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.need))
             status == "running" || status == "starting" -> Box(Modifier.size(8.dp).border(1.5.dp, p.ink2, CircleShape))
             status == "failed" -> Text("×", color = p.bad)
+            unread -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.here))
             status == "interrupted" -> Box(Modifier.width(8.dp).height(2.dp).background(p.ink3))
         }
     }
@@ -331,13 +336,18 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
 
 @Composable
 private fun Home(store: Store) {
-    var starting by rememberSaveable { mutableStateOf(false) }
+    var noting by rememberSaveable { mutableStateOf(false) }
     var opening by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val p = LocalPalette.current
-    if (starting) {
-        BackHandler { starting = false }
-        StartAgent(store) { starting = false }
+    store.starting?.let { asked ->
+        BackHandler { store.starting = null }
+        StartAgent(store, asked) { store.starting = null }
+        return
+    }
+    if (noting) {
+        BackHandler { noting = false }
+        QuickNote(store) { noting = false }
         return
     }
     if (opening) {
@@ -347,11 +357,12 @@ private fun Home(store: Store) {
     }
     TopBar("Lim", null) {
         if (!store.connected) Dim("Connecting…")
-        TextButton({ starting = true }) { Text("+ Agent") }
-        TextButton({ opening = true }) { Text("+ Terminal") }
+        TextButton({ noting = true }) { Text("+ Note") }
+        TextButton({ store.starting = Starting(null, "") }) { Text("+ Agent") }
         Box {
             TextButton({ menu = true }) { Text("⋮") }
             DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("New terminal") }, { menu = false; opening = true })
                 DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })
             }
         }
@@ -368,11 +379,13 @@ private fun Home(store: Store) {
             }
             items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
         }
+        val finished = store.finished().size
+        if (finished > 0) item(key = "finished") { FinishedRow(store, finished) }
         val parents = store.rows.mapNotNullTo(HashSet()) { it.node.parent }
         items(visible(store.rows, store.collapsed), key = { it.node.id }) { (depth, node) ->
             Row(
-                Modifier.fillMaxWidth().clickable { store.open(node.id) }.height(36.dp)
-                    .padding(start = (4 + depth * 16).dp, end = 8.dp),
+                Modifier.fillMaxWidth().clickable { store.open(node.id) }.heightIn(min = 40.dp)
+                    .padding(start = (4 + depth * 16).dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -386,9 +399,11 @@ private fun Home(store: Store) {
                 Text(
                     node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = mark ?: Color.Unspecified,
+                    fontWeight = if (store.unread(node)) FontWeight.SemiBold else null,
                 )
                 if (node.type == "terminal") endedTag(node)?.let { Dim(it) }
-                else StatusDot(node.status, node.id in needed)
+                else StatusDot(node.status, node.id in needed, store.unread(node))
+                RowMenu(store, node)
             }
         }
         if (store.rows.isEmpty()) item { Dim("Nothing here yet.", Modifier.padding(16.dp)) }
@@ -397,7 +412,7 @@ private fun Home(store: Store) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StartAgent(store: Store, close: () -> Unit) {
+private fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
     // Read again when the tree or the connection changes.
     val options = remember(store.rows, store.connected) { store.startOptions() }
     var chosen by rememberSaveable { mutableStateOf("") }
@@ -405,16 +420,17 @@ private fun StartAgent(store: Store, close: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     var cwd by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
-    var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var parent by rememberSaveable { mutableStateOf<String?>(null) }
+    var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(asked.text)) }
+    var parent by rememberSaveable { mutableStateOf(asked.parent) }
     val harness = options.harnesses.firstOrNull { it.id == chosen } ?: options.harnesses.firstOrNull()
+    LaunchedEffect(harness?.id) { if (mode == null) mode = harness?.lastMode }
     // Used when the field is left empty.
     val fallback = options.defaultCwd ?: options.directories.firstOrNull()
     TopBar("Start an agent", close)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.harnesses.forEach {
-                FilterChip(it.id == harness?.id, { chosen = it.id; model = null; mode = null }, { Text(it.label) })
+                FilterChip(it.id == harness?.id, { chosen = it.id; model = null; mode = it.lastMode }, { Text(it.label) })
             }
         }
         harness?.unavailable?.let { Text(it, color = LocalPalette.current.bad) }
@@ -452,7 +468,7 @@ private fun StartAgent(store: Store, close: () -> Unit) {
                 val name = title.trim()
                 store.send(
                     Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.text.ifBlank { null }, model, mode),
-                    openCreated = true,
+                    store::open,
                 )
                 close()
             },
@@ -491,7 +507,7 @@ private fun NewTerminal(store: Store, close: () -> Unit) {
         )
         Button(
             onClick = {
-                store.send(Commands.newTerminal(parent, command.trim().ifEmpty { null }), openCreated = true)
+                store.send(Commands.newTerminal(parent, command.trim().ifEmpty { null }), store::open)
                 close()
             },
             enabled = store.connected,

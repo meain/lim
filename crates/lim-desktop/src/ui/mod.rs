@@ -1713,7 +1713,13 @@ impl Render for App {
             self.focused = focused;
         }
         // Likewise, what you are now in is no longer unseen.
-        self.view.look();
+        // Someone has to be there to see it, and the server to be told.
+        if window.is_window_active()
+            && self.connected
+            && let Some(command) = self.view.look(replica!(self))
+        {
+            self.backend.send(command);
+        }
         // However the focus moved, the tree marks the column you are in.
         if self.view.follow(replica!(self)) {
             self.reveal_row();

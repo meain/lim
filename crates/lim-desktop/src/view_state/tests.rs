@@ -1047,15 +1047,37 @@ fn a_new_node_or_a_finished_turn_is_unseen_until_opened() {
     status(&mut s, AgentStatus::Idle);
     assert!(s.view.unseen.contains("a1"));
     s.view.show("a1".into());
-    s.view.look();
+    let command = s.view.look(&s.replica).unwrap();
     assert!(s.view.unseen.is_empty());
+    // Until the server has it, the agent still counts as unread there.
+    s.view.notice(&s.replica);
+    assert!(s.view.unseen.is_empty());
+    s.run(vec![send(command)]);
+    assert!(
+        !s.replica
+            .node(&"a1".into())
+            .unwrap()
+            .agent()
+            .unwrap()
+            .unread()
+    );
 
     // Nothing is marked while it is being looked at.
     status(&mut s, AgentStatus::Running);
     status(&mut s, AgentStatus::Idle);
+    assert!(s.view.look(&s.replica).is_some());
+    assert!(s.view.look(&s.replica).is_none());
+
+    // Read on another device, it is read here.
+    s.view.act = None;
+    status(&mut s, AgentStatus::Running);
+    status(&mut s, AgentStatus::Idle);
+    assert!(s.view.unseen.contains("a1"));
+    let (node, turns) = ("a1".into(), 3);
+    s.run(vec![send(Command::MarkSeen { node, turns })]);
+    s.view.notice(&s.replica);
     assert!(s.view.unseen.is_empty());
 
-    s.view.act = None;
     s.run(vec![send(Command::QuickNote { text: "hm".into() })]);
     s.view.notice(&s.replica);
     assert!(!s.view.unseen.is_empty());

@@ -63,6 +63,9 @@ class Writing(val draft: NoteDraft) {
     var composing = false
 }
 
+/** An agent about to be started: where, and what its message begins as. */
+data class Starting(val parent: String?, val text: String)
+
 class Store(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lim", 0)
     private val main = Handler(Looper.getMainLooper())
@@ -92,7 +95,24 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** Goes up when the `/` commands of some folder arrive or change. */
     var slash by mutableIntStateOf(0)
         private set
-    private val opening = mutableSetOf<String>()
+    /** What to do with the node a command creates. */
+    private val opening = mutableMapOf<String, (String) -> Unit>()
+    /** The form for a new agent, when it is open. */
+    var starting by mutableStateOf<Starting?>(null)
+    /** Whether the finished agents are being gone through. */
+    var catching by mutableStateOf(false)
+        private set
+    /** Those put off meanwhile, the first one first. */
+    private val later = mutableStateListOf<String>()
+    /** How many turns of an agent are known here to be seen, before the server says so. */
+    private val told = mutableStateMapOf<String, Long>()
+    /** What was archived last, while that can be undone. */
+    var archived by mutableStateOf<Node?>(null)
+        private set
+    /** Loaded without being open. */
+    private var peeked = emptyList<String>()
+    /** The app is in front of someone. */
+    private var watched = false
     val writings = mutableStateMapOf<String, Writing>()
     /** Saves on their way, with the note each is of. */
     private val saves = mutableMapOf<String, String>()
@@ -126,6 +146,13 @@ class Store(app: Application) : AndroidViewModel(app) {
         details.clear()
         writings.clear()
         saves.clear()
+        opening.clear()
+        starting = null
+        catching = false
+        later.clear()
+        told.clear()
+        archived = null
+        peeked = emptyList()
         prefs.edit().remove("url").remove("token").apply()
     }
 
@@ -180,7 +207,7 @@ class Store(app: Application) : AndroidViewModel(app) {
                 is Update.Scrollback -> freeze(update.node)
                 is Update.Done -> if (!saved(update.command, true)) {
                     done++
-                    if (opening.remove(update.command)) update.created?.let(::open)
+                    opening.remove(update.command)?.let { then -> update.created?.let(then) }
                 }
                 is Update.Failed -> {
                     opening.remove(update.command)
@@ -199,6 +226,69 @@ class Store(app: Application) : AndroidViewModel(app) {
         reload.forEach(::load)
         screens.forEach(::show)
         writings.keys.toList().forEach(::catchUp)
+        look()
+    }
+
+    /** What is on screen has been seen. */
+    private fun look() {
+        if (watched) stack.lastOrNull()?.let(::node)?.let(::seen)
+    }
+
+    fun seen(node: Node) {
+        if (!node.unread || (told[node.id] ?: 0) >= node.turnsEnded) return
+        told[node.id] = node.turnsEnded
+        send(Commands.markSeen(node.id, node.turnsEnded))
+    }
+
+    fun unread(node: Node) = node.unread && (told[node.id] ?: 0) < node.turnsEnded
+
+    /** The finished agents nobody has looked at. */
+    fun finished(): List<Node> =
+        finished(rows, asks.mapTo(HashSet()) { it.agent }, later).filter(::unread)
+
+    fun catchUp(open: Boolean) {
+        later.clear()
+        catching = open
+    }
+
+    fun later(node: Node) {
+        later.remove(node.id)
+        later.add(node.id)
+    }
+
+    fun archive(node: Node) {
+        // Gone from the list at once, but it stays unread in case of an undo.
+        told[node.id] = node.turnsEnded
+        archived = node
+        send(Commands.setArchived(node.id, true))
+    }
+
+    fun restore(node: Node) {
+        told.remove(node.id)
+        archived = null
+        send(Commands.setArchived(node.id, false))
+    }
+
+    fun forgetArchived(node: Node) {
+        if (archived == node) archived = null
+    }
+
+    /** Loads these without opening them, and lets go of the ones before. */
+    fun peek(nodes: List<String>) {
+        val before = peeked
+        peeked = nodes
+        for (id in nodes) if (id !in details) subscribe(id)
+        for (id in before) if (id !in nodes && id !in stack) unsubscribe(id)
+    }
+
+    private fun subscribe(id: String) {
+        details[id] = Detail()
+        client?.subscribe(id)
+        load(id)
+    }
+
+    private fun unsubscribe(id: String) {
+        if (details.remove(id) != null) client?.unsubscribe(id)
     }
 
     /** The draft of an open note. */
@@ -310,12 +400,9 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     /** An open node is brought forward, never opened twice. */
     fun open(id: String) {
-        if (!stack.remove(id)) {
-            details[id] = Detail()
-            client?.subscribe(id)
-            load(id)
-        }
+        if (!stack.remove(id) && id !in details) subscribe(id)
         stack.add(id)
+        look()
     }
 
     fun close(id: String) {
@@ -327,8 +414,8 @@ class Store(app: Application) : AndroidViewModel(app) {
                 save(id)
                 if (!it.draft.saving()) writings.remove(id)
             }
-            details.remove(id)
-            client?.unsubscribe(id)
+            if (id !in peeked) unsubscribe(id)
+            look()
         }
     }
 
@@ -336,16 +423,23 @@ class Store(app: Application) : AndroidViewModel(app) {
         client?.page(node)
     }
 
+    /** Asks at once whether the connection still works, and what is new. */
     fun resume() {
+        watched = true
         client?.retryNow()
+        look()
+    }
+
+    fun pause() {
+        watched = false
     }
 
     /** Commands sent while disconnected go out on reconnecting. */
-    fun send(command: String, openCreated: Boolean = false) {
+    fun send(command: String, created: ((String) -> Unit)? = null) {
         val client = client ?: return
         try {
             val id = client.send(command)
-            if (openCreated) opening += id
+            if (created != null) opening[id] = created
         } catch (e: LimException) {
             failure = e.message
         }

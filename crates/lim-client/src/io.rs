@@ -13,7 +13,7 @@ use lim_proto::{
 };
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::time::{Instant, interval, sleep, timeout};
+use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -25,6 +25,8 @@ const MAX_DELAY: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A ping is sent this often, and a connection silent for three is dropped.
 const PING: Duration = Duration::from_secs(15);
+/// How long a connection has to answer when asked whether it is still there.
+const PROOF: Duration = Duration::from_secs(4);
 /// Snapshots of a big tree exceed the library's defaults.
 const MAX_FRAME: usize = 256 << 20;
 
@@ -203,11 +205,13 @@ async fn open(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
-    let connecting = timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(&endpoint.url, Some(config), true),
-    );
-    tokio::pin!(connecting);
+    let connect = || {
+        timeout(
+            CONNECT_TIMEOUT,
+            tokio_tungstenite::connect_async_with_config(&endpoint.url, Some(config), true),
+        )
+    };
+    let mut connecting = Box::pin(connect());
     loop {
         tokio::select! {
             connected = &mut connecting => {
@@ -218,6 +222,8 @@ async fn open(
             }
             request = requests.recv() => match request {
                 None => return Err(End::Gone),
+                // One begun before the phone slept may never get anywhere.
+                Some(Request::Retry) => connecting = Box::pin(connect()),
                 Some(request) => { state.note(request); }
             },
         }
@@ -255,11 +261,14 @@ async fn drive(
 
     let mut ping = interval(PING);
     let mut heard = Instant::now();
+    // When it has to have answered.
+    let mut proof: Option<Instant> = None;
     loop {
         tokio::select! {
             message = socket.next() => {
                 let Some(Ok(message)) = message else { return Err(End::Lost) };
                 heard = Instant::now();
+                proof = None;
                 let Message::Text(text) = message else { continue };
                 // Frames from a newer server that do not parse are skipped.
                 let Ok(frame) = serde_json::from_str::<ServerFrame>(&text) else { continue };
@@ -301,12 +310,23 @@ async fn drive(
                     let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
                     return Ok(Gone);
                 };
+                // A phone that slept may hold a connection that is long dead.
+                if matches!(request, Request::Retry) && proof.is_none() {
+                    let ping = socket.send(Message::Ping(Default::default()));
+                    if !matches!(timeout(PROOF, ping).await, Ok(Ok(()))) {
+                        return Err(End::Lost);
+                    }
+                    proof = Some(Instant::now() + PROOF);
+                }
                 // Before the welcome it is only recorded, and sent then.
                 if let Some(frame) = state.note(request)
                     && *welcomed
                 {
                     send(&mut socket, &frame).await?;
                 }
+            }
+            () = sleep_until(proof.unwrap_or(heard)), if proof.is_some() => {
+                return Err(End::Lost);
             }
             _ = ping.tick() => {
                 if heard.elapsed() > PING * 3 {
