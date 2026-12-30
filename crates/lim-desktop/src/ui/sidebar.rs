@@ -9,6 +9,7 @@ use lim_proto::{AgentStatus, NodeId, NodeKind, TerminalStatus};
 
 use super::menu::Target;
 use super::{App, age, icon, kind_icon, replica};
+use crate::keys::Act;
 use crate::notify::plain;
 use crate::theme::Palette;
 use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
@@ -320,6 +321,43 @@ impl App {
             }))
     }
 
+    /// Under the rows, when anything is archived: how much is out of sight,
+    /// and the switch for it.
+    fn archived_foot(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let p = self.palette;
+        let replica = replica!(self);
+        let hidden = replica.walk().count() - replica.live().count();
+        let said = match (hidden, self.view.show_archived) {
+            (0, _) => return None,
+            (_, true) => "Archived shown".to_owned(),
+            (n, false) => format!("{n} archived hidden"),
+        };
+        Some(
+            div()
+                .id("archived")
+                .test_support()
+                .debug_selector(|| "archived".into())
+                .flex()
+                .flex_none()
+                .justify_between()
+                .mt(px(8.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(4.))
+                .text_size(px(12.))
+                .text_color(p.ink3)
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.sel))
+                .child(said)
+                .child(self.keymap.shown(Act::Archived))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let effects = this.view.run(Act::Archived, replica!(this), &this.keymap);
+                    this.run(effects, window, cx);
+                    cx.notify();
+                })),
+        )
+    }
+
     pub(super) fn sidebar(
         &mut self,
         width: f32,
@@ -365,6 +403,8 @@ impl App {
                 let fold = n.id.clone();
                 let waiting = replica.ask_of(&n.id).is_some();
                 let done = matches!(n.kind, NodeKind::Task { done: true });
+                // Greyed with everything under what is archived.
+                let faded = replica.is_archived(&n.id);
                 let menu_on = matches!(
                     self.menu_target(),
                     Some(Target::Row(id) | Target::Add(id)) if *id == n.id
@@ -377,9 +417,17 @@ impl App {
                         .w(px(14.))
                         .text_center()
                         .text_size(px(12.))
+                        .when(faded, |d| d.opacity(0.4))
                         .child(emoji.clone())
                         .into_any_element(),
-                    None => icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)).into_any_element(),
+                    None => {
+                        let color = color.filter(|_| !faded).unwrap_or(p.ink3);
+                        div()
+                            .flex_none()
+                            .when(faded, |d| d.opacity(0.5))
+                            .child(icon(kind_icon(&n.kind), color))
+                            .into_any_element()
+                    }
                 };
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
                 div()
@@ -443,6 +491,7 @@ impl App {
                             .when(depth == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .when_some(color, |d, c| d.text_color(c))
                             .when(done, |d| d.line_through().text_color(p.ink3))
+                            .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
                             .child(n.title.clone()),
                     )
                     .children(ended(&n.kind).map(|how| {
@@ -481,12 +530,18 @@ impl App {
                                     .child(icon(IconName::RefreshCw, p.ink3).size(px(10.)))
                             }),
                     )
-                    .children(agent.and_then(|a| dot(&a.status, waiting, p)))
+                    // Archiving is what stopped it, so that says nothing.
+                    .children(
+                        agent
+                            .filter(|_| !faded)
+                            .and_then(|a| dot(&a.status, waiting, p)),
+                    )
                     .children(std::mem::take(&mut zones[row]))
                     // Over the drop zones, so that they take their clicks.
                     .child(tools)
             })
             .collect();
+        let archived = self.archived_foot(cx);
         div()
             .id("tree")
             .flex()
@@ -506,5 +561,6 @@ impl App {
             )
             .child(inbox)
             .children(rows)
+            .children(archived)
     }
 }

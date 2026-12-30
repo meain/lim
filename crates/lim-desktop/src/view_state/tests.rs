@@ -470,22 +470,49 @@ fn a_long_directory_keeps_its_end() {
 }
 
 #[test]
-fn archive_hides_a_subtree_and_restore_brings_it_back() {
+fn archived_rows_hide_and_show_where_they_were() {
     let mut s = Sim::new();
     s.view.act = None;
     s.view.closed.clear();
+    let rows = |s: &Sim| -> Vec<(usize, NodeId)> {
+        let rows = s.view.visible(&s.replica);
+        rows.iter().map(|(d, n)| (*d, n.id.clone())).collect()
+    };
+    let all = rows(&s);
     s.view.put_cursor(&"ship".into(), &s.replica);
-    let rows = s.view.visible(&s.replica).len();
     s.press("A");
     assert!(
         s.replica.node(&"ship".into()).is_some(),
         "nothing is deleted"
     );
-    assert!(s.view.visible(&s.replica).len() < rows);
+    assert!(rows(&s).len() < all.len());
     assert!(s.view.cols.iter().all(|c| !s.replica.is_archived(&c.node)));
     s.press("space Z");
-    s.enter("");
-    assert_eq!(s.view.visible(&s.replica).len(), rows);
+    assert_eq!(rows(&s), all);
+    // The same key on the archived row brings it back.
+    s.view.put_cursor(&"ship".into(), &s.replica);
+    s.press("A");
+    assert!(!s.replica.is_archived(&"ship".into()));
+    s.press("space Z");
+    assert_eq!(rows(&s), all);
+}
+
+#[test]
+fn an_archived_node_opens_only_while_archived_rows_show() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+    s.view.put_cursor(&"plan".into(), &s.replica);
+    s.press("A");
+    assert!(!s.cols().contains(&"plan"));
+    s.press("space Z");
+    s.view.put_cursor(&"plan".into(), &s.replica);
+    s.press("enter");
+    s.view.clamp(&s.replica);
+    assert!(s.cols().contains(&"plan"));
+    s.view.act = None;
+    s.press("space Z");
+    assert!(!s.cols().contains(&"plan"));
 }
 
 #[test]

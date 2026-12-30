@@ -129,7 +129,12 @@ impl App {
         };
         let rename = entry(Act::Rename, "Rename", IconName::Pencil);
         let move_node = entry(Act::MoveNode, "Move to...", IconName::FolderInput);
-        let archive = entry(Act::Archive, "Archive", IconName::Archive);
+        // What is inside something archived comes back with it, not by itself.
+        let archive = |id: &NodeId| match replica.node(id) {
+            Some(n) if n.archived => Some(entry(Act::Archive, "Restore", IconName::Archive)),
+            _ if replica.is_archived(id) => None,
+            _ => Some(entry(Act::Archive, "Archive", IconName::Archive)),
+        };
         let delete = entry(Act::Delete, "Delete", IconName::Trash);
         // What only this kind of node can do.
         let own = |id: &NodeId| match replica.node(id).map(|n| &n.kind) {
@@ -164,13 +169,21 @@ impl App {
             Target::Row(id) if replica.node(id).is_some() => vec![
                 vec![rename, move_node, pin(id)],
                 own(id),
-                vec![archive, delete],
+                archive(id).into_iter().chain([delete]).collect(),
             ],
             Target::Row(_) => Vec::new(),
             Target::Add(_) => vec![new_entries()],
             Target::Tree => vec![
                 new_entries(),
-                vec![entry(Act::Archived, "Archived items", IconName::Archive)],
+                vec![entry(
+                    Act::Archived,
+                    if self.view.show_archived {
+                        "Hide archived"
+                    } else {
+                        "Show archived"
+                    },
+                    IconName::Archive,
+                )],
             ],
             Target::Ask(id) => {
                 let mut answers = Vec::new();
@@ -217,7 +230,7 @@ impl App {
                 let main = col.view == View::Main;
                 if !more {
                     let node = if main {
-                        vec![rename, archive]
+                        [rename].into_iter().chain(archive(&col.node)).collect()
                     } else {
                         Vec::new()
                     };
@@ -256,7 +269,11 @@ impl App {
                     _ => {}
                 }
                 let manage = if main {
-                    vec![pin(&col.node), rename, move_node, archive, delete]
+                    [pin(&col.node), rename, move_node]
+                        .into_iter()
+                        .chain(archive(&col.node))
+                        .chain([delete])
+                        .collect()
                 } else {
                     Vec::new()
                 };

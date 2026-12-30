@@ -234,6 +234,8 @@ pub struct ViewState {
     pub editing: Option<(NodeId, u64)>,
     pub wide: Option<Col>,
     pub details: bool,
+    /// Archived rows are in the tree, greyed, where they were.
+    pub show_archived: bool,
     /// The tree's width in points, once dragged.
     pub tree_width: Option<u32>,
     pub dashboard: bool,
@@ -258,9 +260,19 @@ impl ViewState {
     /// The rows that are not inside a collapsed node: depth and node.
     pub fn visible<'a>(&self, replica: &'a Replica) -> Vec<(usize, &'a Node)> {
         let mut skip = usize::MAX;
+        // What is archived, and all under it, is left out unless asked for.
+        let mut hidden = usize::MAX;
         let mut out = Vec::new();
-        for (depth, n) in replica.live() {
-            if depth > skip {
+        for (depth, n) in replica.walk() {
+            if depth > hidden {
+                continue;
+            }
+            hidden = if n.archived && !self.show_archived {
+                depth
+            } else {
+                usize::MAX
+            };
+            if hidden != usize::MAX || depth > skip {
                 continue;
             }
             skip = usize::MAX;
@@ -348,27 +360,33 @@ impl ViewState {
     /// Call after the replica changes, which can remove what is open or shorten
     /// the list under the cursor.
     pub fn clamp(&mut self, replica: &Replica) {
-        let focused = self.active().cloned();
-        let before = self.cols.len();
-        self.cols.retain(|c| {
+        let shown = self.show_archived;
+        self.keep_columns(|c| {
             let gone = match &c.view {
                 View::Job(job) => !replica.jobs(&c.node).iter().any(|j| j.id == *job),
                 _ => false,
             };
-            !gone && replica.node(&c.node).is_some() && !replica.is_archived(&c.node)
+            !gone && replica.node(&c.node).is_some() && (shown || !replica.is_archived(&c.node))
         });
         if let Some(menu) = &self.jobs_menu
             && replica.jobs(&menu.node).is_empty()
         {
             self.jobs_menu = None;
         }
+        self.cur = self.cur.min(self.items(replica).len().saturating_sub(1));
+        self.dash = self.dash.min(Self::pinned(replica).len().saturating_sub(1));
+    }
+
+    /// Drops the columns `keep` refuses, holding on to the focused one.
+    fn keep_columns(&mut self, keep: impl Fn(&Col) -> bool) {
+        let focused = self.active().cloned();
+        let before = self.cols.len();
+        self.cols.retain(keep);
         if self.cols.len() != before {
             self.act = focused
                 .and_then(|f| self.cols.iter().position(|c| *c == f))
                 .or_else(|| self.act.and_then(|_| self.cols.len().checked_sub(1)));
         }
-        self.cur = self.cur.min(self.items(replica).len().saturating_sub(1));
-        self.dash = self.dash.min(Self::pinned(replica).len().saturating_sub(1));
     }
 
     /// Focuses a column, appending it at the far right if it is not open.
@@ -639,19 +657,6 @@ impl ViewState {
         Overlay::new(Kind::Schedules, "Schedules")
             .items(items)
             .hint("Enter turns one on or off. Ctrl-D removes it.")
-    }
-
-    /// What was archived, leaving out what is only hidden by its parent.
-    fn archived_overlay(replica: &Replica) -> Overlay {
-        let items = replica
-            .walk()
-            .map(|(_, n)| n)
-            .filter(|n| n.archived && !n.parent.as_ref().is_some_and(|p| replica.is_archived(p)))
-            .map(|n| Item_::new(n.id.as_str(), &*n.title).detail(Self::above(replica, &n.id)))
-            .collect();
-        Overlay::new(Kind::Archived, "Archived")
-            .items(items)
-            .hint("Enter restores it.")
     }
 
     fn jump_items(replica: &Replica) -> Vec<Item_> {
@@ -1460,16 +1465,35 @@ impl ViewState {
             }
             Archive => {
                 let Some(n) = node else { return none };
-                let said = format!("Archived. {} lists it.", keymap.shown(Archived));
-                return vec![
+                let set = |archived| {
                     send(Command::SetArchived {
                         node: n.id.clone(),
-                        archived: true,
-                    }),
-                    Effect::Toast(said),
-                ];
+                        archived,
+                    })
+                };
+                // The same key brings back what it put away.
+                if n.archived {
+                    return vec![set(false), Effect::Toast("Restored".into())];
+                }
+                let path = replica.path(&n.id);
+                if let Some(above) = path.iter().rev().find(|p| p.archived) {
+                    return Self::toast(format!("Restore \"{}\" to bring this back", above.title));
+                }
+                // Its columns close even while archived rows show.
+                self.keep_columns(|c| !replica.path(&c.node).iter().any(|p| p.id == n.id));
+                let said = format!("Archived. {} shows it.", keymap.shown(Archived));
+                return vec![set(true), Effect::Toast(said)];
             }
-            Archived => return self.open_overlay(Self::archived_overlay(replica)),
+            Archived => {
+                self.show_archived = !self.show_archived;
+                // The cursor stays on its row as others come and go.
+                self.clamp(replica);
+                if self.act.is_none()
+                    && let Some(id) = focused
+                {
+                    self.put_cursor(&id, replica);
+                }
+            }
             ToggleDone => {
                 let Some(n) = node else { return none };
                 return match &n.kind {
@@ -2119,13 +2143,6 @@ impl ViewState {
                     Vec::new()
                 }
             }
-            Kind::Archived => vec![
-                send(Command::SetArchived {
-                    node: NodeId::new(value.unwrap_or_default()),
-                    archived: false,
-                }),
-                Effect::Toast("Restored".into()),
-            ],
             Kind::QuickNote => vec![
                 send(Command::QuickNote { text }),
                 Effect::Toast("Saved under Quick notes".into()),

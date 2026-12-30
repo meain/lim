@@ -33,7 +33,6 @@ pub enum Kind {
     /// Typed or picked from the list.
     Emoji(NodeId),
     Delete(NodeId),
-    Archived,
     QuickNote,
     Harness(AgentFlow),
     Dir(AgentFlow),
