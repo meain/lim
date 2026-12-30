@@ -15,6 +15,7 @@ import org.json.JSONObject
 import uniffi.lim_ffi.LimClient
 import uniffi.lim_ffi.LimException
 import uniffi.lim_ffi.NoteDraft
+import uniffi.lim_ffi.SlashMatch
 import uniffi.lim_ffi.Update
 import uniffi.lim_ffi.Wake
 
@@ -87,6 +88,9 @@ class Store(app: Application) : AndroidViewModel(app) {
     val details = mutableStateMapOf<String, Detail>()
     /** Goes up with every command that was accepted. */
     var done by mutableIntStateOf(0)
+        private set
+    /** Goes up when the `/` commands of some folder arrive or change. */
+    var slash by mutableIntStateOf(0)
         private set
     private val opening = mutableSetOf<String>()
     val writings = mutableStateMapOf<String, Writing>()
@@ -166,6 +170,7 @@ class Store(app: Application) : AndroidViewModel(app) {
                 is Update.Schedules -> {}
                 // Start options are re-read along with the tree.
                 is Update.StartOptions -> tree = true
+                is Update.SlashCommands -> slash++
                 is Update.Content -> reload += update.node
                 is Update.Paged -> reload += update.node
                 is Update.ItemAdded -> item(update.node, update.item)
@@ -252,6 +257,13 @@ class Store(app: Application) : AndroidViewModel(app) {
         show(node)
         detail.frozen = lines(above) + used(detail.screen?.lines.orEmpty())
     }
+
+    /** The `/` commands to offer for what is typed before the caret. */
+    fun slashMatches(harness: String, cwd: String, text: String, caret: Int): List<SlashMatch> =
+        client?.slashMatches(harness, cwd, text, caret.toUInt()).orEmpty()
+
+    /** What the command that was just filled in takes. */
+    fun slashHint(harness: String, cwd: String, text: String): String? = client?.slashHint(harness, cwd, text)
 
     /** Types into a terminal. */
     fun input(node: String, data: String) {

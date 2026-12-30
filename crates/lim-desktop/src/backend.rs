@@ -9,7 +9,7 @@ use lim_client::{Client, Endpoint, LocalServer, Update};
 use lim_core::Replica;
 use lim_proto::{
     Command, CommandId, Envelope, Event, HarnessOption, ItemBody, NodeId, NodeKind, Role,
-    StartOptions,
+    SlashCommand, StartOptions,
 };
 
 use crate::fixture::Fixture;
@@ -376,6 +376,21 @@ impl Backend {
             Self::Live(c) => c.scrollback(node),
             Self::Demo(d) => d.scrollback(node),
             _ => {}
+        }
+    }
+
+    /// Asks for the `/` commands of a harness in a directory.
+    pub fn follow_slash_commands(&mut self, harness: &str, cwd: &str) {
+        if let Self::Live(c) = self {
+            c.follow_slash_commands(harness, cwd);
+        }
+    }
+
+    pub fn slash_commands(&self, harness: &str, cwd: &str) -> &[SlashCommand] {
+        match self {
+            Self::Live(c) => c.slash_commands(harness, cwd),
+            Self::Demo(d) => d.fixture.slash_commands(harness),
+            _ => &[],
         }
     }
 

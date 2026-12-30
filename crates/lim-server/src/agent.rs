@@ -375,6 +375,14 @@ impl Actor_ {
                 self.commit(&mut state, events, side);
             }
             HarnessEvent::Title(title) => self.retitle(&title),
+            HarnessEvent::SlashCommands(commands) => {
+                let mut state = self.inner.state();
+                let Some(info) = state.replica.node(&self.node).and_then(Node::agent) else {
+                    return;
+                };
+                let (harness, cwd) = (info.harness.id.clone(), info.cwd.clone());
+                state.learn_slash_commands(&harness, &cwd, &commands);
+            }
             HarnessEvent::Job(mut job) => {
                 job.item = job.item.map(|i| ItemId::new(self.global(i.as_str())));
                 let mut state = self.inner.state();

@@ -11,6 +11,7 @@ mod page;
 mod pane;
 mod review;
 mod sidebar;
+mod slash;
 mod terminal;
 mod widget;
 mod writing;
@@ -137,6 +138,7 @@ pub struct App {
     tails: HashMap<Col, usize>,
     terms: HashMap<NodeId, terminal::TermView>,
     inputs: HashMap<NodeId, Entity<TextareaState>>,
+    slash: slash::Slash,
     comment: Entity<InputState>,
     line: Entity<InputState>,
     area: Entity<TextareaState>,
@@ -275,6 +277,7 @@ impl App {
             tails: HashMap::new(),
             terms: HashMap::new(),
             inputs: HashMap::new(),
+            slash: slash::Slash::default(),
             comment,
             line,
             area,
@@ -1019,10 +1022,16 @@ impl App {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("Message")
+                .placeholder("Message, or / for commands")
         });
+        if let Some((harness, cwd)) = self.slash_of(id) {
+            self.backend.follow_slash_commands(&harness, &cwd);
+        }
         let node = id.clone();
         let events = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.slash_typed(window, cx);
+            }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 let text = input.read(cx).value();
                 let effects = ViewState::submit_message(node.clone(), &text, replica!(this));
@@ -1065,6 +1074,9 @@ impl App {
         let typing = self.typing(window, cx);
         if typing && self.composing(window, cx) {
             return false;
+        }
+        if typing && self.slash_key(key, window, cx) {
+            return true;
         }
         if self.view.overlay.is_some() {
             let step = match name {
@@ -1724,7 +1736,7 @@ impl Render for App {
             }
         };
         let which_key = (!self.view.pending.is_empty() && self.which_key).then(|| self.which_key());
-        let overlay = self.overlay(cx);
+        let overlay = self.overlay(window, cx);
         div()
             .size_full()
             .relative()

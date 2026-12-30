@@ -13,7 +13,7 @@ use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::{Agent, Client, ConnectTo, JsonRpcNotification, Lines};
 use lim_proto::{
     Answer, AskId, AskKind, Capabilities, Choice, Item, ItemBody, Job, JobId, JobKind, JobState,
-    PermissionKind, PermissionOption, QuestionOption, Role, Timestamp, ToolStatus,
+    PermissionKind, PermissionOption, QuestionOption, Role, SlashCommand, Timestamp, ToolStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +43,8 @@ pub(super) struct State {
     /// History being replayed by `session/load` is not reported again.
     replaying: bool,
     cancelling: bool,
+    /// Something was heard since the last prompt.
+    heard: bool,
     next_ask: u64,
     /// Input and output tokens of the turn that is ending.
     turn_tokens: Option<(u64, u64)>,
@@ -141,6 +143,7 @@ impl Shared {
                 mapper: Mapper::new(),
                 replaying: false,
                 cancelling: false,
+                heard: false,
                 next_ask: 0,
                 turn_tokens: None,
                 session: String::new(),
@@ -244,11 +247,21 @@ impl Shared {
                     self.emit([HarnessEvent::Title(title.clone())]);
                 }
             }
+            // Before what a replay hides: this is about now, not the past.
+            acp::SessionUpdate::AvailableCommandsUpdate(update) => {
+                let commands = update
+                    .available_commands
+                    .into_iter()
+                    .map(slash_command)
+                    .collect();
+                self.emit([HarnessEvent::SlashCommands(commands)]);
+            }
             _ if state.replaying => {}
             // The copy of what was said to or by a subagent; its own session
             // has it too.
             acp::SessionUpdate::SessionMessage(_) => {}
             update => {
+                state.heard = true;
                 // Claude Code says where a turn it started itself came from once
                 // that turn is over.
                 let over = matches!(
@@ -716,6 +729,18 @@ fn stop_subagent(
     // how it went.
     cx.send_request(acp::CloseSessionRequest::new(session))
         .on_receiving_result(async move |_| Ok(()))
+}
+
+fn slash_command(command: acp::AvailableCommand) -> SlashCommand {
+    let hint = match command.input {
+        Some(acp::AvailableCommandInput::Unstructured(input)) => Some(input.hint),
+        _ => None,
+    };
+    SlashCommand {
+        name: command.name,
+        description: command.description,
+        hint: hint.filter(|h| !h.is_empty()),
+    }
 }
 
 fn choices(options: &acp::SessionConfigSelectOptions) -> Vec<Choice> {
@@ -1394,6 +1419,8 @@ fn prompt(
     let hint = config.login_hint.clone();
     let fatal = config.login_is_fatal;
     let (connection, session) = (cx.clone(), id.clone());
+    let slash = text.starts_with('/');
+    shared.lock().heard = false;
     cx.send_request(acp::PromptRequest::new(
         id.clone(),
         vec![acp::ContentBlock::Text(acp::TextContent::new(text))],
@@ -1428,6 +1455,15 @@ fn prompt(
                 StopReason::Done
             }
         };
+        // OpenCode 2.2.5 runs a command after it has ended the turn, and never
+        // sends what comes of it.
+        if slash && !state.heard && reason == StopReason::Done {
+            let events = state.mapper.say(format!(
+                "{label} ended the turn without saying anything. It may still be \
+                 running the command, but does not report its answer to Lim."
+            ));
+            shared.emit(events);
+        }
         shared.answered(&mut state, reason);
         if let Some(cwd) = state.list_titles.clone() {
             drop(state);
@@ -1941,6 +1977,34 @@ mod job_tests {
             }
         }
         jobs
+    }
+
+    #[test]
+    fn slash_commands_are_heard_while_history_is_replayed() {
+        let log = Log::default();
+        let seen = log.clone();
+        let shared = Shared::new(Arc::new(move |e| seen.lock().unwrap().push(e)));
+        shared.lock().replaying = true;
+        let update = json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                { "name": "review", "description": "Review it", "input": { "hint": "what" } },
+                { "name": "init", "description": "Set up", "input": null },
+            ],
+        });
+        shared.update("s", serde_json::from_value(update).unwrap());
+        let slash = |name: &str, description: &str, hint: Option<&str>| SlashCommand {
+            name: name.into(),
+            description: description.into(),
+            hint: hint.map(str::to_owned),
+        };
+        assert_eq!(
+            *log.lock().unwrap(),
+            [HarnessEvent::SlashCommands(vec![
+                slash("review", "Review it", Some("what")),
+                slash("init", "Set up", None),
+            ])]
+        );
     }
 
     fn ended(events: &[HarnessEvent]) -> bool {

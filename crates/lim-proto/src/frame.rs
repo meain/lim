@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Command, CommandId, Envelope, Item, ItemId, Line, NodeDetail, NodeId, Screen, Seq, Snapshot,
+    Command, CommandId, Envelope, Item, ItemId, Line, NodeDetail, NodeId, Screen, Seq,
+    SlashCommand, Snapshot,
 };
 
 /// The first frame of a connection.
@@ -52,6 +53,13 @@ pub enum ClientFrame {
     /// Answered by [`ServerFrame::Scrollback`].
     Scrollback {
         node: NodeId,
+    },
+    /// The `/` commands of a harness in a directory, either of them empty for
+    /// the server's default. Answered by [`ServerFrame::SlashCommands`], and
+    /// again whenever they change.
+    SlashCommands {
+        harness: String,
+        cwd: String,
     },
     /// Older transcript items.
     Page {
@@ -105,6 +113,13 @@ pub enum ServerFrame {
     Scrollback {
         node: NodeId,
         lines: Vec<Line>,
+    },
+    /// Empty until an agent of the harness has been up in the directory.
+    SlashCommands {
+        /// As they were asked for.
+        harness: String,
+        cwd: String,
+        commands: Vec<SlashCommand>,
     },
     Done {
         command: CommandId,

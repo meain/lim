@@ -105,6 +105,59 @@ const CHATS: [(&str, [&str; 4]); 7] = [
 const MINUTE: i64 = 60_000;
 
 impl Fixture {
+    /// What a harness can be asked for with a `/`; OpenCode gives no hints.
+    pub fn slash_commands(&self, harness: &str) -> &[SlashCommand] {
+        use std::sync::LazyLock;
+        fn all(commands: &[(&str, &str, Option<&str>)]) -> Vec<SlashCommand> {
+            commands
+                .iter()
+                .map(|(name, description, hint)| SlashCommand {
+                    name: (*name).into(),
+                    description: (*description).into(),
+                    hint: hint.map(str::to_owned),
+                })
+                .collect()
+        }
+        static CLAUDE: LazyLock<Vec<SlashCommand>> = LazyLock::new(|| {
+            all(&[
+                (
+                    "test-and-report",
+                    "Run the change and report with proof",
+                    Some("what to test"),
+                ),
+                ("reviewable", "Commit, open a draft PR, wait for CI", None),
+                ("commit", "Commit each finished change", None),
+                (
+                    "release-notes",
+                    "Write notes since the last tag",
+                    Some("from tag"),
+                ),
+                ("review", "Review the current diff", Some("pull request")),
+                ("compact", "Shorten the conversation", Some("what to keep")),
+                ("context", "Show what fills the context window", None),
+                (
+                    "security-review",
+                    "Look for security problems in the pending changes",
+                    None,
+                ),
+                ("init", "Write a CLAUDE.md", None),
+            ])
+        });
+        static OPENCODE: LazyLock<Vec<SlashCommand>> = LazyLock::new(|| {
+            all(&[
+                ("commit", "Commit each finished change", None),
+                ("review", "Review the current diff", None),
+                ("compact", "Shorten the conversation", None),
+                ("init", "Write an AGENTS.md", None),
+            ])
+        });
+        if harness == "opencode" {
+            &OPENCODE
+        } else {
+            &CLAUDE
+        }
+    }
+
     pub fn stamp(&mut self, event: Event) -> Envelope {
         // Stream chunks are not stored, so they take no place in the log.
         let seq = (!matches!(event, Event::TextAppended { .. })).then(|| {

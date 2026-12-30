@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lim_proto::{
-    Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemId, Job, JobId, Usage,
+    Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemId, Job, JobId, SlashCommand, Usage,
 };
 
 /// Takes the events of a session. It may be called from inside a [`Session`]
@@ -102,6 +102,8 @@ pub enum HarnessEvent {
     Usage(Usage),
     /// The agent's own name for the session. It may change.
     Title(String),
+    /// Every `/` command there is now.
+    SlashCommands(Vec<SlashCommand>),
     TurnEnded {
         reason: StopReason,
     },

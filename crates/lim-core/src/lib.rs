@@ -2,6 +2,7 @@
 
 pub mod draft;
 pub mod merge;
+pub mod slash;
 pub mod units;
 
 use std::collections::{BTreeMap, HashMap};

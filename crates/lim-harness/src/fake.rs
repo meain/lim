@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use lim_proto::{
     Answer, AskId, AskKind, Capabilities, HarnessRef, Item, ItemBody, ItemId, Job, JobId, JobState,
-    Role, Timestamp, ToolCall, Usage,
+    Role, SlashCommand, Timestamp, ToolCall, Usage,
 };
 
 use crate::{Error, Harness, HarnessEvent, Session, SessionSpec, Sink, StopReason};
@@ -32,6 +32,8 @@ pub enum Step {
     Usage(Usage),
     /// Names the session.
     Title(String),
+    /// Says which `/` commands there are.
+    SlashCommands(Vec<SlashCommand>),
     /// A subagent or background command starting or moving on.
     Job(Job),
     /// An item of a subagent's transcript, or one a job points at.
@@ -172,6 +174,7 @@ impl FakeSession {
                 }
                 Step::Usage(usage) => (self.sink)(HarnessEvent::Usage(usage)),
                 Step::Title(title) => (self.sink)(HarnessEvent::Title(title)),
+                Step::SlashCommands(all) => (self.sink)(HarnessEvent::SlashCommands(all)),
                 Step::Job(job) => {
                     self.jobs.retain(|j| j.id != job.id);
                     self.jobs.push(job.clone());

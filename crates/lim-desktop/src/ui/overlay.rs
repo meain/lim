@@ -15,6 +15,10 @@ impl App {
         let Some(o) = &self.view.overlay else { return };
         let (query, multiline) = (o.query.clone(), o.multiline());
         self.overlay_scroll.scroll_to_item(0);
+        if let Kind::Prompt(flow) = &o.kind {
+            self.slash = Default::default();
+            self.backend.follow_slash_commands(&flow.harness, &flow.cwd);
+        }
         match o.kind {
             // Nothing to type: the keys go to the list.
             Kind::Info | Kind::Delete(_) => window.focus(&self.focus, cx),
@@ -54,6 +58,7 @@ impl App {
                     self.overlay_scroll.scroll_to_item(o.sel);
                     cx.notify();
                 }
+                self.slash_typed(window, cx);
             }
             InputEvent::PressEnter { shift: false, .. } => {
                 if let Some(o) = &mut self.view.overlay {
@@ -72,7 +77,8 @@ impl App {
         }
     }
 
-    pub(super) fn overlay(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let commands = self.slash_below(window, cx);
         let p = self.palette;
         let o = self.view.overlay.as_ref()?;
         let info = o.kind == Kind::Info;
@@ -175,6 +181,7 @@ impl App {
                     .child(o.title.clone()),
             )
             .children(field)
+            .children(commands)
             .when(!rows.is_empty(), |d| {
                 d.child(
                     div()

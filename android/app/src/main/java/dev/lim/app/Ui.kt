@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,16 +52,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 val Code = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 20.sp)
 
@@ -124,6 +129,64 @@ fun Fold(title: String, start: Boolean = false, bad: String? = null, content: @C
             if (bad != null) Text("  " + bad, color = LocalPalette.current.bad, style = MaterialTheme.typography.bodySmall)
         }
         if (open) content()
+    }
+}
+
+/** The harness and folder whose `/` commands a message box offers. */
+data class Slash(val harness: String, val cwd: String)
+
+/** The commands that match what is typed, to go above the field. */
+@Composable
+fun SlashList(store: Store, slash: Slash, field: TextFieldValue, fill: (TextFieldValue) -> Unit) {
+    val p = LocalPalette.current
+    val caret = field.selection.end
+    // Asked for before the first `/`, so that the list is there by then.
+    val found = remember(slash, field.text, caret, store.slash, store.connected) {
+        store.slashMatches(slash.harness, slash.cwd, field.text, caret)
+    }
+    // One typed in full has nothing left to fill in.
+    if (found.isEmpty() || found.singleOrNull()?.let { "/" + it.name == field.text } == true) {
+        remember(slash, field.text, store.slash) { store.slashHint(slash.harness, slash.cwd, field.text) }
+            ?.let { Dim("Takes: $it", Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+        return
+    }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp).background(p.raised)) {
+        items(found, key = { it.name }) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    .clickable { fill(TextFieldValue(it.filled, TextRange(it.name.length + 2))) }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("/" + it.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (it.description.isNotBlank()) {
+                    Text(
+                        it.description.lineSequence().first(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = p.ink2, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The message to an agent: a [Composer] that completes `/` commands. */
+@Composable
+fun MessageBox(store: Store, slash: Slash, modifier: Modifier = Modifier, send: (String) -> Unit) {
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    Column(modifier) {
+        SlashList(store, slash, field) { field = it }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(
+                field, { field = it }, Modifier.weight(1f),
+                placeholder = { Text("Message, or / for commands") }, maxLines = 6,
+                textStyle = MaterialTheme.typography.bodyLarge,
+            )
+            TextButton(
+                onClick = { send(field.text.trim()); field = TextFieldValue() },
+                enabled = field.text.isNotBlank(),
+            ) { Text("Send") }
+        }
     }
 }
 
@@ -342,7 +405,7 @@ private fun StartAgent(store: Store, close: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     var cwd by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
-    var prompt by rememberSaveable { mutableStateOf("") }
+    var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var parent by rememberSaveable { mutableStateOf<String?>(null) }
     val harness = options.harnesses.firstOrNull { it.id == chosen } ?: options.harnesses.firstOrNull()
     // Used when the field is left empty.
@@ -378,13 +441,17 @@ private fun StartAgent(store: Store, close: () -> Unit) {
         // An agent is a leaf.
         Under(store, parent, { it != "agent" && it != "terminal" }) { parent = it }
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title (optional)") }, singleLine = true)
+        // Asked for a folder at a time, not for each letter of its path.
+        val typed = cwd.trim()
+        val folder by produceState(typed, typed) { delay(500); value = typed }
+        SlashList(store, Slash(harness?.id.orEmpty(), folder.ifEmpty { fallback.orEmpty() }), prompt) { prompt = it }
         OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
         Button(
             onClick = {
                 // Left blank, the server names the agent.
                 val name = title.trim()
                 store.send(
-                    Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.ifBlank { null }, model, mode),
+                    Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.text.ifBlank { null }, model, mode),
                     openCreated = true,
                 )
                 close()

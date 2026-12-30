@@ -6,6 +6,7 @@
 //! ```
 //!
 //! Without `LIM_STEPS` it only starts a session and prints what it offers.
+//! `LIM_SLASH="/name words"` is what the step `slash` sends.
 //! `LIM_DENY=1` refuses every permission instead of allowing it.
 //! `LIM_DIR` must be a directory that may be written to. `LIM_FRAMES` appends
 //! the raw ACP lines to a file; `LIM_MCP` is a stdio MCP server to register.
@@ -220,6 +221,7 @@ fn real() {
         match step {
             "" => {}
             "prompt" => run.turn(step, "Reply with exactly: ok", false),
+            "slash" => run.turn(step, &env("LIM_SLASH").expect("LIM_SLASH"), false),
             "permission" => run.turn(
                 step,
                 "Run the shell command `touch made.txt && echo hi` with your shell tool, then say done.",

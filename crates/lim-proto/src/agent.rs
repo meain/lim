@@ -111,6 +111,17 @@ pub struct Choice {
     pub label: String,
 }
 
+/// Something the agent runs when a message starts with `/` and its name.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SlashCommand {
+    pub name: String,
+    pub description: String,
+    /// What goes after the name, if the harness says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
 /// Context and cost meters. `None` means the harness does not say.
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]

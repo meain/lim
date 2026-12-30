@@ -87,6 +87,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS changes(node TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS viewed(node TEXT NOT NULL, path TEXT NOT NULL,
                  hash TEXT NOT NULL, PRIMARY KEY(node, path));
+             CREATE TABLE IF NOT EXISTS slash_commands(harness TEXT NOT NULL, cwd TEXT NOT NULL,
+                 json TEXT NOT NULL, PRIMARY KEY(harness, cwd));
              UPDATE comments SET json = json_set(json, '$.sent', json('true'))
                  WHERE delivered = 1 AND json_extract(json, '$.sent') IS NOT 1;",
         )?;
@@ -435,6 +437,29 @@ impl Store {
             "SELECT json FROM review_cache WHERE hash = ?",
             [hash],
         )
+    }
+
+    /// The `/` commands a harness last had in a directory.
+    pub(crate) fn slash_commands(
+        &self,
+        harness: &str,
+        cwd: &str,
+    ) -> rusqlite::Result<Vec<SlashCommand>> {
+        let sql = "SELECT json FROM slash_commands WHERE harness = ? AND cwd = ?";
+        Ok(one(&self.db, sql, [harness, cwd])?.unwrap_or_default())
+    }
+
+    pub(crate) fn save_slash_commands(
+        &self,
+        harness: &str,
+        cwd: &str,
+        commands: &[SlashCommand],
+    ) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO slash_commands(harness, cwd, json) VALUES (?, ?, ?)",
+            [harness, cwd, &json(&commands)?],
+        )?;
+        Ok(())
     }
 
     pub(crate) fn agent(&self, node: &NodeId) -> rusqlite::Result<AgentRow> {

@@ -192,6 +192,24 @@ impl State {
         self.subscribers.retain_mut(|s| s.send_event(envelope));
     }
 
+    /// Keeps the `/` commands an agent reported, and tells who asked for them.
+    pub(crate) fn learn_slash_commands(
+        &mut self,
+        harness: &str,
+        cwd: &str,
+        commands: &[SlashCommand],
+    ) {
+        match self.store.slash_commands(harness, cwd) {
+            Ok(known) if known == commands => return,
+            _ => {}
+        }
+        if let Err(e) = self.store.save_slash_commands(harness, cwd, commands) {
+            eprintln!("lim-server: commands of {harness}: {e}");
+        }
+        self.subscribers
+            .retain(|s| s.send_slash_commands(harness, cwd, commands));
+    }
+
     /// Sends subscribers what changed on a terminal's screen.
     pub(crate) fn send_screen(&mut self, node: &NodeId) {
         let Some(terminal) = self.terminals.get(node) else {

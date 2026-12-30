@@ -1542,3 +1542,51 @@ fn a_job_is_stopped_with_those_under_it_and_the_turn_goes_on() {
             .all(|(_, s)| *s == stopped)
     );
 }
+
+#[test]
+fn slash_commands_are_kept_by_directory_and_followed() {
+    let slash = |name: &str| SlashCommand {
+        name: name.into(),
+        ..SlashCommand::default()
+    };
+    let w = world();
+    let asked = || ClientFrame::SlashCommands {
+        harness: "fake".into(),
+        cwd: w.work.display().to_string(),
+    };
+    let heard = |c: &mut Client| {
+        c.find(|f| match f {
+            ServerFrame::SlashCommands { cwd, commands, .. } => Some((cwd, commands)),
+            _ => None,
+        })
+    };
+    let here = w.work.display().to_string();
+    {
+        let (server, _) = w.open(vec![
+            vec![Step::SlashCommands(vec![slash("a")])],
+            vec![Step::SlashCommands(vec![slash("a"), slash("b")])],
+        ]);
+        let net = server.start_net().unwrap();
+        let mut client = Client::connect(&net, None);
+        client.send(asked());
+        assert_eq!(heard(&mut client), (here.clone(), vec![]));
+        let node = agent(&server, &w.work, Some("go"));
+        assert_eq!(heard(&mut client), (here.clone(), vec![slash("a")]));
+        turns(&server, &node, 1);
+        prompt(&server, &node, "again");
+        assert_eq!(heard(&mut client).1, [slash("a"), slash("b")]);
+        drop(net);
+        server.shutdown();
+    }
+    // Known before an agent is up, and only where one has been.
+    let (server, _) = w.open(vec![]);
+    let net = server.start_net().unwrap();
+    let mut client = Client::connect(&net, None);
+    client.send(asked());
+    assert_eq!(heard(&mut client).1, [slash("a"), slash("b")]);
+    client.send(ClientFrame::SlashCommands {
+        harness: "fake".into(),
+        cwd: "/nowhere at all".into(),
+    });
+    assert_eq!(heard(&mut client), ("/nowhere at all".into(), vec![]));
+}

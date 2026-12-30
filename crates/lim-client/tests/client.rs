@@ -398,3 +398,38 @@ fn starts_a_server_only_if_none_listens() {
             .contains("exited")
     );
 }
+
+#[test]
+fn slash_commands_are_asked_for_once_and_again_after_a_reconnect() {
+    let (server, mut client, wake) = Server::new();
+    client.follow_slash_commands("claude-code", "/work");
+    client.follow_slash_commands("claude-code", "/work");
+    let asked = ClientFrame::SlashCommands {
+        harness: "claude-code".into(),
+        cwd: "/work".into(),
+    };
+    let (mut conn, _) = server.accept();
+    conn.welcome(false);
+    conn.snapshot(0, &[]);
+    assert_eq!(conn.recv(), asked);
+    conn.send(ServerFrame::SlashCommands {
+        harness: "claude-code".into(),
+        cwd: "/work".into(),
+        commands: vec![SlashCommand {
+            name: "review".into(),
+            ..SlashCommand::default()
+        }],
+    });
+    until(&mut client, &wake, |u| *u == Update::SlashCommands);
+    assert_eq!(client.slash_commands("claude-code", "/work").len(), 1);
+    assert!(client.slash_commands("opencode", "/work").is_empty());
+    drop(conn);
+
+    let (mut conn, _) = server.accept();
+    conn.welcome(true);
+    assert_eq!(conn.recv(), asked);
+    // Kept meanwhile, and not asked for a third time.
+    assert_eq!(client.slash_commands("claude-code", "/work").len(), 1);
+    client.send(Command::QuickNote { text: "hi".into() });
+    assert!(matches!(conn.recv(), ClientFrame::Command { .. }));
+}

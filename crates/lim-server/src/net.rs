@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::{git, terminal};
+use crate::{commands, git, terminal};
 
 use crate::{Inner, content_node, error, internal};
 
@@ -28,7 +28,17 @@ pub(crate) struct Subscriber {
     nodes: HashSet<NodeId>,
     /// Terminals whose changes were skipped, to be sent whole.
     stale: HashSet<NodeId>,
+    /// Whose `/` commands it follows.
+    slash: Vec<Slash>,
     tx: mpsc::Sender<ServerFrame>,
+}
+
+/// A harness and directory a client asked about, and what those are here.
+#[derive(Clone, PartialEq)]
+struct Slash {
+    asked: (String, String),
+    harness: String,
+    cwd: String,
 }
 
 impl Subscriber {
@@ -44,6 +54,25 @@ impl Subscriber {
                 envelope: Box::new(envelope.clone()),
             }),
         }
+    }
+
+    /// Whether to keep the subscriber.
+    pub(crate) fn send_slash_commands(
+        &self,
+        harness: &str,
+        cwd: &str,
+        commands: &[SlashCommand],
+    ) -> bool {
+        self.slash
+            .iter()
+            .filter(|s| s.harness == harness && s.cwd == cwd)
+            .all(|s| {
+                self.send(ServerFrame::SlashCommands {
+                    harness: s.asked.0.clone(),
+                    cwd: s.asked.1.clone(),
+                    commands: commands.to_vec(),
+                })
+            })
     }
 }
 
@@ -259,6 +288,7 @@ async fn connection(
             id,
             nodes: HashSet::new(),
             stale: HashSet::new(),
+            slash: Vec::new(),
             tx,
         };
         subscriber.send(ServerFrame::Welcome {
@@ -411,6 +441,37 @@ async fn handle(
                     }
                 };
                 reply(ServerFrame::Scrollback { node, lines });
+            }
+            ClientFrame::SlashCommands { harness, cwd } => {
+                // One that cannot be used has none, which is not worth an error.
+                let found = commands::harness_id(&inner, &harness)
+                    .and_then(|h| Ok((h, commands::working_directory(&inner, &cwd)?)));
+                let mut state = inner.state();
+                let mut known = Vec::new();
+                if let Ok((id, directory)) = found {
+                    known = state
+                        .store
+                        .slash_commands(&id, &directory)
+                        .unwrap_or_default();
+                    let slash = Slash {
+                        asked: (harness.clone(), cwd.clone()),
+                        harness: id,
+                        cwd: directory,
+                    };
+                    if let Some(s) = state.subscribers.iter_mut().find(|s| s.id == client)
+                        && !s.slash.contains(&slash)
+                    {
+                        s.slash.push(slash);
+                    }
+                }
+                state.subscribers.retain(|s| {
+                    s.id != client
+                        || s.send(ServerFrame::SlashCommands {
+                            harness: harness.clone(),
+                            cwd: cwd.clone(),
+                            commands: known.clone(),
+                        })
+                });
             }
             ClientFrame::File { node, path } => match file(&inner, &node, &path) {
                 Ok(Some((end, lines))) => reply(ServerFrame::File {

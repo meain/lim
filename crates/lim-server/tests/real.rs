@@ -57,6 +57,19 @@ fn comes_up(harness: AcpHarness) {
         info.capabilities.models.len(),
         info.capabilities.modes.len()
     );
+    let net = server.start_net().unwrap();
+    let mut client = Client::connect(&net, None);
+    client.send(ClientFrame::SlashCommands {
+        harness: info.harness.id.clone(),
+        cwd: info.cwd.clone(),
+    });
+    // They may come a moment after the session.
+    let slash = client.find(|f| match f {
+        ServerFrame::SlashCommands { commands, .. } if !commands.is_empty() => Some(commands),
+        _ => None,
+    });
+    println!("{} commands, first {:?}", slash.len(), slash[0]);
+    drop(net);
     run(&server, Command::RemoveNode { node });
     server.shutdown();
 }

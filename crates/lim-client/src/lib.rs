@@ -16,6 +16,7 @@ use std::sync::mpsc;
 pub use lim_core::Replica;
 use lim_proto::{
     Command, CommandId, Envelope, Error, ErrorCode, Event, ItemId, NodeDetail, NodeId, ServerFrame,
+    SlashCommand,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -89,6 +90,8 @@ pub enum Update {
     Scrollback {
         node: NodeId,
     },
+    /// The `/` commands of a harness in a directory arrived or changed.
+    SlashCommands,
     /// Older items were put in front of the transcript.
     Paged {
         node: NodeId,
@@ -114,6 +117,7 @@ enum Request {
     Input(NodeId, String),
     Resize(NodeId, u16, u16),
     Scrollback(NodeId),
+    SlashCommands(String, String),
     Retry,
 }
 
@@ -140,6 +144,8 @@ pub struct Client {
     paging: HashMap<NodeId, ItemId>,
     /// Whole files asked for and not yet arrived.
     reading: HashSet<(NodeId, String)>,
+    /// The `/` commands asked for, by harness and directory.
+    slash: HashMap<(String, String), Vec<SlashCommand>>,
     pending: HashSet<CommandId>,
 }
 
@@ -167,6 +173,7 @@ impl Client {
             loading: HashSet::new(),
             paging: HashMap::new(),
             reading: HashSet::new(),
+            slash: HashMap::new(),
             pending: HashSet::new(),
         })
     }
@@ -271,6 +278,22 @@ impl Client {
         }
     }
 
+    /// Asks for the `/` commands of a harness in a directory, once; they are
+    /// then kept up to date. Empty for the server's default of either.
+    pub fn follow_slash_commands(&mut self, harness: &str, cwd: &str) {
+        let key = (harness.to_owned(), cwd.to_owned());
+        if !self.slash.contains_key(&key) {
+            self.request(Request::SlashCommands(key.0.clone(), key.1.clone()));
+            self.slash.insert(key, Vec::new());
+        }
+    }
+
+    /// Those that have arrived.
+    pub fn slash_commands(&self, harness: &str, cwd: &str) -> &[SlashCommand] {
+        let key = (harness.to_owned(), cwd.to_owned());
+        self.slash.get(&key).map_or(&[], Vec::as_slice)
+    }
+
     /// Types into a terminal. Dropped while disconnected.
     pub fn input(&self, node: &NodeId, data: String) {
         if self.connected && !data.is_empty() {
@@ -365,6 +388,14 @@ impl Client {
             ServerFrame::Scrollback { node, lines } => {
                 self.replica.put_scrollback(&node, Some(lines));
                 updates.push(Update::Scrollback { node });
+            }
+            ServerFrame::SlashCommands {
+                harness,
+                cwd,
+                commands,
+            } => {
+                self.slash.insert((harness, cwd), commands);
+                updates.push(Update::SlashCommands);
             }
             ServerFrame::Done { command, created } => {
                 self.pending.remove(&command);

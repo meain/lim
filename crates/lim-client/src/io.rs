@@ -61,6 +61,8 @@ impl Out {
 struct State {
     last_seq: Option<Seq>,
     subscribed: BTreeSet<NodeId>,
+    /// Harness and directory pairs whose `/` commands are followed.
+    slash: BTreeSet<(String, String)>,
     /// Unacknowledged, oldest first.
     pending: Vec<(CommandId, Command)>,
 }
@@ -165,6 +167,10 @@ impl State {
             Request::Input(node, data) => ClientFrame::Input { node, data },
             Request::Resize(node, rows, cols) => ClientFrame::Resize { node, rows, cols },
             Request::Scrollback(node) => ClientFrame::Scrollback { node },
+            Request::SlashCommands(harness, cwd) => {
+                self.slash.insert((harness.clone(), cwd.clone()));
+                ClientFrame::SlashCommands { harness, cwd }
+            }
             Request::Retry => return None,
         })
     }
@@ -271,6 +277,13 @@ async fn drive(
                         out.push(Incoming::Connected);
                         for node in &state.subscribed {
                             send(&mut socket, &ClientFrame::Subscribe { node: node.clone() }).await?;
+                        }
+                        for (harness, cwd) in &state.slash {
+                            let frame = ClientFrame::SlashCommands {
+                                harness: harness.clone(),
+                                cwd: cwd.clone(),
+                            };
+                            send(&mut socket, &frame).await?;
                         }
                         for (id, command) in &state.pending {
                             let frame = ClientFrame::Command {

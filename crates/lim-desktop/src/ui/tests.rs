@@ -185,6 +185,109 @@ fn a_message_is_typed_and_answered(cx: &mut TestAppContext) {
     assert_eq!(cols(&view, cx), ["plan", "a7"]);
 }
 
+/// What is in the message box of `node`.
+fn draft(view: &Entity<App>, node: &str, cx: &VisualTestContext) -> String {
+    view.read_with(cx, |app, cx| {
+        app.inputs[&lim_proto::NodeId::from(node)]
+            .read(cx)
+            .value()
+            .to_string()
+    })
+}
+
+#[gpui_kit::test]
+fn slash_commands_are_filled_in_and_sent(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l y i");
+    cx.simulate_input("/");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-list").is_some());
+    cx.simulate_input("rev");
+    // review, reviewable, security-review.
+    keys(cx, "down down down down tab");
+    assert_eq!(draft(&view, "a1", cx), "/review ");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-list").is_none());
+    assert!(cx.debug_bounds("slash-hint").is_some());
+    cx.simulate_input("12");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-hint").is_none());
+    keys(cx, "enter");
+    let said = |view: &Entity<App>, cx: &VisualTestContext, text: &str| {
+        view.read_with(cx, |app, _| {
+            let items = app.backend.replica().unwrap().items(&"a1".into());
+            items.iter().any(|i| i.body.text() == text)
+        })
+    };
+    assert!(said(&view, cx, "/review 12"));
+
+    // Enter fills in part of a name, and sends a whole one.
+    keys(cx, "i");
+    cx.simulate_input("/com");
+    keys(cx, "enter");
+    assert_eq!(draft(&view, "a1", cx), "/commit ");
+    keys(cx, "backspace enter");
+    assert!(said(&view, cx, "/commit"));
+    assert_eq!(draft(&view, "a1", cx), "");
+
+    // Escape closes the list first, then leaves the box.
+    keys(cx, "i");
+    cx.simulate_input("/com");
+    keys(cx, "escape");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-list").is_none());
+    view.update_in(cx, |app, window, cx| assert!(app.typing(window, cx)));
+    cx.simulate_input("m");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-list").is_some(), "typing opens it");
+    keys(cx, "escape escape");
+    view.update_in(cx, |app, window, cx| assert!(!app.typing(window, cx)));
+}
+
+#[gpui_kit::test]
+fn slash_commands_wait_for_the_input_method(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l y i");
+    cx.simulate_input("/com");
+    view.update_in(cx, |app, window, cx| {
+        let input = app.inputs[&lim_proto::NodeId::from("a1")].clone();
+        input.update(cx, |i, cx| {
+            i.replace_and_mark_text_in_range(None, "に", None, window, cx)
+        });
+        let tab = gpui_kit::Keystroke::parse("tab").unwrap();
+        assert!(!app.intercept(&tab, window, cx));
+    });
+}
+
+#[gpui_kit::test]
+fn a_new_agent_can_begin_with_a_slash_command(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "space c a");
+    // OpenCode has no reviewable.
+    keys(cx, "down enter");
+    cx.simulate_input("/tmp");
+    keys(cx, "enter");
+    cx.simulate_input("/rev");
+    frame(cx);
+    assert!(cx.debug_bounds("slash-list").is_some());
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.view.overlay.as_ref().unwrap().query, "/review ");
+    });
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        assert!(app.view.overlay.is_none());
+        let replica = app.backend.replica().unwrap();
+        let sent = replica.walk().any(|(_, n)| {
+            replica
+                .items(&n.id)
+                .iter()
+                .any(|i| i.body.text().trim() == "/review")
+        });
+        assert!(sent);
+    });
+}
+
 #[gpui_kit::test]
 fn the_editor_saves_on_escape(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);

@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
 use lim_core::draft::{Caret, Draft};
-use lim_core::units;
+use lim_core::{slash, units};
 use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
 use serde::Serialize;
 
@@ -62,6 +62,7 @@ pub enum Update {
     Inbox,
     Schedules,
     StartOptions,
+    SlashCommands,
     Content {
         node: String,
     },
@@ -115,6 +116,7 @@ impl From<lim_client::Update> for Update {
             U::Inbox => Self::Inbox,
             U::Schedules => Self::Schedules,
             U::StartOptions => Self::StartOptions,
+            U::SlashCommands => Self::SlashCommands,
             U::Content { node } => Self::Content { node: s(&node) },
             U::Screen { node } => Self::Screen { node: s(&node) },
             U::Scrollback { node } => Self::Scrollback { node: s(&node) },
@@ -357,6 +359,15 @@ impl NoteDraft {
     }
 }
 
+/// A `/` command that can be filled in.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct SlashMatch {
+    pub name: String,
+    pub description: String,
+    /// The message with it filled in; the caret goes after the name.
+    pub filled: String,
+}
+
 #[derive(uniffi::Object)]
 pub struct LimClient {
     inner: Mutex<Client>,
@@ -452,6 +463,39 @@ impl LimClient {
     /// `StartOptions`: harnesses, their models and modes, and directories.
     pub fn start_options_json(&self) -> String {
         json(self.lock().replica().start_options())
+    }
+
+    /// The `/` commands to offer for what is typed before the caret, which
+    /// counts UTF-16 units. The first call for a harness and directory asks
+    /// for them, and [`Update::SlashCommands`] says when they are there.
+    pub fn slash_matches(
+        &self,
+        harness: String,
+        cwd: String,
+        text: String,
+        caret: u32,
+    ) -> Vec<SlashMatch> {
+        let mut client = self.lock();
+        client.follow_slash_commands(&harness, &cwd);
+        let Some(word) = slash::typed(&text, byte(&text, caret)) else {
+            return Vec::new();
+        };
+        let all = client.slash_commands(&harness, &cwd);
+        slash::matching(all, word)
+            .into_iter()
+            .map(|c| SlashMatch {
+                name: c.name.clone(),
+                description: c.description.clone(),
+                filled: slash::fill(&text, &c.name).0,
+            })
+            .collect()
+    }
+
+    /// What the command that was just filled in takes.
+    pub fn slash_hint(&self, harness: String, cwd: String, text: String) -> Option<String> {
+        let client = self.lock();
+        let (_, takes) = slash::hint(client.slash_commands(&harness, &cwd), &text)?;
+        Some(takes.to_owned())
     }
 
     /// Types into a terminal.

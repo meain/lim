@@ -418,7 +418,8 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
     if (jobs.isNotEmpty()) JobsBar(store, node, jobs, view)
     // Pinned above the composer.
     store.asks.filter { it.agent == node.id }.forEach { AskCard(store, it, header = false) }
-    Composer("Reply", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+    val slash = Slash(node.harness, node.cwd)
+    MessageBox(store, slash, Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
         store.send(Commands.prompt(node.id, it))
     }
 }

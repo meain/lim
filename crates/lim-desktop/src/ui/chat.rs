@@ -695,6 +695,7 @@ impl App {
             .children(self.pinned(id, column, cx))
             .child(
                 div()
+                    .relative()
                     .flex_none()
                     .px(px(14.))
                     .py(px(8.))
@@ -705,7 +706,8 @@ impl App {
                             .appearance(false)
                             .max_w(px(620.))
                             .text_size(px(14.)),
-                    ),
+                    )
+                    .children(self.slash_above(id, window, cx)),
             )
             .into_any_element()
     }

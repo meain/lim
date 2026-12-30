@@ -36,6 +36,10 @@ data class Node(
     val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
     val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
 
+    /** Where an agent works, and what runs it. */
+    val cwd get() = kind.optString("cwd")
+    val harness get() = kind.optJSONObject("harness")?.optString("id").orEmpty()
+
     val status get() = kind.optJSONObject("status")?.optString("state")
 
     // JSONObject has no equality, so compare what it was read from.
