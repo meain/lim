@@ -219,6 +219,8 @@ pub struct ViewState {
     pub cols: Vec<Col>,
     /// Active column; `None` means the tree has the keyboard.
     pub act: Option<usize>,
+    /// The column left for the tree, which the next one opens beside.
+    left: Option<Col>,
     /// The active column was just opened or moved; the view scrolls it into view.
     pub opened: bool,
     /// Cursor in the inbox followed by the visible tree rows.
@@ -386,6 +388,21 @@ impl ViewState {
     fn keep_columns(&mut self, keep: impl Fn(&Col) -> bool) {
         let focused = self.active().cloned();
         let before = self.cols.len();
+        // The place left for the tree passes to a neighbour.
+        if let Some(at) = self
+            .left
+            .as_ref()
+            .and_then(|l| self.cols.iter().position(|c| c == l))
+        {
+            let (to_left, rest) = self.cols.split_at(at);
+            let stays = |c: &&Col| keep(c);
+            self.left = rest
+                .first()
+                .filter(stays)
+                .or_else(|| to_left.iter().rev().find(stays))
+                .or_else(|| rest.iter().find(stays))
+                .cloned();
+        }
         self.cols.retain(keep);
         if self.cols.len() != before {
             self.act = focused
@@ -423,15 +440,28 @@ impl ViewState {
         }
     }
 
-    /// Focuses a column, appending it at the far right if it is not open.
+    /// Gives the keyboard to the tree.
+    pub fn focus_tree(&mut self) {
+        if let Some(col) = self.active().cloned() {
+            self.left = Some(col);
+        }
+        self.act = None;
+    }
+
+    /// Focuses a column. One that is not open goes right of the focused column,
+    /// or of the one left for the tree.
     pub fn show_view(&mut self, node: NodeId, view: View) {
         let col = Col { node, view };
         if let Some(from) = self.active().map(|c| c.node.clone()) {
             self.visit(from);
         }
         let i = self.cols.iter().position(|c| *c == col).unwrap_or_else(|| {
-            self.cols.push(col);
-            self.cols.len() - 1
+            let beside = self.active().or(self.left.as_ref());
+            let at = beside
+                .and_then(|b| self.cols.iter().position(|c| c == b))
+                .map_or(self.cols.len(), |i| i + 1);
+            self.cols.insert(at, col);
+            at
         });
         self.act = Some(i);
         self.opened = true;
@@ -1257,7 +1287,10 @@ impl ViewState {
             Up => return self.step_cursor(false, replica),
             Out | ColumnLeft => {
                 if self.act.is_some() {
-                    self.act = self.act.and_then(|a| a.checked_sub(1));
+                    match self.act.and_then(|a| a.checked_sub(1)) {
+                        Some(a) => self.act = Some(a),
+                        None => self.focus_tree(),
+                    }
                 } else if act == Out
                     && let Some(n) = node
                 {
@@ -1310,10 +1343,11 @@ impl ViewState {
             },
             NextRegion => {
                 self.dashboard = false;
-                self.act = match self.act {
-                    None => (!self.cols.is_empty()).then_some(0),
-                    Some(a) => (a + 1 < self.cols.len()).then_some(a + 1),
-                };
+                match self.act {
+                    None => self.act = (!self.cols.is_empty()).then_some(0),
+                    Some(a) if a + 1 < self.cols.len() => self.act = Some(a + 1),
+                    Some(_) => self.focus_tree(),
+                }
             }
             Back => {
                 if self.dashboard {
@@ -1321,7 +1355,7 @@ impl ViewState {
                 } else if let Some(col) = col.filter(|c| self.state(c).mark.is_some()) {
                     self.state_mut(&col).mark = None;
                 } else {
-                    self.act = None;
+                    self.focus_tree();
                 }
             }
             NextNeed | PrevNeed => {
@@ -1440,7 +1474,7 @@ impl ViewState {
                 }
             }
             Home => {
-                self.act = None;
+                self.focus_tree();
                 self.dashboard = false;
                 self.cur = 0;
             }

@@ -91,7 +91,7 @@ impl Render for DragEdge {
 impl App {
     fn open_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.view.cur = index;
-        self.view.act = None;
+        self.view.focus_tree();
         self.view.dashboard = false;
         let replica = replica!(self);
         if let Some(id) = self.view.items(replica).get(index).cloned() {

@@ -155,13 +155,22 @@ fn chat_and_review_of_one_agent_are_two_columns() {
 }
 
 #[test]
-fn opening_appends_and_q_closes() {
+fn a_column_opens_beside_the_focused_one_and_q_closes() {
     let mut s = Sim::new();
     s.view.act = Some(0);
     s.view.show("a9".into());
-    assert_eq!(s.cols(), ["a1", "plan", "a7", "a9"]);
+    assert_eq!(s.cols(), ["a1", "a9", "plan", "a7"]);
     s.press("q q");
-    assert_eq!((s.cols(), s.view.act), (vec!["a1", "plan"], Some(1)));
+    assert_eq!((s.cols(), s.view.act), (vec!["a1", "a7"], Some(1)));
+}
+
+#[test]
+fn from_the_tree_a_column_opens_beside_the_one_left() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.view.focus_tree();
+    s.view.show("a9".into());
+    assert_eq!(s.cols(), ["a1", "plan", "a9", "a7"]);
 }
 
 #[test]

@@ -8,7 +8,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 
 - A typed-node tree: note, task (a note with a checkbox), agent (leaf), file, artifact, widget, terminal. Nests freely.
 - A "needs you" inbox pinned above the tree.
-- A horizontal strip of columns. Opening always appends at the far right; an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
+- A horizontal strip of columns. A column opens right of the focused one (from the tree, right of the one last focused); an open node is focused, never duplicated; no limit; only `q` closes; `<` `>` and header drag reorder.
 - Columns: agent chat, markdown note with margin comments that go to the agent, change review with comments on lines, rendered HTML page, terminal.
 - Review has three tabs: behaviour (before/after examples, unchanged, not sure), changes (one scroll of everything since the last accept, riskiest first when a review is written), turns (per-turn diffs).
 - Leader key with which-key hints; everything keyboard driven.
