@@ -304,11 +304,10 @@ impl App {
             })
             .when(column_kind(replica!(self), col) == ColumnKind::Page, |d| {
                 let source = self.view.state(col).source;
-                let glyph = if source {
-                    IconName::Globe
-                } else {
-                    IconName::Code
-                };
+                let replica = replica!(self);
+                // Restore only what was archived itself, not what is inside it.
+                let own = replica.node(&col.node).is_some_and(|n| n.archived);
+                let archive = own || !replica.is_archived(&col.node);
                 let act = |name: &'static str, glyph, act: Act| {
                     tool(name, glyph)
                         .debug_selector(move || format!("{name}-{i}"))
@@ -318,11 +317,14 @@ impl App {
                             cx.stop_propagation();
                         }))
                 };
-                d.child(act("source", glyph, Act::Source))
-                    .when(!source, |d| {
-                        d.child(act("reload", IconName::RefreshCw, Act::Reload))
-                    })
-                    .child(act("browser", IconName::ExternalLink, Act::Browser))
+                // Most pages are read once and then put away.
+                d.when(archive, |d| {
+                    d.child(act("archive", IconName::Archive, Act::Archive))
+                })
+                .when(!source, |d| {
+                    d.child(act("reload", IconName::RefreshCw, Act::Reload))
+                })
+                .child(act("browser", IconName::ExternalLink, Act::Browser))
             })
             .child(div().child(more).children(menu))
             .child(close)

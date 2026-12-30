@@ -262,7 +262,11 @@ impl App {
                     }
                     (ColumnKind::Terminal, _) => content = own(&col.node),
                     (ColumnKind::Page, _) => content.extend([
-                        entry(Act::Source, "Page or source", IconName::Code),
+                        if self.view.state(col).source {
+                            entry(Act::Source, "Show page", IconName::Globe)
+                        } else {
+                            entry(Act::Source, "Show source", IconName::Code)
+                        },
                         entry(Act::Reload, "Reload the page", IconName::RefreshCw),
                         entry(Act::Browser, "Open in the browser", IconName::ExternalLink),
                     ]),
