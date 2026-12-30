@@ -152,6 +152,7 @@ fn agent_tools() -> Value {
         tool_spec(
             "edit_node",
             "Change a node below your own: title or markdown. \
+            Notes you live under can be edited too. \
             color and emoji mark a row in the tree so that the user notices it; \
             these two also work on your own node. \
             Editing markdown needs the revision from read_node.",
@@ -345,7 +346,14 @@ fn call(
             let node = need(args.node, "node")?;
             let marking = args.color.is_some() || args.emoji.is_some();
             let only_mark = marking && args.title.is_none() && args.markdown.is_none();
-            under(state, own, &node, only_mark)?;
+            let above = state
+                .replica
+                .path(own)
+                .iter()
+                .any(|n| n.id == node && matches!(n.kind, NodeKind::Note));
+            if !above {
+                under(state, own, &node, only_mark)?;
+            }
             if marking {
                 let mut mark = commands::node(state, &node).map_err(fail)?.mark.clone();
                 if let Some(color) = args.color {

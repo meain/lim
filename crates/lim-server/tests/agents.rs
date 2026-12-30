@@ -863,6 +863,49 @@ fn agents_write_only_below_their_own_node() {
 }
 
 #[test]
+fn agents_edit_notes_above_their_own_node() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let journal = note(&server, None, "Journal");
+    let other = note(&server, None, "private");
+    let node = add(
+        &server,
+        Some(&journal),
+        "Agent",
+        NewNode::Agent(StartAgent {
+            harness: "fake".into(),
+            cwd: w.work.to_string_lossy().into_owned(),
+            prompt: None,
+            model: None,
+            mode: None,
+        }),
+    );
+    wait_status(&server, &node, AgentStatus::Idle);
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    let call = |tool: &str, args: Value| mcp(&spec, Some(tool), args);
+
+    let rev = detail(&server, &journal).note.unwrap().revision;
+    call(
+        "edit_node",
+        json!({"node": journal.as_str(), "markdown": "robot thoughts",
+            "base_revision": rev}),
+    )
+    .unwrap();
+    assert_eq!(
+        detail(&server, &journal).note.unwrap().markdown,
+        "robot thoughts"
+    );
+    assert_eq!(detail(&server, &other).note.unwrap().markdown, "");
+    assert!(
+        call(
+            "edit_node",
+            json!({"node": other.as_str(), "markdown": "x", "base_revision": 1})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn agents_publish_pages_under_their_node() {
     let w = world();
     let (server, harness) = w.open(Vec::new());
