@@ -19,7 +19,10 @@ use lim_proto::{
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-pub use local::{DEFAULT_ADDRESS, LocalServer, default_data_dir, ensure_server, read_token};
+pub use local::{
+    DEFAULT_ADDRESS, LocalServer, default_data_dir, ensure_server, login_environment, read_token,
+    server_listening, stop_server,
+};
 
 /// Transcript items asked for by [`Client::page`].
 pub const PAGE_SIZE: u32 = 100;

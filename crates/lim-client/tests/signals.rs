@@ -49,6 +49,7 @@ fn a_started_server_dies_on_sigterm() {
             format!("listen={address}"),
             format!("pid-file={pid_file}"),
         ],
+        env: Vec::new(),
         address,
     };
     assert_eq!(ensure_server(&server), Ok(true));

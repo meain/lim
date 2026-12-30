@@ -28,24 +28,69 @@ pub struct Target {
 
 impl Target {
     /// Starts the server unless it is up, then reads its token. Blocks.
-    pub fn prepare(&self) -> Result<Endpoint, String> {
-        if self.url.is_none() {
-            let mut args = vec![
-                "--data-dir".to_owned(),
-                self.data_dir.display().to_string(),
-                "--port".to_owned(),
-                self.port.to_string(),
-            ];
-            if self.fake {
-                args.push("--fake".to_owned());
-            }
-            lim_client::ensure_server(&LocalServer {
-                binary: self.server_bin.clone(),
-                args,
-                address: SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)),
-            })
-            .map_err(|e| e.message)?;
+    pub fn prepare(&self) -> Result<Prepared, String> {
+        let outdated = match self.url {
+            None => !self.start_server(None)? && self.built_differently(),
+            Some(_) => false,
+        };
+        let endpoint = self.endpoint()?;
+        Ok(Prepared { endpoint, outdated })
+    }
+
+    /// Replaces the running server with this app's own, stopping its agents.
+    /// Blocks.
+    pub fn restart_server(&self) -> Result<(), String> {
+        // Kept, so that a phone let in by `--listen` can still get in.
+        let listen = std::fs::read_to_string(self.data_dir.join("listen"))
+            .ok()
+            .and_then(|s| s.trim().parse::<SocketAddr>().ok())
+            .filter(|a| !a.ip().is_loopback());
+        lim_client::stop_server(self.address()).map_err(|e| e.message)?;
+        self.start_server(listen).map(drop)
+    }
+
+    fn address(&self) -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, self.port))
+    }
+
+    /// Returns whether it had to be started.
+    fn start_server(&self, listen: Option<SocketAddr>) -> Result<bool, String> {
+        let mut args = vec![
+            "--data-dir".to_owned(),
+            self.data_dir.display().to_string(),
+            "--port".to_owned(),
+            self.port.to_string(),
+        ];
+        if self.fake {
+            args.push("--fake".to_owned());
         }
+        if let Some(listen) = listen {
+            args.extend(["--listen".to_owned(), listen.to_string()]);
+        }
+        // Asking the shell takes a while, and only a new server needs it.
+        let env = if bundled() && !lim_client::server_listening(self.address()) {
+            lim_client::login_environment()
+        } else {
+            Vec::new()
+        };
+        lim_client::ensure_server(&LocalServer {
+            binary: self.server_bin.clone(),
+            args,
+            env,
+            address: self.address(),
+        })
+        .map_err(|e| e.message)
+    }
+
+    /// Whether the running server is from another build than this packaged app.
+    fn built_differently(&self) -> bool {
+        lim_proto::BUILD.is_some_and(|mine| {
+            std::fs::read_to_string(self.data_dir.join("build"))
+                .map_or(true, |theirs| theirs.trim() != mine)
+        })
+    }
+
+    fn endpoint(&self) -> Result<Endpoint, String> {
         let token = lim_client::read_token(&self.data_dir).map_err(|e| e.message)?;
         Ok(Endpoint {
             url: self
@@ -72,6 +117,20 @@ impl Target {
         }
         Ok(format!("{}\n\n{}", text(&out.stdout), text(&out.stderr)))
     }
+}
+
+/// A server to connect to.
+pub struct Prepared {
+    pub endpoint: Endpoint,
+    /// It was already running, from an older build of the app.
+    pub outdated: bool,
+}
+
+/// Whether this program is inside a macOS app bundle.
+pub fn bundled() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::current_exe()
+            .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
 }
 
 /// The server binary: beside this one, else whatever `PATH` has.

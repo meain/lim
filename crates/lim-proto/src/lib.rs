@@ -40,3 +40,6 @@ pub use widget::*;
 pub const PROTOCOL_VERSION: u32 = 2;
 /// Stored with every event payload; bumped when an event changes incompatibly.
 pub const EVENT_VERSION: u16 = 1;
+/// Which packaged build this is; `scripts/bundle` sets it. The server records
+/// it, so that a newer app can tell an older server is still running.
+pub const BUILD: Option<&str> = option_env!("LIM_BUILD");

@@ -116,6 +116,10 @@ fn serve(args: Args) -> Result<(), String> {
     // What `pair` tells other devices.
     let reachable = net.addrs().last().map(SocketAddr::to_string);
     let _ = std::fs::write(args.data_dir.join("listen"), reachable.unwrap_or_default());
+    let _ = std::fs::write(
+        args.data_dir.join("build"),
+        lim_proto::BUILD.unwrap_or_default(),
+    );
     until_stopped().map_err(|e| e.to_string())?;
     // Ends the agents' processes; they are marked interrupted on the next start.
     drop(net);

@@ -307,9 +307,17 @@ impl App {
         let (done, prepare) = futures::channel::oneshot::channel();
         std::thread::spawn(move || done.send(target.prepare()));
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(endpoint) = prepare.await else {
+            let Ok(prepared) = prepare.await else {
                 return;
             };
+            if prepared.as_ref().is_ok_and(|p| p.outdated)
+                && this
+                    .update_in(cx, |this, window, cx| this.offer_restart(window, cx))
+                    .is_err()
+            {
+                return;
+            }
+            let endpoint = prepared.map(|p| p.endpoint);
             let (wake, mut woken) = unbounded::<()>();
             let connected = this.update_in(cx, |this, _, cx| {
                 let wake = Box::new(move || {
@@ -336,6 +344,49 @@ impl App {
             }
         })
         .detach();
+    }
+
+    /// Asks before replacing a server left over from an older build, since that
+    /// stops its agents.
+    fn offer_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "An older Lim server is still running",
+            Some(
+                "Restarting it stops the agents that are running now. They can be \
+                 resumed afterwards.",
+            ),
+            &["Restart server", "Keep it"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let Ok(Source::Server(target)) = this.read_with(cx, |this, _| this.source.clone())
+            else {
+                return;
+            };
+            // A thread of our own, as in `start`.
+            let (done, restarted) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || done.send(target.restart_server()));
+            let Ok(restarted) = restarted.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| match restarted {
+                Ok(()) => this.reconnect(window, cx),
+                Err(e) => this.show_toast(e, true, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Drops the connection and everything loaded over it, then connects again.
+    fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.subscribed.clear();
+        self.ready = false;
+        self.watch.reset();
+        self.start(window, cx);
     }
 
     /// The menu bar item and clicks on notifications.
@@ -791,12 +842,7 @@ impl App {
                     Backend::Live(client) if self.connected => client.retry_now(),
                     Backend::Starting => {}
                     // Starts the server again if it is gone.
-                    _ => {
-                        self.subscribed.clear();
-                        self.ready = false;
-                        self.watch.reset();
-                        self.start(window, cx);
-                    }
+                    _ => self.reconnect(window, cx),
                 },
                 Effect::Toast(text) => match text.strip_prefix('!') {
                     Some(problem) => self.show_toast(problem.to_owned(), true, cx),
@@ -1423,9 +1469,7 @@ fn key_name(stroke: &Keystroke) -> String {
 
 /// Notifications through GPUI need an app bundle on macOS.
 fn native_notifications() -> bool {
-    !cfg!(target_os = "macos")
-        || std::env::current_exe()
-            .is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
+    !cfg!(target_os = "macos") || crate::backend::bundled()
 }
 
 /// The notification of an unbundled build on macOS: no buttons, and clicking it

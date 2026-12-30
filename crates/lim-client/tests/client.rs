@@ -384,6 +384,7 @@ fn starts_a_server_only_if_none_listens() {
     let mut server = LocalServer {
         binary: "/nonexistent/lim-server".into(),
         args: Vec::new(),
+        env: Vec::new(),
         address: listener.local_addr().unwrap(),
     };
     assert_eq!(ensure_server(&server), Ok(false));
