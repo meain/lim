@@ -10,7 +10,17 @@ use lim_proto::*;
 
 use crate::blocks;
 
+#[cfg(test)]
+thread_local! {
+    /// The time for a test that compares what shows it.
+    pub static STOPPED: std::cell::Cell<Option<Timestamp>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn now() -> Timestamp {
+    #[cfg(test)]
+    if let Some(stopped) = STOPPED.get() {
+        return stopped;
+    }
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     Timestamp(since.map_or(0, |d| d.as_millis() as i64))
 }

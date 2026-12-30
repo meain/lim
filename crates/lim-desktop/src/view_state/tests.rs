@@ -966,3 +966,47 @@ fn a_new_node_or_a_finished_turn_is_unseen_until_opened() {
     s.view.notice(&s.replica);
     assert!(!s.view.unseen.is_empty());
 }
+
+#[test]
+fn only_what_a_key_changed_is_drawn_again() {
+    let mut s = Sim::new();
+    let some = |tree, columns: &[Col]| Changed::Some {
+        tree,
+        columns: columns.to_vec(),
+    };
+    let (chat, plan) = (col("a1", View::Main), col("plan", View::Main));
+    s.view.act = Some(0);
+    let mut after = |keys: &str| {
+        let before = s.view.clone();
+        s.press(keys);
+        s.view.changed_since(&before)
+    };
+    assert_eq!(after("k"), some(false, &[]), "a chat scrolls");
+    assert_eq!(after("l"), some(true, &[chat.clone(), plan.clone()]));
+    assert_eq!(after("j"), some(false, std::slice::from_ref(&plan)));
+    assert_eq!(after("d"), Changed::All, "details show in every column");
+    assert_eq!(after("q"), Changed::All);
+}
+
+#[test]
+fn a_diff_is_built_again_only_when_it_changed() {
+    let mut s = reviewing();
+    let review = col("a7", View::Review);
+    let doc = |s: &Sim| s.view.doc(&s.replica, &review);
+    let first = doc(&s);
+    s.press("j");
+    assert!(Rc::ptr_eq(&first, &doc(&s)), "the cursor is not part of it");
+    s.press("z");
+    let folded = doc(&s);
+    assert_ne!(first.rows, folded.rows);
+    let (path, hash) = (first.files[0].path.clone(), first.files[0].hash.clone());
+    apply(
+        &mut s,
+        Event::FileViewed {
+            node: "a7".into(),
+            path,
+            hash: Some(hash),
+        },
+    );
+    assert!(!Rc::ptr_eq(&folded, &doc(&s)));
+}

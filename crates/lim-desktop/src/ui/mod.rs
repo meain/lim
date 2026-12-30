@@ -8,6 +8,7 @@ mod menu;
 mod note;
 mod overlay;
 mod page;
+mod pane;
 mod review;
 mod sidebar;
 mod terminal;
@@ -42,7 +43,7 @@ use crate::persist::Saved;
 use crate::scroll::{self, AxisLock, Notches};
 use crate::selection::Selection;
 use crate::theme::{self, Palette};
-use crate::view_state::{Col, ColumnKind, Effect, View, ViewState, Writing, column_kind};
+use crate::view_state::{Changed, Col, ColumnKind, Effect, View, ViewState, Writing, column_kind};
 
 const WHICH_KEY_DELAY: Duration = Duration::from_millis(300);
 /// Quiet time after which a scroll counts as over.
@@ -104,6 +105,9 @@ pub struct App {
     /// Where the press that closed the jobs popup was.
     jobs_dismissed: Option<Point<Pixels>>,
 
+    panes: pane::Panes,
+    /// The minute as of the last frame.
+    minute: i64,
     /// The web views of HTML columns.
     pages: page::SharedPages,
     page_events: page::PageSender,
@@ -243,6 +247,8 @@ impl App {
             which_key: false,
             which_key_timer: Task::ready(()),
             streaming: Task::ready(()),
+            panes: pane::Panes::new(cx),
+            minute: minute(),
             pages: Default::default(),
             page_events,
             _page_events: page_task,
@@ -479,9 +485,28 @@ impl App {
         if updates.is_empty() {
             return;
         }
-        // Screens come many times a second and change nothing else.
-        if updates.iter().all(|u| matches!(u, Update::Screen { .. })) {
-            cx.notify();
+        // These come many times a second, and change nothing but what is drawn
+        // of their node.
+        let small = updates.iter().all(|u| {
+            matches!(
+                u,
+                Update::Screen { .. }
+                    | Update::TextAppended { .. }
+                    | Update::ItemAdded { .. }
+                    | Update::ItemChanged { .. }
+                    | Update::Usage { .. }
+            )
+        });
+        if small && self.ready {
+            for update in &updates {
+                match update {
+                    Update::Screen { node }
+                    | Update::TextAppended { node, .. }
+                    | Update::ItemAdded { node, .. }
+                    | Update::ItemChanged { node, .. } => self.redraw_node(node, cx),
+                    _ => self.redraw_status(cx),
+                }
+            }
             return;
         }
         let mut effects = Vec::new();
@@ -743,7 +768,6 @@ impl App {
                     demo.tick();
                     let more = demo.streaming();
                     this.poll(window, cx);
-                    cx.notify();
                     more
                 });
                 if !more.unwrap_or(false) {
@@ -776,6 +800,7 @@ impl App {
             self.texts.retain(|(n, _), _| n != node);
         }
         self.subscribed = wanted;
+        self.drop_panes();
         self.scrolls.retain(|c, _| self.view.cols.contains(c));
         self.tails.retain(|c, _| self.view.cols.contains(c));
         self.diffs.retain(|c, _| self.view.cols.contains(c));
@@ -1129,12 +1154,31 @@ impl App {
             }
         }
         let before = self.position();
+        let state = self.view.clone();
         let Some(effects) = self.view.press(&key, replica!(self), &self.keymap) else {
             return;
         };
         cx.stop_propagation();
         self.after_press(cx);
-        self.run(effects, window, cx);
+        // Moving and scrolling, which holding a key repeats, change little.
+        let changed = self.view.changed_since(&state);
+        let moves = |e: &Effect| matches!(e, Effect::Scroll(_) | Effect::ScrollEnd(_));
+        if changed != Changed::All && effects.iter().all(moves) {
+            for effect in effects {
+                match effect {
+                    Effect::Scroll(by) => self.scroll_active(by, cx),
+                    Effect::ScrollEnd(end) => self.scroll_end(end, cx),
+                    _ => {}
+                }
+                // How far it is scrolled is not in the view state.
+                if let Some(col) = self.view.active() {
+                    self.redraw_node(&col.node, cx);
+                }
+            }
+            self.redraw_changed(&changed, cx);
+        } else {
+            self.run(effects, window, cx);
+        }
         self.reveal(before);
     }
 
@@ -1299,7 +1343,7 @@ impl App {
     }
 
     /// Counts, the message of the moment and the meters of the focused agent.
-    fn status_line(&self) -> impl IntoElement + use<> {
+    pub(super) fn status_line(&self) -> impl IntoElement + use<> {
         let p = self.palette;
         let replica = replica!(self);
         let status = &self.tray_status;
@@ -1513,6 +1557,11 @@ pub fn kind_icon(kind: &NodeKind) -> IconName {
     }
 }
 
+/// Which minute it is, for [`age`] to be drawn again when it has passed.
+fn minute() -> i64 {
+    crate::fixture::now().0 / 60_000
+}
+
 /// How long ago, as the tree and the inbox show it.
 pub fn age(since: Timestamp) -> String {
     let minutes = (crate::fixture::now().0 - since.0).max(0) / 60_000;
@@ -1569,6 +1618,11 @@ impl Render for App {
             self.reveal_row();
         }
         self.keep_view();
+        // Ages are in panes that this frame may not draw.
+        if std::mem::replace(&mut self.minute, minute()) != minute() {
+            let app = cx.entity();
+            cx.defer(move |cx| app.update(cx, |_, cx| cx.notify()));
+        }
         let tree = self.tree_width(window);
         let strip = f32::from(window.viewport_size().width) - tree;
         let wanted: Vec<f32> = self
@@ -1592,7 +1646,7 @@ impl Render for App {
                 Some(blank) => blank.into_any_element(),
                 None => {
                     let columns: Vec<AnyElement> = (0..self.view.cols.len())
-                        .map(|i| self.column(i, width, window, cx))
+                        .map(|i| self.column_frame(i, width, cx))
                         .collect();
                     div()
                         .id("strip")
@@ -1645,7 +1699,13 @@ impl Render for App {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.sidebar(tree, cx))
+                    .child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .w(px(tree))
+                            .child(self.tree_pane()),
+                    )
                     .child(
                         div()
                             .relative()
@@ -1659,12 +1719,14 @@ impl Render for App {
                             .child(self.tree_edge(cx)),
                     ),
             )
-            .child(self.status_line())
+            .child(self.status_pane())
             .children(self.floating_menu(cx))
             .children(which_key)
             .children(overlay)
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod bench;
 #[cfg(test)]
 mod tests;

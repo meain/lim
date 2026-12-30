@@ -353,28 +353,14 @@ impl App {
         )
     }
 
-    pub(super) fn sidebar(
-        &mut self,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = self.palette;
         let inbox = self.inbox(cx);
         let replica = replica!(self);
         let first = ViewState::inbox_len(replica);
         let in_tree = self.view.act.is_none() && !self.view.dashboard;
-        let zones: Vec<_> = self
-            .view
-            .visible(replica)
-            .into_iter()
-            .map(|(_, n)| (n.id.clone(), holds_nodes(n)))
-            .collect();
-        let mut zones: Vec<_> = zones
-            .into_iter()
-            .enumerate()
-            .map(|(row, (id, holds))| self.drop_zones(row, &id, holds, cx))
-            .collect();
-        let replica = replica!(self);
+        // Every move of a drag draws the window again, the first included.
+        let dragging = cx.has_active_drag();
         let rows: Vec<_> = self
             .view
             .visible(replica)
@@ -440,6 +426,7 @@ impl App {
                     )
                 });
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), cx);
+                let zones = dragging.then(|| self.drop_zones(row, &n.id, holds_nodes(n), cx));
                 div()
                     .id(("row", row))
                     .test_support()
@@ -545,7 +532,7 @@ impl App {
                             .filter(|_| !faded)
                             .and_then(|a| dot(&a.status, waiting, p)),
                     )
-                    .children(std::mem::take(&mut zones[row]))
+                    .children(zones.into_iter().flatten())
                     // Over the drop zones, so that they take their clicks.
                     .child(tools)
             })
@@ -555,8 +542,7 @@ impl App {
             .id("tree")
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(width))
+            .size_full()
             .p(px(8.))
             .overflow_y_scroll()
             .restrict_scroll_to_axis()

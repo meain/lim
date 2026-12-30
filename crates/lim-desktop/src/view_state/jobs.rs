@@ -8,7 +8,7 @@ use lim_proto::{Command, Job, JobId, NodeId};
 use super::{Effect, View, ViewState, send};
 
 /// The open popup, and what in it is selected and unfolded.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct JobsMenu {
     pub node: NodeId,
     pub cursor: usize,

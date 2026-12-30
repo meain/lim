@@ -33,3 +33,7 @@ driver = ["gpui-kit/driver-in-release"]
 [target.'cfg(target_os = "macos")'.dependencies]
 # Draws HTML pages: a native view inside the window.
 wry = { version = "0.53", default-features = false, features = ["protocol"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Real text for the frame benchmark, which has no main thread to make a platform on.
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }

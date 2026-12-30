@@ -39,6 +39,31 @@ pub(super) struct DiffView {
     writing: Option<usize>,
 }
 
+impl DiffView {
+    /// Tells the list which rows differ. Only those are measured again, so the
+    /// place is kept.
+    fn measure_changed(&mut self, doc: &Doc, writing: Option<usize>) {
+        let rows = doc.rows.iter().enumerate();
+        let keys: Vec<u64> = rows
+            .map(|(i, r)| row_key(doc, r, writing == Some(i)))
+            .collect();
+        let head = self
+            .keys
+            .iter()
+            .zip(&keys)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let most = self.keys.len().min(keys.len()) - head;
+        let ends = self.keys.iter().rev().zip(keys.iter().rev());
+        let tail = ends.take(most).take_while(|(a, b)| a == b).count();
+        if head + tail < self.keys.len() || head + tail < keys.len() {
+            self.list
+                .splice(head..self.keys.len() - tail, keys.len() - tail - head);
+        }
+        self.keys = keys;
+    }
+}
+
 fn row_key(doc: &Doc, row: &Row, writing: bool) -> u64 {
     let mut h = DefaultHasher::new();
     std::mem::discriminant(row).hash(&mut h);
@@ -295,12 +320,6 @@ impl App {
             }
             _ => None,
         };
-        let keys: Vec<u64> = doc
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| row_key(&doc, r, writing == Some(i)))
-            .collect();
         for path in &doc.wanted {
             self.backend.file(&col.node, path);
         }
@@ -313,21 +332,9 @@ impl App {
             selected: 0..=0,
             writing: None,
         });
-        // Only what differs is measured again, so the place is kept.
-        let head = view
-            .keys
-            .iter()
-            .zip(&keys)
-            .take_while(|(a, b)| a == b)
-            .count();
-        let most = view.keys.len().min(keys.len()) - head;
-        let ends = view.keys.iter().rev().zip(keys.iter().rev());
-        let tail = ends.take(most).take_while(|(a, b)| a == b).count();
-        if head + tail < view.keys.len() || head + tail < keys.len() {
-            view.list
-                .splice(head..view.keys.len() - tail, keys.len() - tail - head);
+        if !Rc::ptr_eq(&view.doc, &doc) || view.writing != writing {
+            view.measure_changed(&doc, writing);
         }
-        view.keys = keys;
         if view.moved != st.moved
             && let Some(row) = cursor
         {
@@ -349,7 +356,7 @@ impl App {
             }
             view.moved = st.moved;
         }
-        view.doc = Rc::new(doc);
+        view.doc = doc;
         view.cursor = cursor;
         view.selected = selected;
         view.writing = writing;

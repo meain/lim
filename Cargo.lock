@@ -4827,6 +4827,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "lim-client",
  "lim-core",
  "lim-proto",

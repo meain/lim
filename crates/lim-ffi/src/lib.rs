@@ -109,7 +109,7 @@ impl From<lim_client::Update> for Update {
                 reason: error.message,
             },
             U::Reset => Self::Reset,
-            U::Tree => Self::Tree,
+            U::Tree | U::Usage { .. } => Self::Tree,
             U::Inbox => Self::Inbox,
             U::Schedules => Self::Schedules,
             U::StartOptions => Self::StartOptions,

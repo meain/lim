@@ -88,11 +88,40 @@ impl App {
         self.reveal(before);
     }
 
+    /// The place of a column in the strip. `width` is that of each column, when
+    /// the strip overflows.
+    pub(super) fn column_frame(
+        &mut self,
+        i: usize,
+        width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let col = self.view.cols[i].clone();
+        let kind = column_kind(replica!(self), &col);
+        let frame = div()
+            .flex_shrink_0()
+            .min_w_0()
+            .h_full()
+            .child(self.column_pane(&col, cx));
+        match width {
+            _ if self.view.wide.as_ref() == Some(&col) => frame.w_full(),
+            Some(width) => frame.w(px(width)),
+            None => {
+                let large = matches!(
+                    kind,
+                    ColumnKind::Note | ColumnKind::Review | ColumnKind::Page | ColumnKind::Terminal
+                );
+                let mut frame = frame.flex_basis(px(wanted_width(kind)));
+                frame.style().flex_grow = Some(if large { 1.4 } else { 1. });
+                frame
+            }
+        }
+        .into_any_element()
+    }
+
     pub(super) fn column(
         &mut self,
         i: usize,
-        // Of each column, when the strip overflows.
-        width: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -123,7 +152,6 @@ impl App {
             _ => node.map(|n| kind_icon(&n.kind)),
         };
         let on = self.view.act == Some(i);
-        let wide = self.view.wide.as_ref() == Some(&col);
         let meta = agent
             .filter(|_| self.view.details && col.view == View::Main)
             .map(|a| format!("{}  ·  {}", a.harness.label, base_name(&a.cwd)));
@@ -209,7 +237,7 @@ impl App {
         };
 
         let name = SharedString::from(format!("{id}:{:?}", col.view));
-        let mut column = div()
+        div()
             // Named by node and view, so that element state moves with the column.
             .id(name)
             .test_support()
@@ -226,9 +254,7 @@ impl App {
             }))
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .border_r_1()
             .border_color(p.edge)
             // Code that scrolls sideways takes the wheel before this does.
@@ -243,21 +269,8 @@ impl App {
             // The 2px line that says "you are here".
             .child(div().flex_none().h(px(2.)).when(on, |d| d.bg(p.here)))
             .child(head)
-            .child(body);
-        column = match width {
-            _ if wide => column.w_full(),
-            Some(width) => column.w(px(width)),
-            None => {
-                let large = matches!(
-                    kind,
-                    ColumnKind::Note | ColumnKind::Review | ColumnKind::Page | ColumnKind::Terminal
-                );
-                column = column.flex_basis(px(wanted_width(kind)));
-                column.style().flex_grow = Some(if large { 1.4 } else { 1. });
-                column
-            }
-        };
-        column.into_any_element()
+            .child(body)
+            .into_any_element()
     }
 
     /// "More" and close, on the focused or hovered column.

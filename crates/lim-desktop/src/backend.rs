@@ -218,6 +218,7 @@ impl Demo {
             Event::CommentAdded { comment } => Update::Content {
                 node: comment.node.clone(),
             },
+            Event::UsageUpdated { node, .. } => Update::Usage { node: node.clone() },
             _ => Update::Tree,
         };
         self.updates.push(update);

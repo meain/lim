@@ -48,8 +48,12 @@ pub enum Update {
     },
     /// The whole replica was replaced by a snapshot.
     Reset,
-    /// Nodes, statuses, usage or widgets.
+    /// Nodes, statuses or widgets.
     Tree,
+    /// What an agent has used.
+    Usage {
+        node: NodeId,
+    },
     Inbox,
     Schedules,
     /// What a "start agent" form offers.
@@ -446,9 +450,9 @@ impl Client {
             | Event::TerminalStatusChanged { .. }
             | Event::AgentStatusChanged { .. }
             | Event::AgentConfigured { .. }
-            | Event::UsageUpdated { .. }
             // An agent's jobs are part of its node.
             | Event::JobChanged { .. } => Update::Tree,
+            Event::UsageUpdated { node, .. } => Update::Usage { node },
             Event::AskOpened { .. } | Event::AskResolved { .. } => Update::Inbox,
             Event::ScheduleSaved { .. } | Event::ScheduleRemoved { .. } => Update::Schedules,
             Event::StartOptionsChanged { .. } => Update::StartOptions,

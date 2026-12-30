@@ -1,7 +1,9 @@
 //! What is open and focused, and what each action does. Local to this window:
 //! the data is in the replica. Pure, so it can be tested without a window.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use lim_core::Replica;
 use lim_proto::*;
@@ -81,7 +83,7 @@ pub fn review_doc<'a>(replica: &'a Replica, id: &NodeId) -> Option<&'a ReviewDoc
 }
 
 /// Cursors of one column.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct ColState {
     /// Block of a note, example of a review, or button of a widget.
     pub cursor: usize,
@@ -211,7 +213,7 @@ pub fn holds_nodes(node: &Node) -> bool {
 /// How many asks the inbox shows.
 pub const INBOX: usize = 4;
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ViewState {
     pub cols: Vec<Col>,
     /// Active column; `None` means the tree has the keyboard.
@@ -254,11 +256,68 @@ pub struct ViewState {
     /// While a menu's action runs, the node it is about in place of the one the
     /// keyboard is on; `Some(None)` is no node at all.
     on: Option<Option<NodeId>>,
+    docs: Docs,
+}
+
+/// The document of each review column, and all it was built from. Building one
+/// goes through every line of the diff, and each key and frame asks for it.
+#[derive(Clone, Default)]
+struct Docs(RefCell<HashMap<Col, Built>>);
+
+#[derive(Clone)]
+struct Built {
+    version: u64,
+    tab: usize,
+    folded: HashMap<String, bool>,
+    unfolded: HashSet<(String, usize)>,
+    doc: Rc<Doc>,
+}
+
+/// It follows from the rest.
+impl PartialEq for Docs {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// What has to be drawn again after the view state changed.
+#[derive(PartialEq, Debug)]
+pub enum Changed {
+    All,
+    /// These columns, and the tree if its cursor or whether it is active did.
+    Some {
+        tree: bool,
+        columns: Vec<Col>,
+    },
 }
 
 impl ViewState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Compares with an earlier copy. A column shows its own state and whether
+    /// it is the active one; whatever else changed may show anywhere.
+    pub fn changed_since(&self, before: &Self) -> Changed {
+        let moved = Self {
+            act: self.act,
+            left: self.left.clone(),
+            cur: self.cur,
+            states: self.states.clone(),
+            ..before.clone()
+        };
+        if moved != *self {
+            return Changed::All;
+        }
+        let columns = self.cols.iter().enumerate().filter(|(i, col)| {
+            let active = |v: &Self| v.act == Some(*i);
+            active(self) != active(before) || self.states.get(col) != before.states.get(col)
+        });
+        Changed::Some {
+            // The cursor follows the active column.
+            tree: self.act != before.act || self.cur != before.cur,
+            columns: columns.map(|(_, col)| col.clone()).collect(),
+        }
     }
 
     /// The rows that are not inside a collapsed node: depth and node.
@@ -945,7 +1004,7 @@ impl ViewState {
     }
 
     /// The diff of a review column as it stands.
-    pub fn doc(&self, replica: &Replica, col: &Col) -> Doc {
+    pub fn doc(&self, replica: &Replica, col: &Col) -> Rc<Doc> {
         let st = self.states.get(col);
         let (folded, unfolded) = (HashMap::new(), HashSet::new());
         let shape = Shape {
@@ -953,7 +1012,29 @@ impl ViewState {
             folded: st.map_or(&folded, |s| &s.folded),
             unfolded: st.map_or(&unfolded, |s| &s.unfolded),
         };
-        Doc::build(replica, &col.node, &shape)
+        let version = replica.content(&col.node).map_or(0, |c| c.version());
+        let mut docs = self.docs.0.borrow_mut();
+        if let Some(d) = docs.get(col)
+            && d.version == version
+            && d.tab == shape.tab
+            && d.folded == *shape.folded
+            && d.unfolded == *shape.unfolded
+        {
+            return d.doc.clone();
+        }
+        let doc = Rc::new(Doc::build(replica, &col.node, &shape));
+        docs.retain(|c, _| self.cols.contains(c));
+        docs.insert(
+            col.clone(),
+            Built {
+                version,
+                tab: shape.tab,
+                folded: shape.folded.clone(),
+                unfolded: shape.unfolded.clone(),
+                doc: doc.clone(),
+            },
+        );
+        doc
     }
 
     fn end_of<'a>(replica: &'a Replica, node: &NodeId) -> Option<&'a str> {
