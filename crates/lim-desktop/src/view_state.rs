@@ -7,6 +7,7 @@ use lim_core::Replica;
 use lim_proto::*;
 
 pub mod diff;
+pub mod jobs;
 
 use crate::blocks;
 use crate::keys::{Act, Ctx, Keymap, Match};
@@ -26,10 +27,12 @@ pub const EMOJI: [(&str, &str); 8] = [
 ];
 
 /// How a node is shown: an agent's chat and its review can both be open.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum View {
     Main,
     Review,
+    /// A subagent's transcript or a command's output, read only.
+    Job(JobId),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -49,11 +52,15 @@ pub enum ColumnKind {
     /// Those that are HTML: rendered, or read as source.
     Page,
     Terminal,
+    /// One of an agent's subagents or background commands.
+    Job,
 }
 
 pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
-    if col.view == View::Review {
-        return ColumnKind::Review;
+    match col.view {
+        View::Review => return ColumnKind::Review,
+        View::Job(_) => return ColumnKind::Job,
+        View::Main => {}
     }
     match replica.node(&col.node).map(|n| &n.kind) {
         Some(NodeKind::Agent(_)) => ColumnKind::Chat,
@@ -221,6 +228,7 @@ pub struct ViewState {
     pub pending: Vec<String>,
     pub states: HashMap<Col, ColState>,
     pub overlay: Option<Overlay>,
+    pub jobs_menu: Option<jobs::JobsMenu>,
     pub writing: Option<Writing>,
     /// The note whose markdown is being edited, and the revision it started from.
     pub editing: Option<(NodeId, u64)>,
@@ -326,6 +334,7 @@ impl ViewState {
             Some(ColumnKind::Widget) => Ctx::Widget,
             Some(ColumnKind::Page) => Ctx::Page,
             Some(ColumnKind::Terminal) => Ctx::Terminal,
+            Some(ColumnKind::Job) => Ctx::Job,
         }
     }
 
@@ -341,8 +350,18 @@ impl ViewState {
     pub fn clamp(&mut self, replica: &Replica) {
         let focused = self.active().cloned();
         let before = self.cols.len();
-        self.cols
-            .retain(|c| replica.node(&c.node).is_some() && !replica.is_archived(&c.node));
+        self.cols.retain(|c| {
+            let gone = match &c.view {
+                View::Job(job) => !replica.jobs(&c.node).iter().any(|j| j.id == *job),
+                _ => false,
+            };
+            !gone && replica.node(&c.node).is_some() && !replica.is_archived(&c.node)
+        });
+        if let Some(menu) = &self.jobs_menu
+            && replica.jobs(&menu.node).is_empty()
+        {
+            self.jobs_menu = None;
+        }
         if self.cols.len() != before {
             self.act = focused
                 .and_then(|f| self.cols.iter().position(|c| *c == f))
@@ -426,6 +445,9 @@ impl ViewState {
     /// A key while no text field has focus: a single character, or a name such
     /// as `space`, `enter`, `escape`. `None` when it is not used.
     pub fn press(&mut self, key: &str, replica: &Replica, keymap: &Keymap) -> Option<Vec<Effect>> {
+        if self.jobs_menu.is_some() {
+            return Some(self.press_jobs(key, replica));
+        }
         if key == "escape" && !self.pending.is_empty() {
             self.pending.clear();
             return Some(Vec::new());
@@ -1513,6 +1535,24 @@ impl ViewState {
                     }),
                     Effect::Toast(said.into()),
                 ];
+            }
+            Jobs => return self.toggle_jobs(replica),
+            StopJob => {
+                if let Some(Col {
+                    node,
+                    view: View::Job(job),
+                }) = col
+                {
+                    let running = replica
+                        .jobs(&node)
+                        .iter()
+                        .any(|j| j.id == job && j.running());
+                    return if running {
+                        Self::stop_job(node, job)
+                    } else {
+                        Self::toast("It has already ended")
+                    };
+                }
             }
             Interrupt | Resume | SetModel | SetMode => {
                 let Some((id, info)) = node.and_then(|n| Some((n.id.clone(), n.agent()?))) else {

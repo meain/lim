@@ -6,14 +6,16 @@
 
 use std::ops::Range;
 
-use lim_proto::{Item, ItemBody, NodeId};
+use lim_proto::{Item, ItemBody};
+
+use crate::view_state::Col;
 
 /// Message index and byte offset into its source.
 pub type Pos = (usize, usize);
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Selection {
-    pub chat: NodeId,
+    pub chat: Col,
     pub anchor: Pos,
     pub head: Pos,
 }
@@ -59,6 +61,7 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_state::View;
     use lim_proto::{Role, Timestamp};
 
     fn msg(text: &str) -> Item {
@@ -78,13 +81,19 @@ mod tests {
     fn copies_partial_ends_and_whole_middle_in_either_direction() {
         let msgs = [msg("hello world"), msg("middle"), msg("the end")];
         let forward = Selection {
-            chat: "a1".into(),
+            chat: Col {
+                node: "a1".into(),
+                view: View::Main,
+            },
             anchor: (0, 6),
             head: (2, 3),
         };
         assert_eq!(forward.text(&msgs), "world\n\nmiddle\n\nthe");
         let back = Selection {
-            chat: "a1".into(),
+            chat: Col {
+                node: "a1".into(),
+                view: View::Main,
+            },
             anchor: (2, 3),
             head: (0, 6),
         };

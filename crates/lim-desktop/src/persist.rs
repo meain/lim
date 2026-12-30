@@ -32,20 +32,23 @@ impl Saved {
     pub fn of(view: &ViewState) -> Self {
         let mut collapsed: Vec<_> = view.closed.iter().cloned().collect();
         collapsed.sort_by_key(ToString::to_string);
+        // A subagent's column is not kept: its job may be gone by then.
+        let kept: Vec<_> = view
+            .cols
+            .iter()
+            .filter(|c| !matches!(c.view, View::Job(_)))
+            .collect();
+        let index = |c: &Col| kept.iter().position(|k| *k == c);
         Self {
-            columns: view
-                .cols
+            columns: kept
                 .iter()
                 .map(|c| Column {
                     node: c.node.clone(),
                     review: c.view == View::Review,
                 })
                 .collect(),
-            focus: view.act,
-            wide: view
-                .wide
-                .as_ref()
-                .and_then(|w| view.cols.iter().position(|c| c == w)),
+            focus: view.act.and_then(|a| index(view.cols.get(a)?)),
+            wide: view.wide.as_ref().and_then(index),
             collapsed,
             details: view.details,
             tree_width: view.tree_width,

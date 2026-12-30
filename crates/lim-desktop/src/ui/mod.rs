@@ -3,6 +3,7 @@
 
 mod chat;
 mod column;
+mod jobs;
 mod menu;
 mod note;
 mod overlay;
@@ -100,6 +101,8 @@ pub struct App {
     /// The menu a press outside just closed, and where the press was, so that
     /// the button of that menu does not open it again.
     dismissed: Option<(menu::Target, Point<Pixels>)>,
+    /// Where the press that closed the jobs popup was.
+    jobs_dismissed: Option<Point<Pixels>>,
 
     /// The web views of HTML columns.
     pages: page::SharedPages,
@@ -120,7 +123,9 @@ pub struct App {
     diffs: HashMap<Col, review::DiffView>,
     /// The width each review column was last laid out at.
     review_widths: Rc<RefCell<HashMap<Col, f32>>>,
-    lists: HashMap<NodeId, chat::Transcript>,
+    lists: HashMap<Col, chat::Transcript>,
+    /// How much of a command's output its column last showed.
+    tails: HashMap<Col, usize>,
     terms: HashMap<NodeId, terminal::TermView>,
     inputs: HashMap<NodeId, Entity<TextareaState>>,
     comment: Entity<InputState>,
@@ -206,6 +211,7 @@ impl App {
         let mut app = Self {
             menu: None,
             dismissed: None,
+            jobs_dismissed: None,
             backend: Backend::Starting,
             source,
             empty: Replica::new(),
@@ -248,6 +254,7 @@ impl App {
             diffs: HashMap::new(),
             review_widths: Rc::default(),
             lists: HashMap::new(),
+            tails: HashMap::new(),
             terms: HashMap::new(),
             inputs: HashMap::new(),
             comment,
@@ -570,7 +577,10 @@ impl App {
             self.edits.insert(id, edit);
         }
         if let Some(node) = prompted
-            && let Some(t) = self.lists.get(&node)
+            && let Some(t) = self.lists.get(&Col {
+                node,
+                view: View::Main,
+            })
         {
             t.list.set_follow_mode(FollowMode::Tail);
             t.list.scroll_to_end();
@@ -663,6 +673,8 @@ impl App {
             return;
         }
         let wanted: HashSet<NodeId> = self.view.cols.iter().map(|c| c.node.clone()).collect();
+        // A job's column can close while its agent's stays.
+        self.lists.retain(|c, _| self.view.cols.contains(c));
         let added: Vec<_> = wanted.difference(&self.subscribed).cloned().collect();
         let gone: Vec<_> = self.subscribed.difference(&wanted).cloned().collect();
         if added.is_empty() && gone.is_empty() {
@@ -673,12 +685,13 @@ impl App {
         }
         for node in &gone {
             self.backend.unsubscribe(node);
-            self.lists.remove(node);
+            self.lists.retain(|c, _| c.node != *node);
             self.terms.remove(node);
             self.texts.retain(|(n, _), _| n != node);
         }
         self.subscribed = wanted;
         self.scrolls.retain(|c, _| self.view.cols.contains(c));
+        self.tails.retain(|c, _| self.view.cols.contains(c));
         self.diffs.retain(|c, _| self.view.cols.contains(c));
         if matches!(self.backend, Backend::Demo(_)) {
             self.poll(window, cx);
@@ -839,9 +852,7 @@ impl App {
         let Some(col) = self.view.active() else {
             return;
         };
-        if col.view == View::Main
-            && let Some(t) = self.lists.get(&col.node)
-        {
+        if let Some(t) = self.lists.get(col) {
             t.list.scroll_by(px(by));
         } else if let Some(handle) = self.scrolls.get(col) {
             let offset = handle.offset();
@@ -866,9 +877,7 @@ impl App {
         let Some(col) = self.view.active() else {
             return;
         };
-        if col.view == View::Main
-            && let Some(t) = self.lists.get(&col.node)
-        {
+        if let Some(t) = self.lists.get(col) {
             if end {
                 t.list.set_follow_mode(FollowMode::Tail);
                 t.list.scroll_to_end();

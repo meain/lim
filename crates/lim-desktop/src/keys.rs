@@ -17,6 +17,8 @@ pub enum Ctx {
     Page,
     /// A terminal that is not being typed into.
     Terminal,
+    /// A subagent or a background command.
+    Job,
     Dashboard,
 }
 
@@ -65,6 +67,7 @@ actions! {
     MarkClear "mark_clear" ["space k x"] [] "Clear the mark";
     Interrupt "interrupt" ["space i", "I"] [] "Stop the agent";
     Resume "resume" ["space u"] [] "Resume the agent";
+    Jobs "jobs" ["space b"] [] "Subagents and commands";
     SetModel "set_model" ["space o m"] [] "Change model";
     SetMode "set_mode" ["space o o"] [] "Change mode";
     Theme "theme" ["space t"] [] "Light or dark";
@@ -104,9 +107,11 @@ actions! {
     SiblingDown "sibling_down" ["J"] [Tree] "Move node down";
 
     Input "type" ["i"] [Chat, Terminal] "Type a message or into the terminal";
-    Top "top" ["g"] [Chat, Note, Review, Page, Terminal] "To the start";
-    Bottom "bottom" ["G"] [Chat, Note, Review, Page, Terminal] "To the end";
-    Expand "expand" ["o"] [Chat, Review] "Show tool details or hidden lines";
+    Top "top" ["g"] [Chat, Note, Review, Page, Terminal, Job] "To the start";
+    Bottom "bottom" ["G"] [Chat, Note, Review, Page, Terminal, Job] "To the end";
+    Expand "expand" ["o"] [Chat, Review, Job] "Show tool details or hidden lines";
+
+    StopJob "stop_job" ["x"] [Job] "Stop this subagent or command";
 
     Source "source" ["s"] [Page] "Page or source";
     Reload "reload" ["r"] [Page, Terminal] "Reload, or restart";

@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use lim_proto::{AgentStatus, AskKind, NodeId};
 
+use super::jobs::job_icon;
 use super::menu::Target;
 use super::sidebar::dot;
 use super::{App, hint, icon, kind_icon, replica};
@@ -102,10 +103,14 @@ impl App {
         let node = replica.node(&id);
         let kind = column_kind(replica, &col);
         let name = node.map_or("", |n| n.title.as_str());
-        let title: SharedString = match (col.view, review_doc(replica, &id)) {
+        let job = match &col.view {
+            View::Job(job) => replica.jobs(&id).iter().find(|j| j.id == *job),
+            _ => None,
+        };
+        let title: SharedString = match (&col.view, review_doc(replica, &id)) {
             (View::Review, Some(doc)) => doc.title.clone().into(),
             (View::Review, None) => format!("Review: {name}").into(),
-            _ => name.to_owned().into(),
+            _ => job.map_or(name, |j| j.title.as_str()).to_owned().into(),
         };
         let agent = node.and_then(|n| n.agent());
         let waiting = replica.ask_of(&id).is_some();
@@ -114,12 +119,13 @@ impl App {
             .and_then(|a| dot(&a.status, waiting, p));
         let glyph = match kind {
             ColumnKind::Review => Some(IconName::FileDiff),
+            ColumnKind::Job => job.map(|j| job_icon(j.kind)),
             _ => node.map(|n| kind_icon(&n.kind)),
         };
         let on = self.view.act == Some(i);
         let wide = self.view.wide.as_ref() == Some(&col);
         let meta = agent
-            .filter(|_| self.view.details)
+            .filter(|_| self.view.details && col.view == View::Main)
             .map(|a| format!("{}  ·  {}", a.harness.label, base_name(&a.cwd)));
 
         let drag = DragColumn {
@@ -127,6 +133,8 @@ impl App {
             title: title.clone(),
             p,
         };
+        let main_chat = kind == ColumnKind::Chat;
+        let chip = main_chat.then(|| self.job_chip(i, &id, cx)).flatten();
         let head = div()
             .id("head")
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -167,7 +175,16 @@ impl App {
                             .child(m)
                     })),
             )
-            .child(self.column_tools(i, &col, on, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .ml_auto()
+                    .children(chip)
+                    .child(self.column_tools(i, &col, on, cx)),
+            )
             .on_mouse_down(MouseButton::Right, {
                 let col = col.clone();
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -187,6 +204,7 @@ impl App {
             }
             ColumnKind::Page => self.page(&col, window, cx),
             ColumnKind::Terminal => self.terminal(&col, i, cx),
+            ColumnKind::Job => self.job_column(&col, i, cx),
         };
 
         let name = SharedString::from(format!("{id}:{:?}", col.view));
@@ -279,7 +297,6 @@ impl App {
             .flex()
             .flex_none()
             .items_center()
-            .ml_auto()
             .mr(px(-16.))
             .font_weight(FontWeight::NORMAL)
             .when(!on, |d| {

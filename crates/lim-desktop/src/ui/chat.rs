@@ -2,13 +2,18 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Copy, Textarea};
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{Item, ItemBody, ItemId, LineKind, NodeId, Role, ToolContent, ToolStatus};
+use lim_core::Replica;
+use lim_proto::{
+    Item, ItemBody, ItemId, Job, JobState, LineKind, NodeId, Role, ToolContent, ToolStatus,
+};
 
+use super::jobs::state_word;
 use super::{App, hint, replica};
 use crate::mermaid;
 use crate::selection::{Pos, Selection};
@@ -30,12 +35,20 @@ pub(super) struct Text {
 /// Lines of tool output shown before the rest is cut.
 const OUTPUT_LINES: usize = 20;
 
+/// The transcript a column shows: the agent's own, or a subagent's.
+pub(super) fn items_of<'a>(replica: &'a Replica, col: &Col) -> &'a [Item] {
+    match &col.view {
+        View::Job(job) => replica.job_items(&col.node, job),
+        _ => replica.items(&col.node),
+    }
+}
+
 impl App {
     /// Tells the list about items added at either end.
-    fn transcript(&mut self, id: &NodeId) -> ListState {
-        let items = replica!(self).items(id);
+    fn transcript(&mut self, col: &Col) -> ListState {
+        let items = items_of(replica!(self), col);
         let (first, len) = (items.first().map(|i| i.id.clone()), items.len());
-        let t = self.lists.entry(id.clone()).or_insert_with(|| {
+        let t = self.lists.entry(col.clone()).or_insert_with(|| {
             let list = ListState::new(len, ListAlignment::Top, px(400.));
             list.set_follow_mode(FollowMode::Tail);
             Transcript {
@@ -59,7 +72,11 @@ impl App {
 
     /// Older items went in front; what is selected moves down with them.
     pub(super) fn paged(&mut self, id: &NodeId, added: usize) {
-        if let Some(s) = self.selection.as_mut().filter(|s| s.chat == *id) {
+        if let Some(s) = self
+            .selection
+            .as_mut()
+            .filter(|s| s.chat.node == *id && s.chat.view == View::Main)
+        {
             s.anchor.0 += added;
             s.head.0 += added;
         }
@@ -68,13 +85,13 @@ impl App {
     /// The parsed text of a message, with its share of the selection painted.
     fn text(
         &mut self,
-        id: &NodeId,
+        col: &Col,
         ix: usize,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TextViewState>> {
-        let item = replica!(self).items(id).get(ix)?;
+        let item = items_of(replica!(self), col).get(ix)?;
         let source = item.body.text();
-        let key = (id.clone(), item.id.clone());
+        let key = (col.node.clone(), item.id.clone());
         let text = self.texts.entry(key).or_insert_with(|| Text {
             state: cx.new(|cx| TextViewState::markdown(source, cx).hit_testable(true)),
             source: source.to_owned(),
@@ -95,7 +112,7 @@ impl App {
         let want = self
             .selection
             .as_ref()
-            .filter(|s| s.chat == *id)
+            .filter(|s| s.chat == *col)
             .and_then(|s| s.range_in(ix, source.len()));
         if want != text.highlighted {
             let color = self.palette.here.opacity(0.25);
@@ -118,29 +135,28 @@ impl App {
         Some(text.state.clone())
     }
 
-    fn toggle_item(&mut self, id: &NodeId, item: ItemId, cx: &mut Context<Self>) {
-        let col = Col {
-            node: id.clone(),
-            view: View::Main,
-        };
-        let st = self.view.state_mut(&col);
+    fn toggle_item(&mut self, col: &Col, item: ItemId, cx: &mut Context<Self>) {
+        let st = self.view.state_mut(col);
         if !st.expanded.remove(&item) {
             st.expanded.insert(item);
         }
-        if let Some(t) = self.lists.get(id) {
+        if let Some(t) = self.lists.get(col) {
             t.list.remeasure();
         }
         cx.notify();
     }
 
     /// A tool call or a thought: one muted line, with the rest on demand.
-    fn aside(&self, id: &NodeId, item: &Item, cx: &mut Context<Self>) -> Div {
+    fn aside(&self, col: &Col, item: &Item, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
-        let col = Col {
-            node: id.clone(),
-            view: View::Main,
-        };
-        let st = self.view.state(&col);
+        let st = self.view.state(col);
+        // The subagent or background command this line started.
+        let job = replica!(self)
+            .jobs(&col.node)
+            .iter()
+            .find(|j| j.item.as_ref() == Some(&item.id));
+        // Its call is over long before it is.
+        let tail = job.is_some_and(Job::running);
         // A set entry flips what `o` chose for all.
         let open = st.expanded.contains(&item.id) != st.expand_all;
         let (label, mark) = match &item.body {
@@ -154,6 +170,34 @@ impl App {
             ),
             _ => ("Thought".to_owned(), None),
         };
+        let mark = match job {
+            Some(j) if j.state != JobState::Done => Some((
+                state_word(j.state),
+                if j.state == JobState::Failed {
+                    p.bad
+                } else {
+                    p.ink3
+                },
+            )),
+            _ => mark,
+        };
+        let view = job.map(|j| {
+            let (node, job) = (col.node.clone(), j.id.clone());
+            div()
+                .id(SharedString::from(format!("view-{}", item.id)))
+                .test_support()
+                .flex_none()
+                .cursor_pointer()
+                .text_color(p.here)
+                .child("view")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let before = this.position();
+                    this.view.show_job(node.clone(), job.clone());
+                    this.reveal(before);
+                    cx.notify();
+                }))
+        });
         let has_more = match &item.body {
             ItemBody::Tool(call) => !call.content.is_empty(),
             _ => true,
@@ -163,7 +207,7 @@ impl App {
             (true, false) => "▸",
             (true, true) => "▾",
         };
-        let (node, iid) = (id.clone(), item.id.clone());
+        let (at, iid) = (col.clone(), item.id.clone());
         let line = div()
             .id(SharedString::from(format!("aside-{}", item.id)))
             .flex()
@@ -171,12 +215,13 @@ impl App {
             .gap(px(6.))
             .when(has_more, |d| {
                 d.cursor_pointer().on_click(
-                    cx.listener(move |this, _, _, cx| this.toggle_item(&node, iid.clone(), cx)),
+                    cx.listener(move |this, _, _, cx| this.toggle_item(&at, iid.clone(), cx)),
                 )
             })
             .child(div().flex_none().w(px(10.)).child(twisty))
             .child(div().min_w_0().truncate().child(label))
-            .children(mark.map(|(m, color)| div().flex_none().text_color(color).child(m)));
+            .children(mark.map(|(m, color)| div().flex_none().text_color(color).child(m)))
+            .children(view);
         let block = || {
             div()
                 .mt(px(4.))
@@ -215,7 +260,15 @@ impl App {
                                 block()
                                     .font_family(self.mono())
                                     .child(div().text_color(p.ink).child(format!("$ {command}")))
-                                    .children(clip(output).into_iter().map(|l| div().child(l)))
+                                    .children(
+                                        if tail {
+                                            last_lines(output)
+                                        } else {
+                                            clip(output)
+                                        }
+                                        .into_iter()
+                                        .map(|l| div().child(l)),
+                                    )
                                     .children(exit_code.filter(|c| *c != 0).map(|c| {
                                         div().text_color(p.bad).child(format!("exit {c}"))
                                     }))
@@ -246,7 +299,8 @@ impl App {
             .children(more)
     }
 
-    fn message(&mut self, id: &NodeId, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn message(&mut self, col: &Col, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let id = &col.node;
         let p = self.palette;
         // Reaching the top asks for what came before.
         if ix == 0 && replica!(self).content(id).is_some_and(|c| c.more_before()) {
@@ -254,7 +308,7 @@ impl App {
             let app = cx.entity();
             cx.defer(move |cx| app.update(cx, |app, _| app.backend.page(&id)));
         }
-        let Some(item) = replica!(self).items(id).get(ix) else {
+        let Some(item) = items_of(replica!(self), col).get(ix) else {
             return div().into_any_element();
         };
         // Tool calls and thoughts are one muted line; `None` for those.
@@ -262,7 +316,7 @@ impl App {
             ItemBody::Message { role, .. } => Some(*role),
             _ => None,
         };
-        let (pressed, dragged) = (id.clone(), id.clone());
+        let (pressed, dragged) = (col.clone(), col.clone());
         let row = div()
             .id(("message", ix))
             .w_full()
@@ -285,10 +339,10 @@ impl App {
             let item = item.clone();
             return row
                 .pb(px(8.))
-                .child(self.aside(id, &item, cx))
+                .child(self.aside(col, &item, cx))
                 .into_any_element();
         };
-        let Some(text) = self.text(id, ix, cx) else {
+        let Some(text) = self.text(col, ix, cx) else {
             return row.into_any_element();
         };
         let prose = div()
@@ -319,16 +373,16 @@ impl App {
     }
 
     /// The source position under `point` in message `ix`, clamped to its start or end.
-    fn hit(&self, id: &NodeId, ix: usize, point: Point<Pixels>, cx: &App_) -> Option<Pos> {
-        let item = replica!(self).items(id).get(ix)?;
+    fn hit(&self, col: &Col, ix: usize, point: Point<Pixels>, cx: &App_) -> Option<Pos> {
+        let item = items_of(replica!(self), col).get(ix)?;
         let len = item.body.text().len();
         let offset = self
             .texts
-            .get(&(id.clone(), item.id.clone()))
+            .get(&(col.node.clone(), item.id.clone()))
             .and_then(|t| t.state.read(cx).source_offset_for_point(point))
             .map(|hit| hit.offset());
         let offset = offset.unwrap_or_else(|| {
-            let row = self.lists.get(id).and_then(|t| t.list.bounds_for_item(ix));
+            let row = self.lists.get(col).and_then(|t| t.list.bounds_for_item(ix));
             match row {
                 Some(row) if point.y > row.center().y => len,
                 _ => 0,
@@ -340,19 +394,19 @@ impl App {
     /// A click starts a selection; a shift-click extends it, however far you have scrolled.
     fn press(
         &mut self,
-        id: &NodeId,
+        col: &Col,
         ix: usize,
         point: Point<Pixels>,
         extend: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(pos) = self.hit(id, ix, point, cx) else {
+        let Some(pos) = self.hit(col, ix, point, cx) else {
             return;
         };
         self.selection = Some(match self.selection.take() {
-            Some(s) if extend && s.chat == *id => Selection { head: pos, ..s },
+            Some(s) if extend && s.chat == *col => Selection { head: pos, ..s },
             _ => Selection {
-                chat: id.clone(),
+                chat: col.clone(),
                 anchor: pos,
                 head: pos,
             },
@@ -361,15 +415,15 @@ impl App {
         cx.notify();
     }
 
-    fn drag(&mut self, id: &NodeId, ix: usize, point: Point<Pixels>, cx: &mut Context<Self>) {
+    fn drag(&mut self, col: &Col, ix: usize, point: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.selecting {
             return;
         }
-        let Some(pos) = self.hit(id, ix, point, cx) else {
+        let Some(pos) = self.hit(col, ix, point, cx) else {
             return;
         };
         // Dragging near the top or bottom edge scrolls.
-        if let Some(t) = self.lists.get(id) {
+        if let Some(t) = self.lists.get(col) {
             let view = t.list.viewport_bounds();
             if point.y < view.top() + px(32.) {
                 t.list.scroll_by(px(-20.));
@@ -377,7 +431,7 @@ impl App {
                 t.list.scroll_by(px(20.));
             }
         }
-        if let Some(s) = self.selection.as_mut().filter(|s| s.chat == *id) {
+        if let Some(s) = self.selection.as_mut().filter(|s| s.chat == *col) {
             s.head = pos;
             cx.notify();
         }
@@ -385,7 +439,7 @@ impl App {
 
     pub(super) fn selected_text(&self) -> Option<String> {
         let s = self.selection.as_ref().filter(|s| !s.is_empty())?;
-        Some(s.text(replica!(self).items(&s.chat)))
+        Some(s.text(items_of(replica!(self), &s.chat)))
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -399,6 +453,41 @@ impl App {
         }
     }
 
+    /// The list of a transcript, or `empty` in its place.
+    pub(super) fn messages(&mut self, col: &Col, empty: &str, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let view = cx.entity();
+        let state = self.transcript(col);
+        let at = col.clone();
+        let replica = replica!(self);
+        let content = replica.content(&col.node);
+        if !items_of(replica, col).is_empty() {
+            let messages = list(state, move |ix, _, cx| {
+                view.update(cx, |app, cx| app.message(&at, ix, cx))
+            })
+            .size_full();
+            return div().flex_1().min_h_0().pt(px(12.)).child(messages);
+        }
+        // Everything loaded so far may be a subagent's.
+        if content.is_some_and(|c| c.more_before()) {
+            let id = col.node.clone();
+            let app = cx.entity();
+            cx.defer(move |cx| app.update(cx, |app, _| app.backend.page(&id)));
+        }
+        let text = if content.is_none() {
+            "Loading..."
+        } else {
+            empty
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .px(px(24.))
+            .pt(px(12.))
+            .text_color(p.ink3)
+            .child(text.to_owned())
+    }
+
     pub(super) fn chat(
         &mut self,
         col: &Col,
@@ -409,30 +498,7 @@ impl App {
         let p = self.palette;
         let id = &col.node;
         let input = self.input(id, window, cx);
-        let view = cx.entity();
-        let state = self.transcript(id);
-        let node = id.clone();
-        let replica = replica!(self);
-        let body = if !replica.items(id).is_empty() {
-            let messages = list(state, move |ix, _, cx| {
-                view.update(cx, |app, cx| app.message(&node, ix, cx))
-            })
-            .size_full();
-            div().flex_1().min_h_0().pt(px(12.)).child(messages)
-        } else {
-            let text = if replica.content(id).is_none() {
-                "Loading..."
-            } else {
-                "No messages yet."
-            };
-            div()
-                .flex_1()
-                .min_h_0()
-                .px(px(24.))
-                .pt(px(12.))
-                .text_color(p.ink3)
-                .child(text)
-        };
+        let body = self.messages(col, "No messages yet.", cx);
         let focused = input.focus_handle(cx).is_focused(window);
         let tip = if focused {
             hint("Enter", "send, Shift-Enter new line, Esc back", p)
@@ -463,3 +529,14 @@ impl App {
 }
 
 use gpui_kit::App as App_;
+
+/// The end of a command's output, which is what is new while it runs.
+fn last_lines(text: &str) -> Vec<String> {
+    let total = text.lines().count();
+    let cut = total.saturating_sub(OUTPUT_LINES);
+    (cut > 0)
+        .then(|| format!("... {cut} earlier lines"))
+        .into_iter()
+        .chain(text.lines().skip(cut).map(str::to_owned))
+        .collect()
+}

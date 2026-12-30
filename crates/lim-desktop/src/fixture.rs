@@ -262,6 +262,28 @@ impl Fixture {
                 node,
                 status: AgentStatus::Idle,
             }],
+            Command::StopJob { node, job } => {
+                let jobs = replica.jobs(&node);
+                let mut stopping = vec![job];
+                // Jobs are listed after the ones that started them.
+                for j in jobs {
+                    if j.parent.as_ref().is_some_and(|p| stopping.contains(p)) {
+                        stopping.push(j.id.clone());
+                    }
+                }
+                jobs.iter()
+                    .filter(|j| j.running() && stopping.contains(&j.id))
+                    .map(|j| Event::JobChanged {
+                        node: node.clone(),
+                        job: Job {
+                            state: JobState::Stopped,
+                            ended_at: Some(now()),
+                            step: None,
+                            ..j.clone()
+                        },
+                    })
+                    .collect()
+            }
             Command::Resume { node } => vec![Event::AgentStatusChanged {
                 node,
                 status: AgentStatus::Running,
@@ -510,6 +532,100 @@ impl Fixture {
         events.extend(page(ago(2)));
         events.extend(review(ago(25)));
         events.extend(asks(ago));
+        events.extend(self.jobs(ago));
+        events
+    }
+
+    /// Subagents and commands of the second agent: one inside another, and one
+    /// that has finished.
+    fn jobs(&mut self, ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
+        use JobKind::{Command, Subagent};
+        use JobState::{Done, Running};
+        let node = NodeId::new("a2");
+        let mut events = Vec::new();
+        let rows = [
+            (
+                "load",
+                None,
+                Subagent,
+                "Check the limiter under load",
+                Running,
+                6,
+            ),
+            (
+                "cmd",
+                Some("load"),
+                Command,
+                "go test -run Burst -count 200 ./limiter",
+                Running,
+                3,
+            ),
+            (
+                "docs",
+                Some("load"),
+                Subagent,
+                "Read the rate limit docs",
+                Running,
+                2,
+            ),
+            ("lint", None, Command, "golangci-lint run", Done, 8),
+        ];
+        for (id, parent, kind, title, state, age) in rows {
+            let body = match kind {
+                Command => ItemBody::Tool(ToolCall {
+                    title: title.into(),
+                    kind: ToolKind::Execute,
+                    status: ToolStatus::Done,
+                    content: vec![ToolContent::Command {
+                        command: title.into(),
+                        exit_code: (state == Done).then_some(0),
+                        output: match id {
+                            "cmd" => (1..=40)
+                                .map(|n| format!("--- PASS: TestBurst/run_{n} (0.02s)"))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                            _ => "0 issues.".into(),
+                        },
+                    }],
+                }),
+                Subagent => tool_line(format!("Subagent: {title}")),
+            };
+            let mut line = self.item(body);
+            line.job = parent.map(JobId::new);
+            let job = Job {
+                id: JobId::new(id),
+                parent: parent.map(JobId::new),
+                kind,
+                title: title.into(),
+                state,
+                step: (id == "docs").then(|| "Reading README.md".into()),
+                started_at: ago(age),
+                ended_at: (state == Done).then(|| ago(age - 1)),
+                item: Some(line.id.clone()),
+            };
+            events.push(Event::ItemAdded {
+                node: node.clone(),
+                item: line,
+            });
+            events.push(Event::JobChanged {
+                node: node.clone(),
+                job,
+            });
+            if kind == Subagent {
+                let said = [
+                    message(Role::User, format!("{title}, and report what you find.")),
+                    message(Role::Agent, format!("Looking into it: {title}.")),
+                ];
+                for body in said {
+                    let mut item = self.item(body);
+                    item.job = Some(JobId::new(id));
+                    events.push(Event::ItemAdded {
+                        node: node.clone(),
+                        item,
+                    });
+                }
+            }
+        }
         events
     }
 }

@@ -71,7 +71,16 @@ fn keys(cx: &mut VisualTestContext, keys: &str) {
 }
 
 fn item(view: &Entity<App>, ix: usize, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
-    view.read_with(cx, |app, _| app.lists["a1"].list.bounds_for_item(ix))
+    view.read_with(cx, |app, _| {
+        app.lists[&main_col("a1")].list.bounds_for_item(ix)
+    })
+}
+
+fn main_col(node: &str) -> Col {
+    Col {
+        node: node.into(),
+        view: View::Main,
+    }
 }
 
 fn status(view: &Entity<App>, node: &str, cx: &mut VisualTestContext) -> AgentStatus {
@@ -224,7 +233,7 @@ fn selection_spans_messages_survives_scrolling_and_copies(cx: &mut TestAppContex
     let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(clipboard, Some(text.clone()));
     view.update(cx, |app, cx| {
-        app.lists["a1"].list.scroll_to(ListOffset {
+        app.lists[&main_col("a1")].list.scroll_to(ListOffset {
             item_ix: LONG_CHAT - 100,
             offset_in_item: px(0.),
         });
@@ -742,4 +751,77 @@ fn a_selection_in_a_terminal_is_copied(cx: &mut TestAppContext) {
     keys(cx, "cmd-c");
     let copied = cx.read_from_clipboard().and_then(|i| i.text());
     assert_eq!(copied.as_deref(), Some("~/dev/src/lim $ make test"));
+}
+
+fn job_states(view: &Entity<App>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        replica
+            .jobs(&"a2".into())
+            .iter()
+            .map(|j| format!("{} {:?}", j.id, j.state))
+            .collect()
+    })
+}
+
+/// The agent with subagents, alone and focused.
+fn open_jobs(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("a2".into());
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    frame(cx);
+    (view, cx)
+}
+
+#[gpui_kit::test]
+fn the_chip_lists_jobs_and_one_opens_in_its_own_column(cx: &mut TestAppContext) {
+    let (view, cx) = open_jobs(cx);
+    click(cx, "jobs-chip-0");
+    assert!(view.read_with(cx, |app, _| app.view.jobs_menu.is_some()));
+    // The chip closes what it opened.
+    click(cx, "jobs-chip-0");
+    assert!(view.read_with(cx, |app, _| app.view.jobs_menu.is_none()));
+
+    click(cx, "jobs-chip-0");
+    // The first row is the running subagent.
+    click(cx, "job-row-0");
+    assert_eq!(cols(&view, cx), ["a2", "a2"]);
+    view.read_with(cx, |app, _| {
+        assert!(app.view.jobs_menu.is_none());
+        let replica = app.backend.replica().unwrap();
+        // Its transcript is not the agent's.
+        assert_eq!(replica.job_items(&"a2".into(), &"load".into()).len(), 4);
+        assert!(replica.items(&"a2".into()).iter().all(|i| i.job.is_none()));
+    });
+}
+
+#[gpui_kit::test]
+fn keys_walk_the_jobs_and_stop_one_with_those_under_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_jobs(cx);
+    keys(cx, "space b x");
+    assert_eq!(
+        job_states(&view, cx),
+        ["load Stopped", "cmd Stopped", "docs Stopped", "lint Done"]
+    );
+    // Both are finished now, so the top level is one fold.
+    keys(cx, "l j enter");
+    assert_eq!(cols(&view, cx), ["a2", "a2"]);
+    keys(cx, "q");
+    assert_eq!(cols(&view, cx), ["a2"]);
+}
+
+#[gpui_kit::test]
+fn a_command_opens_on_its_output_and_can_be_stopped_there(cx: &mut TestAppContext) {
+    let (view, cx) = open_jobs(cx);
+    keys(cx, "space b j enter");
+    assert_eq!(cols(&view, cx), ["a2", "a2"]);
+    assert!(cx.debug_bounds("stop-job-1").is_some());
+    keys(cx, "x");
+    assert_eq!(job_states(&view, cx)[1], "cmd Stopped");
+    assert!(cx.debug_bounds("stop-job-1").is_none());
 }

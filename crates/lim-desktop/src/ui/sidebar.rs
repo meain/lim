@@ -474,6 +474,24 @@ impl App {
                                 .child(age(n.created_at)),
                         )
                     })
+                    // What the agent has running beside it.
+                    .children(
+                        agent
+                            .map(|a| a.jobs.iter().filter(|j| j.running()).count())
+                            .filter(|n| *n > 0)
+                            .map(|n| {
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .text_size(px(12.))
+                                    .text_color(p.ink3)
+                                    .group_hover("row", |s| s.invisible())
+                                    .child(n.to_string())
+                                    .child(icon(IconName::RefreshCw, p.ink3).size(px(10.)))
+                            }),
+                    )
                     .children(agent.and_then(|a| dot(&a.status, waiting, p)))
                     .children(std::mem::take(&mut zones[row]))
                     // Over the drop zones, so that they take their clicks.
