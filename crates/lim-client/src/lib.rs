@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
-use lim_core::Replica;
+pub use lim_core::Replica;
 use lim_proto::{
     Command, CommandId, Envelope, Error, ErrorCode, Event, ItemId, NodeDetail, NodeId, ServerFrame,
 };

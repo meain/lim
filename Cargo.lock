@@ -4787,6 +4787,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lim-cli"
+version = "0.1.0"
+dependencies = [
+ "lim-client",
+ "lim-harness",
+ "lim-proto",
+ "lim-server",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "lim-client"
 version = "0.1.0"
 dependencies = [

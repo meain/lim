@@ -25,7 +25,28 @@ Lim drives agents you install yourself:
 
 The app reads your login shell's environment when it starts the server, so API keys, proxies and `PATH` set there apply. After installing a harness or changing the environment, run `pkill lim-server` and reopen Lim. After an update, Lim offers to restart the server left running by the old version.
 
-To install from a checkout instead, `make link` builds the app, links it into `/Applications` and puts `lim` and `lim-server` in `~/.local/bin`. Later `make app` runs update what those start.
+To install from a checkout instead, `make link` builds the app, links it into `/Applications` and puts `lim`, `lim-server` and `lim-cli` in `~/.local/bin`. Later `make app` runs update what those start.
+
+## Command line
+
+`lim-cli` drives the same server as the app, and starts it if none is running. It comes inside the app; `make link` puts it in your `PATH`, and for a downloaded copy:
+
+```sh
+ln -s /Applications/Lim.app/Contents/MacOS/lim-cli ~/.local/bin/lim-cli
+```
+
+```sh
+lim-cli tree                          # ids, kinds, agent status
+lim-cli start "fix the flaky test"    # in the current directory; prints the id
+lim-cli send <agent> "and add a test" --wait
+git diff | lim-cli send reviewer -    # `-` reads stdin
+lim-cli inbox                         # permissions and questions
+lim-cli answer <ask> 1
+```
+
+A node is named by its id, the start of it, or its title. `--json` is there for scripts, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer.
+
+`lim-cli answer` refuses to run inside an agent, so that one does not approve its own requests by accident. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 ## Run from source
 

@@ -19,7 +19,7 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export LIM_BUILD="$version+$(date -u +%Y%m%d%H%M%S)"
 # The dev shell's adapter is a /nix/store path no other Mac has.
 unset LIM_CLAUDE_ACP_FALLBACK
-cargo build --release --locked -p lim-server -p lim-desktop ${LIM_FEATURES:+--features "$LIM_FEATURES"}
+cargo build --release --locked -p lim-server -p lim-desktop -p lim-cli ${LIM_FEATURES:+--features "$LIM_FEATURES"}
 
 app=$CARGO_TARGET_DIR/Lim.app
 rm -rf "$app"
@@ -27,7 +27,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp packaging/Lim.icns LICENSE "$app/Contents/Resources/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist >"$app/Contents/Info.plist"
 
-for name in lim lim-server; do
+for name in lim lim-server lim-cli; do
     binary=$app/Contents/MacOS/$name
     cp "$CARGO_TARGET_DIR/release/$name" "$binary"
     # A build in the Nix shell links Nix's copies of libraries macOS has.
@@ -40,10 +40,14 @@ for name in lim lim-server; do
     fi
 done
 
-# Inside out: the app's signature covers the server's.
-codesign --force --sign "${LIM_SIGN_IDENTITY:--}" "$app/Contents/MacOS/lim-server"
+# Inside out: the app's signature covers the others'.
+for name in lim-server lim-cli; do
+    codesign --force --sign "${LIM_SIGN_IDENTITY:--}" "$app/Contents/MacOS/$name"
+done
 codesign --force --sign "${LIM_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
+# Runs, and carries the stamp of this build.
+[[ $("$app/Contents/MacOS/lim-cli" --version) == "$LIM_BUILD" ]] || die "lim-cli does not run"
 
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT

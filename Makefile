@@ -4,7 +4,7 @@ LOG := $(DATA)/app.log
 .PHONY: build run stop restart test lint app link
 
 build:
-	cargo build --release -p lim-server -p lim-desktop
+	cargo build --release -p lim-server -p lim-desktop -p lim-cli
 
 run:
 	./run.sh
@@ -13,8 +13,8 @@ run:
 app:
 	./scripts/bundle
 
-# Links the bundle into /Applications, and puts `lim` and `lim-server` in
-# ~/.local/bin. Both point into target/bundle, so `make app` updates what they
+# Links the bundle into /Applications, and puts `lim`, `lim-server` and
+# `lim-cli` in ~/.local/bin. All point into target/bundle, so `make app` updates what they
 # run. `lim` is a script: started through a symlink, the app would not know it
 # is in a bundle.
 APPLICATIONS ?= /Applications
@@ -29,7 +29,8 @@ link: app
 	printf '#!/bin/sh\nexec "%s" "$$@"\n' "$(BUNDLE)/Contents/MacOS/lim" >"$(BIN)/lim"
 	chmod +x "$(BIN)/lim"
 	ln -sfn "$(BUNDLE)/Contents/MacOS/lim-server" "$(BIN)/lim-server"
-	@ls -l "$(APPLICATIONS)/Lim.app" "$(BIN)/lim" "$(BIN)/lim-server"
+	ln -sfn "$(BUNDLE)/Contents/MacOS/lim-cli" "$(BIN)/lim-cli"
+	@ls -l "$(APPLICATIONS)/Lim.app" "$(BIN)/lim" "$(BIN)/lim-server" "$(BIN)/lim-cli"
 
 # Stops this checkout's app and server, including any agents mid-turn. An
 # installed Lim.app is left alone.

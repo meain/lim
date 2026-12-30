@@ -30,6 +30,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 | `lim-client` | connection, replica, reconnect |
 | `lim-ffi` | UniFFI wrapper over `lim-client` for Android |
 | `lim-desktop` | GPUI app |
+| `lim-cli` | command line client |
 | `android/` | Kotlin + Compose app |
 
 ## Choices that are hard to reverse
@@ -38,6 +39,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **State:** the server is the only writer. Clients send commands with a UUID (idempotent); the server validates, appends events with a global sequence, broadcasts. No CRDT. Note edits carry a base revision; conflicts get a three-way merge.
 - **Replica:** snapshot plus events after sequence N. Tree, statuses and inbox are always synced; transcripts, files and diffs are subscribed per open node and paged. Only drafts and view state are local. Stream chunks are coalesced (about 30 ms); completed messages are persisted, not tokens.
 - **Storage:** SQLite in WAL mode: an `events` table plus projection tables updated in the same transaction; blobs by content hash. Event payloads are versioned. Raw ACP frames go to a capped debug log.
+- **Command line:** `lim-cli` is one more client of the socket, with no protocol of its own. `lim` is the app, hence the name. `lim-server` sets `LIM_AGENT` for itself so that agents inherit it and `lim-cli answer` refuses them; terminals drop it.
 - **Process life:** the server is its own process, started by the desktop if absent, so agents survive closing the window. After a crash, running agents are marked interrupted and can be resumed.
 - **Outside the event log:** snapshot, node detail and transcript pages load the replica directly; stream chunks are unsequenced events (`Envelope.seq` is none).
 - **Server binary:** `lim-server` ships in the `lim-server` crate; `lim-server mcp` is the MCP shim. The desktop starts it if nothing is listening.
