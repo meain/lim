@@ -177,21 +177,16 @@ impl App {
             ],
             Target::Ask(id) => {
                 let mut answers = Vec::new();
-                match replica.ask_of(id).map(|a| &a.kind) {
-                    Some(AskKind::Permission { options, .. }) => {
-                        if options.iter().any(|o| o.kind.allows()) {
-                            answers.push(entry(Act::Approve, "Approve", IconName::Check));
-                        }
-                        if options.iter().any(|o| !o.kind.allows()) {
-                            answers.push(entry(Act::Reject, "Reject", IconName::Close));
-                        }
+                // A question is answered in its chat.
+                if let Some(AskKind::Permission { options, .. }) =
+                    replica.ask_of(id).map(|a| &a.kind)
+                {
+                    if options.iter().any(|o| o.kind.allows()) {
+                        answers.push(entry(Act::Approve, "Approve", IconName::Check));
                     }
-                    Some(AskKind::Review { .. }) => answers.extend([
-                        entry(Act::Approve, "Accept", IconName::Check),
-                        entry(Act::Reject, "Send back", IconName::Close),
-                    ]),
-                    // A question is answered in its chat.
-                    _ => {}
+                    if options.iter().any(|o| !o.kind.allows()) {
+                        answers.push(entry(Act::Reject, "Reject", IconName::Close));
+                    }
                 }
                 let open = Entry {
                     run: Run::Open,
@@ -315,8 +310,8 @@ impl App {
             Run::Open => {
                 if let Target::Ask(id) = target {
                     let before = self.position();
-                    let effects = self.view.show_need(id, replica!(self));
-                    self.run(effects, window, cx);
+                    self.view.show(id);
+                    self.run(Vec::new(), window, cx);
                     self.reveal(before);
                 }
                 return;

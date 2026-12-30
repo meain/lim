@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lim_core::Replica;
-use lim_proto::{AgentStatus, Ask, AskId, AskKind, LineKind, NodeId, Turn};
+use lim_proto::{AgentStatus, Ask, AskId, AskKind, NodeId};
 use lim_tray::{Entry, Status};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -24,21 +24,6 @@ pub fn plain(text: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect();
     lines.join(" ").replace("**", "").replace('`', "")
-}
-
-/// "2 files changed, +10 -3", or nothing when no file changed.
-pub fn change_summary(turns: &[Turn]) -> Option<String> {
-    let files = turns.iter().flat_map(|t| &t.files);
-    let paths: HashSet<_> = files.clone().map(|f| &f.path).collect();
-    let count = |kind| {
-        let lines = files.clone().flat_map(|f| &f.hunks).flat_map(|h| &h.lines);
-        lines.filter(|l| l.kind == kind).count()
-    };
-    let noun = if paths.len() == 1 { "file" } else { "files" };
-    (!paths.is_empty()).then(|| {
-        let (added, removed) = (count(LineKind::Add), count(LineKind::Remove));
-        format!("{} {noun} changed, +{added} -{removed}", paths.len())
-    })
 }
 
 /// What was there at the last look.
@@ -119,12 +104,6 @@ fn note_of(ask: &Ask, title: String) -> Note {
             (body, actions)
         }
         AskKind::Question { question, .. } => (plain(question), Vec::new()),
-        AskKind::Review { summary } => {
-            // Until the review is written the server sends "Review: <agent>".
-            let summary = plain(summary);
-            let what = summary.strip_prefix("Review: ").unwrap_or(&summary);
-            (format!("Ready to review: {what}"), Vec::new())
-        }
     };
     Note {
         agent: ask.agent.clone(),
@@ -162,8 +141,6 @@ pub fn status(replica: &Replica) -> Status {
 
 #[cfg(test)]
 mod tests {
-    use lim_proto::{DiffLine, FileChange, FileDiff, Hunk};
-
     use super::*;
     use crate::fixture::Fixture;
     use lim_proto::{Envelope, Event, Timestamp};
@@ -210,46 +187,9 @@ mod tests {
     }
 
     #[test]
-    fn a_change_is_summed_up_in_one_line() {
-        let file = |path: &str, kinds: &[LineKind]| FileDiff {
-            hash: String::new(),
-            path: path.into(),
-            old_path: None,
-            change: FileChange::Modified,
-            hunks: vec![Hunk {
-                old_start: 1,
-                new_start: 1,
-                lines: kinds
-                    .iter()
-                    .map(|&kind| DiffLine {
-                        kind,
-                        text: String::new(),
-                    })
-                    .collect(),
-            }],
-        };
-        let turn = |files| Turn {
-            id: "t".into(),
-            prompt: String::new(),
-            summary: None,
-            started_at: Default::default(),
-            ended_at: None,
-            files,
-            shared_with: Vec::new(),
-        };
-        use LineKind::{Add, Context, Remove};
-        let turns = [
-            turn(vec![file("a", &[Add, Add, Context])]),
-            turn(vec![file("a", &[Remove]), file("b", &[Add])]),
-        ];
-        assert_eq!(change_summary(&turns).unwrap(), "2 files changed, +3 -1");
-        assert_eq!(change_summary(&[]), None);
-    }
-
-    #[test]
     fn menu_bar_lists_waiting_first() {
         let status = status(&Fixture::default().replica());
-        assert_eq!((status.running, status.waiting), (3, 3));
+        assert_eq!((status.running, status.waiting), (3, 2));
         assert!(status.agents[0].waiting);
     }
 }

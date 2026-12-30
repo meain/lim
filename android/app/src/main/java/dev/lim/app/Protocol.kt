@@ -67,7 +67,7 @@ data class Option(val id: String, val label: String, val kind: String = "")
 data class Ask(
     val id: String,
     val agent: String,
-    /** permission, question or review. */
+    /** permission or question. */
     val type: String,
     val title: String,
     val detail: String?,

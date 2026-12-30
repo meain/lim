@@ -101,7 +101,7 @@ fn approve_then_answer() {
     s.view.cur = 0;
     s.press("enter 1");
     assert_eq!(s.status("a3"), AgentStatus::Running);
-    assert_eq!(s.replica.asks().len(), 1);
+    assert!(s.replica.asks().is_empty());
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn a_change_is_sent_back_with_a_note_and_line_comments() {
 fn collapse_parent_and_expand() {
     let mut s = Sim::new();
     s.view.act = None;
-    s.press("j j j");
+    s.press("j j");
     assert_eq!(s.focused(), "ship");
     let rows = s.view.visible(&s.replica).len();
     s.press("h");
@@ -185,16 +185,16 @@ fn angle_brackets_move_the_focused_column() {
 }
 
 #[test]
-fn next_needing_you_cycles_and_opens_reviews_as_reviews() {
+fn next_needing_you_cycles() {
     let mut s = Sim::new();
     s.view.cols.clear();
     s.view.act = None;
     s.press("n");
     assert_eq!(s.focused(), "a1");
-    s.press("n n");
-    assert_eq!(s.view.active(), Some(&col("a7", View::Review)));
-    s.press("N");
+    s.press("n");
     assert_eq!(s.focused(), "a3");
+    s.press("N");
+    assert_eq!(s.focused(), "a1");
 }
 
 #[test]

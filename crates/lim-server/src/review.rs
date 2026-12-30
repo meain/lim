@@ -84,8 +84,6 @@ pub(crate) fn open(state: &mut State, out: &mut Outcome, node: &NodeId) -> Resul
     out.events.push(change(ReviewProgress::Generating));
     if let Some(doc) = state.store.cached_review(&hash).map_err(internal)? {
         out.events
-            .extend(commands::review_summary(state, node, &doc.lead));
-        out.events
             .push(change(ReviewProgress::Ready { doc: Box::new(doc) }));
         state.reviewing.remove(node);
         return Ok(());
@@ -149,10 +147,8 @@ pub(crate) fn spawn(inner: &Arc<Inner>, job: Job) {
             }
             state.reviewing.remove(&job.node);
             let mut side: Vec<crate::Side> = Vec::new();
-            let mut events = Vec::new();
             let progress = match result {
                 Ok(doc) => {
-                    events = commands::review_summary(&state, &job.node, &doc.lead);
                     let (hash, cached) = (job.hash.clone(), doc.clone());
                     side.push(Box::new(move |db| {
                         db.execute(
@@ -165,10 +161,10 @@ pub(crate) fn spawn(inner: &Arc<Inner>, job: Job) {
                 }
                 Err(error) => ReviewProgress::Failed { error },
             };
-            events.push(Event::ReviewChanged {
+            let events = vec![Event::ReviewChanged {
                 node: job.node.clone(),
                 progress,
-            });
+            }];
             if let Err(e) = state.commit(events, None, side) {
                 eprintln!("lim-server: review: {}", e.message);
             }

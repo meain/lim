@@ -160,21 +160,6 @@ fn title_from(prompt: &str) -> String {
     format!("{}…", cut.trim_end_matches([' ', '.', ':', ',', ';', '…']))
 }
 
-/// The "ready for review" asks of an agent, saying `summary`.
-pub(crate) fn review_summary(state: &State, node: &NodeId, summary: &str) -> Vec<Event> {
-    let asks = state.replica.asks().iter();
-    asks.filter(|a| a.agent == *node && matches!(a.kind, AskKind::Review { .. }))
-        .map(|a| Event::AskOpened {
-            ask: Ask {
-                kind: AskKind::Review {
-                    summary: summary.to_owned(),
-                },
-                ..a.clone()
-            },
-        })
-        .collect()
-}
-
 /// Where a line comment is: `path:12`, or `path:12-14`.
 fn place(anchor: &Anchor) -> String {
     match anchor {
@@ -202,17 +187,6 @@ const HOW_TO_REPLY: &str = "Answer each comment with the `reply_comment` tool of
 /// A prompt for an agent: it shows in the transcript at once and is run when
 /// the agent is free.
 pub(crate) fn prompt(
-    state: &State,
-    out: &mut Outcome,
-    node: &NodeId,
-    text: String,
-) -> Result<(), Error> {
-    withdraw_review(state, out, node);
-    prompt_keeping_review(state, out, node, text)
-}
-
-/// [`prompt`], leaving "Ready for review" in the inbox.
-fn prompt_keeping_review(
     state: &State,
     out: &mut Outcome,
     node: &NodeId,
@@ -290,18 +264,6 @@ fn stop_terminals(state: &State, out: &mut Outcome, root: &NodeId) {
                 status: TerminalStatus::Exited { code: None },
             });
             out.after.push(After::StopTerminal(id));
-        }
-    }
-}
-
-fn withdraw_review(state: &State, out: &mut Outcome, node: &NodeId) {
-    for ask in state.replica.asks() {
-        if ask.agent == *node && matches!(ask.kind, AskKind::Review { .. }) {
-            out.events.push(Event::AskResolved {
-                ask: ask.id.clone(),
-                answer: None,
-                by: Actor::System,
-            });
         }
     }
 }
@@ -520,13 +482,7 @@ fn run(
             });
             if let Some(to) = to {
                 out.side.push(deliver(&comment, &to));
-                // Asking the author about their own change does not take the
-                // change out of review; a turn that edits files replaces it.
-                if question {
-                    prompt_keeping_review(state, out, &to, message)?;
-                } else {
-                    prompt(state, out, &to, message)?;
-                }
+                prompt(state, out, &to, message)?;
             }
         }
         Command::ReplyComment {
@@ -552,11 +508,7 @@ fn run(
                     quoted(found.anchor.quote()),
                     quoted(&found.text)
                 );
-                if matches!(found.anchor, Anchor::Line { .. }) && to == id {
-                    prompt_keeping_review(state, out, &to, message)?;
-                } else {
-                    prompt(state, out, &to, message)?;
-                }
+                prompt(state, out, &to, message)?;
             }
         }
         Command::ResolveComment { node: id, comment } => {
@@ -932,7 +884,6 @@ fn answer_ask(
         .find(|a| a.id == id)
         .ok_or_else(|| error(ErrorCode::Conflict, "that was already answered"))?;
     let fits = match (&ask.kind, &answer) {
-        (AskKind::Review { .. }, _) => return Err(invalid("reviews are accepted or sent back")),
         (_, Answer::Cancelled) => true,
         (AskKind::Permission { options, .. }, Answer::Option { id }) => {
             options.iter().any(|o| o.id == *id)
@@ -956,7 +907,7 @@ fn answer_ask(
         .replica
         .asks()
         .iter()
-        .any(|a| a.id != id && a.agent == node && !matches!(a.kind, AskKind::Review { .. }));
+        .any(|a| a.id != id && a.agent == node);
     if !others {
         out.events.push(Event::AgentStatusChanged {
             node: node.clone(),
@@ -1001,7 +952,6 @@ fn decide(
         node: node.clone(),
         verdict,
     });
-    withdraw_review(state, out, &node);
     out.side.push(set_agent(&node, "decided", end.clone()));
     let mut unsent = state.store.undelivered(&node).map_err(internal)?;
     unsent.retain(|c| matches!(c.anchor, Anchor::Line { .. }) && !c.resolved);

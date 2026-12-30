@@ -474,17 +474,6 @@ impl ViewState {
         self.recent.push(node);
     }
 
-    /// Opens what the inbox entry or notification of `agent` is about.
-    pub fn show_need(&mut self, agent: NodeId, replica: &Replica) -> Vec<Effect> {
-        match replica.ask_of(&agent).map(|a| &a.kind) {
-            Some(AskKind::Review { .. }) => self.open_review(agent),
-            _ => {
-                self.show(agent);
-                Vec::new()
-            }
-        }
-    }
-
     fn open_review(&mut self, node: NodeId) -> Vec<Effect> {
         self.show_view(node.clone(), View::Review);
         vec![send(Command::OpenReview { node })]
@@ -787,17 +776,9 @@ impl ViewState {
                 answer: Answer::Option { id: option.into() },
             })]
         };
-        let decide = matches!(act, Act::Approve | Act::Reject)
-            && (reviewing
-                || matches!(
-                    ask,
-                    Some(Ask {
-                        kind: AskKind::Review { .. },
-                        ..
-                    })
-                ));
+        let decide = reviewing && matches!(act, Act::Approve | Act::Reject);
         if decide {
-            return self.decide(id, allow, reviewing, replica);
+            return self.decide(id, allow, replica);
         }
         let Some(ask) = ask else {
             return Vec::new();
@@ -814,25 +795,18 @@ impl ViewState {
                 .number()
                 .and_then(|n| options.get(n - 1))
                 .map_or_else(Vec::new, |o| reply(ask, &o.id)),
-            AskKind::Review { .. } => Vec::new(),
         }
     }
 
     /// Accept or send back. A review column must have looked at what it is
     /// deciding on.
-    fn decide(
-        &mut self,
-        node: NodeId,
-        accept: bool,
-        reviewing: bool,
-        replica: &Replica,
-    ) -> Vec<Effect> {
+    fn decide(&mut self, node: NodeId, accept: bool, replica: &Replica) -> Vec<Effect> {
         let col = Col {
             node: node.clone(),
             view: View::Review,
         };
         let end = Self::end_of(replica, &node).map(str::to_owned);
-        if reviewing && self.moved_on(&col, replica) {
+        if self.moved_on(&col, replica) {
             self.state_mut(&col).seen = end;
             return Self::toast(
                 "The changes moved while you were looking: check, then press again",
@@ -1309,19 +1283,16 @@ impl ViewState {
                     if let Some(id) = focused {
                         let row = self.cur >= Self::inbox_len(replica);
                         if !(row && self.closed.remove(&id)) {
-                            return self.show_need(id, replica);
+                            self.show(id);
+                            return none;
                         }
                     }
                 }
             },
             Open => match (ctx, col, focused) {
                 (Ctx::Tree, _, Some(id)) => {
-                    return if self.cur < Self::inbox_len(replica) {
-                        self.show_need(id, replica)
-                    } else {
-                        self.show(id);
-                        none
-                    };
+                    self.show(id);
+                    return none;
                 }
                 (Ctx::Dashboard, _, Some(id)) => self.show(id),
                 (Ctx::Chat, ..) => return vec![Effect::FocusInput],
@@ -1371,7 +1342,8 @@ impl ViewState {
                     (Some(i), _) => (i + len - 1) % len,
                 };
                 self.cur = next.min(Self::inbox_len(replica).saturating_sub(1));
-                return self.show_need(asks[next].agent.clone(), replica);
+                self.show(asks[next].agent.clone());
+                return none;
             }
             Approve | Reject => return self.answer(act, replica),
             Pick1 | Pick2 | Pick3 | Pick4 | Pick5 | Pick6 | Pick7 | Pick8 | Pick9 => {
@@ -1477,13 +1449,7 @@ impl ViewState {
             Dashboard => self.dashboard = !self.dashboard,
             Review => {
                 let agent = |id: &NodeId| replica.node(id).is_some_and(|n| n.agent().is_some());
-                let target = focused.clone().filter(agent).or_else(|| {
-                    replica
-                        .asks()
-                        .iter()
-                        .find(|a| matches!(a.kind, AskKind::Review { .. }))
-                        .map(|a| a.agent.clone())
-                });
+                let target = focused.clone().filter(agent);
                 return match target {
                     Some(id) => self.open_review(id),
                     None => Self::toast("Pick an agent to review"),
@@ -2108,7 +2074,8 @@ impl ViewState {
             Kind::Jump => {
                 let id = NodeId::new(value.unwrap_or_default());
                 self.put_cursor(&id, replica);
-                self.show_need(id, replica)
+                self.show(id);
+                Vec::new()
             }
             Kind::Emoji(node) => {
                 // What was typed, if it is one, else the one picked by name.

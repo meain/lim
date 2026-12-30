@@ -24,7 +24,7 @@ The diagram shows the desktop layout. The phone has its own screens.
 | **Tree** | All nodes, nested. Both the data and the view of it |
 | **Sidebar** | The left side: the inbox above the tree |
 | **Inbox** | The place that lists what needs you |
-| **Ask** | One thing an agent needs from you, such as a permission, a question or a review |
+| **Ask** | One thing an agent needs from you, such as a permission or a question |
 | **Strip** | The horizontal row of open columns |
 | **Column** | One node opened as a chat, note, review, widget or file |
 | **Dashboard** | The pinned nodes, shown in place of the strip |

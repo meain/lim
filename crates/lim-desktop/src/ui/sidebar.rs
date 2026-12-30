@@ -95,15 +95,10 @@ impl App {
         self.view.dashboard = false;
         let replica = replica!(self);
         if let Some(id) = self.view.items(replica).get(index).cloned() {
-            let effects = if index < ViewState::inbox_len(replica) {
-                self.view.show_need(id, replica)
-            } else {
-                self.view.show(id);
-                Vec::new()
-            };
+            self.view.show(id);
             window.focus(&self.focus, cx);
             let before = self.position();
-            self.run(effects, window, cx);
+            self.run(Vec::new(), window, cx);
             self.reveal(before);
         }
     }

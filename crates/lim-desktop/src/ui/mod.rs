@@ -410,7 +410,8 @@ impl App {
             _ => {
                 cx.activate(true);
                 window.activate_window();
-                self.view.show_need(node, replica)
+                self.view.show(node);
+                Vec::new()
             }
         };
         self.run(effects, window, cx);

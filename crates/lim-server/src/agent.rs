@@ -577,28 +577,6 @@ impl Actor_ {
                 node: self.node.clone(),
                 changes,
             }));
-            if let Some(Event::TurnFinished { files, .. }) = events.first()
-                && !files.is_empty()
-            {
-                let summary = review_title(&state, &self.node);
-                for ask in state.replica.asks() {
-                    if ask.agent == self.node && matches!(ask.kind, AskKind::Review { .. }) {
-                        events.push(Event::AskResolved {
-                            ask: ask.id.clone(),
-                            answer: None,
-                            by: Actor::System,
-                        });
-                    }
-                }
-                events.push(Event::AskOpened {
-                    ask: Ask {
-                        id: AskId::new(new_id()),
-                        agent: self.node.clone(),
-                        at: now(),
-                        kind: AskKind::Review { summary },
-                    },
-                });
-            }
             events.push(self.status(match error {
                 Some(error) => AgentStatus::Failed { error },
                 None => AgentStatus::Idle,
@@ -736,7 +714,7 @@ fn finished(
 /// Resolves the permissions and questions an agent can no longer hear about.
 fn withdraw(state: &State, node: &NodeId, events: &mut Vec<Event>) {
     for ask in state.replica.asks() {
-        if ask.agent == *node && !matches!(ask.kind, AskKind::Review { .. }) {
+        if ask.agent == *node {
             events.push(Event::AskResolved {
                 ask: ask.id.clone(),
                 answer: None,
@@ -744,12 +722,6 @@ fn withdraw(state: &State, node: &NodeId, events: &mut Vec<Event>) {
             });
         }
     }
-}
-
-/// What the inbox says until the review has a summary of its own.
-fn review_title(state: &State, node: &NodeId) -> String {
-    let title = state.replica.node(node).map_or("", |n| n.title.as_str());
-    format!("Review: {title}")
 }
 
 /// Enough of the transcript to hold the turn that is ending.
@@ -863,9 +835,7 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
         let mut state = inner.state();
         let mut events = close_items(&mut state, &node);
         let mut side = Vec::new();
-        let mut changed = false;
         for (turn, end, files) in closed {
-            changed |= !files.is_empty();
             let said = last_message(&state, &node, &turn);
             side.extend(finished(
                 &node,
@@ -882,24 +852,6 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
             node: node.clone(),
             changes,
         }));
-        if changed
-            && !state
-                .replica
-                .asks()
-                .iter()
-                .any(|a| a.agent == node && matches!(a.kind, AskKind::Review { .. }))
-        {
-            events.push(Event::AskOpened {
-                ask: Ask {
-                    id: AskId::new(new_id()),
-                    agent: node.clone(),
-                    at: now(),
-                    kind: AskKind::Review {
-                        summary: review_title(&state, &node),
-                    },
-                },
-            });
-        }
         events.push(Event::AgentStatusChanged {
             node: node.clone(),
             status: AgentStatus::Interrupted,

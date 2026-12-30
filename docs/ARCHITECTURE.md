@@ -58,6 +58,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, the note it hangs under and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
 - **Changes under review:** at the end of each turn the server records the diff from the last accept to the new snapshot (`ChangesChanged`), so reading it needs no model. Accept and send back name the snapshot the reader saw and fail if it moved on. Each file has a hash of its change; a viewed mark is stored on the server and lapses when the hash changes. Unchanged lines are read on demand (`File` frame), only for paths in the changes.
 - **Line comments:** anchored to path, side, line range and the quoted text; one whose text is gone is listed as outdated. A comment waits for the verdict. Asking now prompts the agent at once (queued if busy), tells it to answer without editing (an instruction, not enforced), and keeps the change up for review.
+- **No review inbox:** a finished turn does not ask to be reviewed. A review is opened from the agent's menu or with `Space r`.
 
 ## Stages
 

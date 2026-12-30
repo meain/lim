@@ -713,7 +713,7 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
         (1, "sqlite", "Try SQLite", Note),
         (2, "a6", "Prototype", Agent(Running, 3)),
         (0, "tel", "Upgrade telemetry SDK", Note),
-        (1, "a7", "Upgrade to v3", Agent(Waiting, 21)),
+        (1, "a7", "Upgrade to v3", Agent(Idle, 21)),
         (0, "home", "Home server", Note),
         (1, "a9", "Disk cleanup", Agent(Running, 30)),
     ];
@@ -807,13 +807,6 @@ fn asks(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
                     choice("timeout", "Longer timeout"),
                 ],
                 free_text: false,
-            },
-        ),
-        (
-            "a7",
-            21,
-            AskKind::Review {
-                summary: "Review the SDK upgrade".into(),
             },
         ),
     ];

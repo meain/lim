@@ -97,7 +97,6 @@ impl Run {
                         AskKind::Question { options, .. } => {
                             options.last().map(|o| Answer::Option { id: o.id.clone() })
                         }
-                        AskKind::Review { .. } => None,
                     }
                     .unwrap_or(Answer::Cancelled);
                     let session = self.session.as_mut().unwrap();

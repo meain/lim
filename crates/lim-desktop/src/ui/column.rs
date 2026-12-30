@@ -13,7 +13,7 @@ use super::menu::Target;
 use super::sidebar::dot;
 use super::{App, hint, icon, kind_icon, replica};
 use crate::keys::Act;
-use crate::notify::{change_summary, plain};
+use crate::notify::plain;
 use crate::theme::Palette;
 use crate::view_state::{Col, ColumnKind, View, column_kind, review_doc};
 
@@ -374,13 +374,6 @@ impl App {
                     .map(|(n, o)| (o.label.clone(), (n + 1).to_string(), pick(n)))
                     .collect();
                 (plain(question), None, buttons, *free_text)
-            }
-            AskKind::Review { .. } => {
-                let key = self.keymap.shown(Act::Review);
-                let buttons = vec![("Open the review".to_owned(), key, Some(Act::Review))];
-                let turns = replica.content(id).map_or(&[][..], |c| c.turns());
-                let changed = change_summary(turns);
-                ("Ready for review".to_owned(), changed, buttons, false)
             }
         };
         let buttons = buttons

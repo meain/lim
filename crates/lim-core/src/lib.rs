@@ -489,6 +489,15 @@ impl Replica {
             }
             Event::ChangesChanged { node, changes } => {
                 let content = self.content_mut(node);
+                // A new snapshot has not been decided on.
+                if content
+                    .changes
+                    .as_ref()
+                    .is_some_and(|c| c.end != changes.end)
+                    && let Some(review) = content.review.as_mut()
+                {
+                    review.verdict = None;
+                }
                 content.files.clear();
                 content.changes = Some(changes.clone());
             }

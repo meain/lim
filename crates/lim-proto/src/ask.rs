@@ -28,8 +28,6 @@ pub enum AskKind {
         /// A typed reply is accepted as well.
         free_text: bool,
     },
-    /// Changes are ready to be looked at.
-    Review { summary: String },
 }
 
 impl AskKind {
@@ -38,7 +36,6 @@ impl AskKind {
         match self {
             Self::Permission { title, .. } => title,
             Self::Question { question, .. } => question,
-            Self::Review { summary } => summary,
         }
     }
 }

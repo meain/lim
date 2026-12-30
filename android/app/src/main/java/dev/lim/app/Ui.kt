@@ -251,9 +251,7 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
         }
         Markup(ask.title)
         ask.detail?.let { Text(it, style = Code, color = p.ink2) }
-        when (ask.type) {
-            "review" -> OutlinedButton({ store.open(ask.agent) }) { Text("Look at it") }
-            else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in ask.options) {
                     val press = { store.send(Commands.choose(ask.id, option.id)) }
                     if (option.kind == "allow_once") {
@@ -262,7 +260,6 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
                         OutlinedButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
                     }
                 }
-            }
         }
         if (ask.freeText) Composer("Answer") { store.send(Commands.reply(ask.id, it)) }
     }

@@ -226,7 +226,7 @@ private fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
     val jobs = jobs(node.kind)
     var viewing by rememberSaveable(node.id) { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable(node.id) {
-        mutableStateOf(store.asks.any { it.agent == node.id && it.type == "review" })
+        mutableStateOf(false)
     }
     val status = node.status
     val usage = node.kind.optJSONObject("usage")
@@ -278,7 +278,7 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
     }
     if (jobs.isNotEmpty()) JobsBar(store, node, jobs, view)
     // Pinned above the composer.
-    store.asks.filter { it.agent == node.id && it.type != "review" }.forEach { AskCard(store, it, header = false) }
+    store.asks.filter { it.agent == node.id }.forEach { AskCard(store, it, header = false) }
     Composer("Reply", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
         store.send(Commands.prompt(node.id, it))
     }
@@ -433,10 +433,10 @@ private fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
         }
     }
     val verdict = review?.str("verdict")
-    val asked = store.asks.any { it.agent == node.id && it.type == "review" }
+    val changed = changes?.optJSONArray("files").objects().isNotEmpty()
     if (verdict != null) {
         Dim(if (verdict == "accepted") "Accepted" else "Sent back", Modifier.padding(12.dp))
-    } else if (state == "ready" || state == "failed" || asked) {
+    } else if (state == "ready" || state == "failed" || changed) {
         var note by rememberSaveable { mutableStateOf("") }
         var accepting by rememberSaveable { mutableStateOf(false) }
         // The snapshot on screen, so that nothing unseen is accepted.

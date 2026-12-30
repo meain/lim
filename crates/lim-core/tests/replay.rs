@@ -111,7 +111,11 @@ fn event(rng: &mut Rng) -> Event {
                 id: ask,
                 agent: n,
                 at: Timestamp(1),
-                kind: AskKind::Review { summary: text },
+                kind: AskKind::Question {
+                    question: text,
+                    options: Vec::new(),
+                    free_text: true,
+                },
             },
         },
         11 => Event::AskResolved {

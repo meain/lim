@@ -159,10 +159,7 @@ fn a_server_killed_mid_turn_leaves_the_agent_interrupted() {
     let turn = &detail(&server, &node).turns[0];
     assert!(turn.ended_at.is_some());
     assert_eq!(turn.files.len(), 1, "the end snapshot is taken on recovery");
-    assert!(matches!(
-        server.replica().asks()[0].kind,
-        AskKind::Review { .. }
-    ));
+    assert!(server.replica().asks().is_empty(), "no review to answer");
 
     // A prompt resumes it; a second crash, with a permission open.
     prompt(&server, &node, "again");
@@ -269,10 +266,7 @@ fn turn_diffs_see_shell_edits_and_leave_the_repository_alone() {
     assert_eq!(renamed.old_path.as_deref(), Some("old name"));
     assert_eq!(find("added é").unwrap().change, FileChange::Added);
     assert!(find("binary").unwrap().hunks.is_empty());
-    assert!(matches!(
-        server.replica().ask_of(&node).unwrap().kind,
-        AskKind::Review { .. }
-    ));
+    assert!(server.replica().ask_of(&node).is_none());
 }
 
 #[test]
@@ -452,10 +446,7 @@ fn a_review_is_generated_cached_and_decided() {
         }),
     );
     turns(&server, &node, 1);
-    assert_eq!(
-        server.replica().ask_of(&node).unwrap().kind.title(),
-        "Review: a"
-    );
+    assert!(server.replica().ask_of(&node).is_none());
     let open = || Command::OpenReview { node: node.clone() };
     run(&server, open());
     let ReviewProgress::Ready { doc } = progress(&server, &node) else {
@@ -474,13 +465,8 @@ fn a_review_is_generated_cached_and_decided() {
     assert_eq!(doc.steps[1].title, "Other changes");
     assert_eq!(doc.steps[1].files[0].path, "g");
 
-    let inbox = || {
-        server
-            .replica()
-            .ask_of(&node)
-            .map(|a| a.kind.title().to_owned())
-    };
-    assert_eq!(inbox().as_deref(), Some("l"), "the review's own summary");
+    assert_eq!(doc.lead, "l");
+    assert!(server.replica().ask_of(&node).is_none());
 
     run(&server, open());
     assert_eq!(reviewer.prompts.lock().unwrap().len(), 1, "cached");
@@ -1230,14 +1216,6 @@ fn changes(server: &Server, node: &NodeId) -> Changes {
     until("the changes", || detail(server, node).changes)
 }
 
-fn review_asks(server: &Server) -> usize {
-    let asks = server.replica().asks().to_vec();
-    let reviews = asks.iter();
-    reviews
-        .filter(|a| matches!(a.kind, AskKind::Review { .. }))
-        .count()
-}
-
 #[test]
 fn the_changes_are_everything_since_the_last_accept() {
     let w = world();
@@ -1265,17 +1243,14 @@ fn the_changes_are_everything_since_the_last_accept() {
 }
 
 #[test]
-fn asking_about_a_line_leaves_the_change_in_review() {
+fn asking_about_a_line_prompts_the_agent_at_once() {
     let w = world();
     let (server, harness) = w.open(vec![vec![write("f", "1\n")], vec![say("done")]]);
     let node = agent(&server, &w.work, Some("go"));
     turns(&server, &node, 1);
-    assert_eq!(review_asks(&server), 1);
     run(&server, comment(&node, "why?", Some(node.clone())));
-    assert_eq!(review_asks(&server), 1, "still ready while it answers");
     turns(&server, &node, 2);
     wait_status(&server, &node, AgentStatus::Idle);
-    assert_eq!(review_asks(&server), 1);
     let asked = &messages(&server, &node)[1].1;
     assert!(
         asked.contains("do not edit") && asked.contains("f:1"),
@@ -1287,18 +1262,6 @@ fn asking_about_a_line_leaves_the_change_in_review() {
     reply(&spec, &answered.id, "because").unwrap();
     let replies = detail(&server, &node).comments.remove(0).replies;
     assert_eq!(replies[0].text, "because");
-    assert_eq!(review_asks(&server), 1);
-
-    // A reply in the thread does not take it out of review either.
-    run(
-        &server,
-        Command::ReplyComment {
-            node: node.clone(),
-            comment: answered.id,
-            text: "ok".into(),
-        },
-    );
-    assert_eq!(review_asks(&server), 1);
 }
 
 #[test]

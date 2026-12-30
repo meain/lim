@@ -129,10 +129,9 @@ class LimTest {
         val parsed = asks(
             """[{"id":"1","agent":"a","at":0,"kind":{"type":"permission","title":"Run?","detail":null,"tool":null,
                "options":[{"id":"y","label":"Allow","kind":"allow_once"}]}},
-               {"id":"2","agent":"a","at":0,"kind":{"type":"question","question":"Which?","options":[],"free_text":true}},
-               {"id":"3","agent":"a","at":0,"kind":{"type":"review","summary":"Ready"}}]""",
+               {"id":"2","agent":"a","at":0,"kind":{"type":"question","question":"Which?","options":[],"free_text":true}}]""",
         )
-        assertEquals(listOf("Run?", "Which?", "Ready"), parsed.map { it.title })
+        assertEquals(listOf("Run?", "Which?"), parsed.map { it.title })
         assertNull(parsed[0].detail)
         assertEquals("allow_once", parsed[0].options[0].kind)
     }

@@ -105,6 +105,17 @@ impl Store {
                  WHERE node IS NULL AND json_extract(payload, '$.node.kind.type') = 'task';
              COMMIT;",
         )?;
+        // A finished turn no longer asks for a review. The events that opened one
+        // keep their place, so that a client catching up misses no number.
+        db.execute_batch(
+            "BEGIN;
+             DELETE FROM asks WHERE json_extract(json, '$.kind.type') = 'review';
+             UPDATE events SET payload = json_object('type', 'ask_resolved',
+                     'ask', json_extract(payload, '$.ask.id'), 'answer', NULL,
+                     'by', json_object('type', 'system'))
+                 WHERE node IS NULL AND json_extract(payload, '$.ask.kind.type') = 'review';
+             COMMIT;",
+        )?;
         let titled: bool = db.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info('agents') WHERE name = 'auto_title'",
             [],
@@ -702,6 +713,23 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
             }
         }
         Event::ChangesChanged { node, changes } => {
+            // As the reducer does: a new snapshot has not been decided on.
+            let old: Option<Changes> = one(
+                db,
+                "SELECT json FROM changes WHERE node = ?",
+                [node.as_str()],
+            )?;
+            let review: Option<ReviewState> = one(
+                db,
+                "SELECT json FROM reviews WHERE node = ?",
+                [node.as_str()],
+            )?;
+            if let Some(mut review) = review
+                && old.is_some_and(|old| old.end != changes.end)
+            {
+                review.verdict = None;
+                save_review(db, node, &review)?;
+            }
             db.execute(
                 "INSERT OR REPLACE INTO changes(node, json) VALUES(?,?)",
                 params![node.as_str(), json(changes)?],
@@ -737,4 +765,37 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
         Event::TextAppended { .. } | Event::Unknown => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_review_ask_is_dropped_on_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path()).unwrap();
+        let store = open();
+        store
+            .db
+            .execute_batch(
+                r#"INSERT INTO asks(id, json) VALUES('a', '{"kind":{"type":"review"}}');
+                INSERT INTO events(seq, at, v, command, node, payload) VALUES(1, 0, 1, NULL, NULL,
+                    '{"type":"ask_opened","ask":{"id":"a","kind":{"type":"review"}}}');"#,
+            )
+            .unwrap();
+        drop(store);
+        let store = open();
+        let asks: i64 = store
+            .db
+            .query_row("SELECT COUNT(*) FROM asks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(asks, 0);
+        let payload: String = store
+            .db
+            .query_row("SELECT payload FROM events", [], |r| r.get(0))
+            .unwrap();
+        let event: Event = serde_json::from_str(&payload).unwrap();
+        assert!(matches!(event, Event::AskResolved { .. }), "{event:?}");
+    }
 }

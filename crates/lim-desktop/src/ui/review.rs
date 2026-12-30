@@ -1048,11 +1048,8 @@ impl App {
                 )
                 .into_any_element()
         };
-        let waiting = replica!(self)
-            .ask_of(&col.node)
-            .is_some_and(|a| matches!(a.kind, lim_proto::AskKind::Review { .. }));
         let verdict = replica!(self).review(&col.node).and_then(|r| r.verdict);
-        let actions = if waiting || (verdict.is_none() && has_changes) {
+        let actions = if verdict.is_none() && has_changes {
             div()
                 .flex()
                 .flex_none()
