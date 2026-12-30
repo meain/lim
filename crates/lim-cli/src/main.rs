@@ -17,6 +17,9 @@ use link::{Link, Outcome};
 /// The agent is waiting for an answer.
 const WAITING: u8 = 2;
 
+/// Set by the server for itself, so that the agents it starts inherit it.
+const IN_AGENT: &str = "LIM_AGENT";
+
 fn main() -> ExitCode {
     // Asked before parsing, so that a mistake in the arguments is JSON too.
     let json = std::env::args()
@@ -52,6 +55,8 @@ fn run(args: Args) -> Result<u8, String> {
         ("stop", [name]) => return stop(&args, name),
         ("note", [text]) => return note(&args, text),
         ("inbox", []) => return inbox(&args),
+        ("answer", [ask]) => return answer(&args, ask, None),
+        ("answer", [ask, option]) => return answer(&args, ask, Some(option)),
         _ => return Err(format!("wrong arguments for {command}\n\n{USAGE}")),
     }
     Ok(0)
@@ -233,5 +238,34 @@ fn inbox(args: &Args) -> Result<u8, String> {
             out(print::ask(replica, ask));
         }
     }
+    Ok(0)
+}
+
+fn answer(args: &Args, name: &str, option: Option<&str>) -> Result<u8, String> {
+    if std::env::var_os(IN_AGENT).is_some() {
+        return Err("an agent may not answer for the user".into());
+    }
+    let ways = [option.is_some(), args.text.is_some(), args.cancel];
+    if ways.iter().filter(|w| **w).count() != 1 {
+        return Err("give one of an option, --text or --cancel".into());
+    }
+    let mut link = Link::open(args)?;
+    let ask = link.ask(name)?;
+    let answer = if args.cancel {
+        Answer::Cancelled
+    } else if let Some(text) = &args.text {
+        Answer::Text {
+            text: text_of(text)?,
+        }
+    } else {
+        Answer::Option {
+            id: link::option(&ask, option.unwrap_or_default())?,
+        }
+    };
+    link.run(Command::Answer {
+        ask: ask.id,
+        answer,
+    })?;
+    done(args, &ask.agent);
     Ok(0)
 }

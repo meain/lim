@@ -173,6 +173,25 @@ impl Link {
         }
     }
 
+    /// What waits for an answer: by its id, or by the agent asking.
+    pub fn ask(&self, name: &str) -> Result<Ask, String> {
+        let asks = self.replica().asks();
+        let by_id: Vec<_> = asks
+            .iter()
+            .filter(|a| !name.is_empty() && a.id.as_str().starts_with(name))
+            .collect();
+        match by_id.as_slice() {
+            [ask] => return Ok((*ask).clone()),
+            [] => {}
+            _ => return Err(format!("{name} matches several asks")),
+        }
+        let node = self.node(name)?;
+        self.replica()
+            .ask_of(&node)
+            .cloned()
+            .ok_or_else(|| format!("{name} is not asking anything"))
+    }
+
     /// The turn of the newest prompt in the loaded transcript.
     pub fn last_prompt(&self, node: &NodeId) -> Option<TurnId> {
         self.replica().items(node).iter().rev().find_map(|item| {
@@ -231,6 +250,29 @@ impl Link {
             self.step(Duration::from_millis(100))?;
         }
     }
+}
+
+/// The id of the option `given` means: its number, id or label.
+pub fn option(ask: &Ask, given: &str) -> Result<String, String> {
+    let options: Vec<(&str, &str)> = match &ask.kind {
+        AskKind::Permission { options, .. } => options
+            .iter()
+            .map(|o| (o.id.as_str(), o.label.as_str()))
+            .collect(),
+        AskKind::Question { options, .. } => options
+            .iter()
+            .map(|o| (o.id.as_str(), o.label.as_str()))
+            .collect(),
+    };
+    options
+        .iter()
+        .find(|(id, label)| *id == given || label.eq_ignore_ascii_case(given))
+        .or_else(|| {
+            let number: usize = given.parse().ok()?;
+            options.get(number.checked_sub(1)?)
+        })
+        .map(|(id, _)| (*id).to_owned())
+        .ok_or_else(|| format!("there is no option {given}"))
 }
 
 /// The server beside this program, as in the app's bundle, else the one in

@@ -113,7 +113,7 @@ pub fn said(replica: &Replica, node: &NodeId, turn: Option<&TurnId>) -> Option<S
     })
 }
 
-/// An ask, with the choices it offers.
+/// An ask, with what may be answered.
 pub fn ask(replica: &Replica, ask: &Ask) -> String {
     let agent = replica.node(&ask.agent).map_or("", |n| n.title.as_str());
     let mut text = format!("{}  {agent}: {}", short(ask.id.as_str()), ask.kind.title());
@@ -128,8 +128,8 @@ pub fn ask(replica: &Replica, ask: &Ask) -> String {
         }
         AskKind::Question { options, .. } => options.iter().map(|o| o.label.as_str()).collect(),
     };
-    for label in labels {
-        text += &format!("\n    - {label}");
+    for (n, label) in labels.iter().enumerate() {
+        text += &format!("\n    {}. {label}", n + 1);
     }
     text
 }
