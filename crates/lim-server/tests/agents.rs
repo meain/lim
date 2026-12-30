@@ -838,6 +838,19 @@ fn agents_write_only_below_their_own_node() {
     .unwrap();
     assert_eq!(server.replica().node(&widget).unwrap().title, "w2");
 
+    // Posting again changes the widget it has, and another one has to be meant.
+    let post = |args| call("post_widget", args);
+    let again = made(post(json!({"title": "w2", "blocks": []})).unwrap());
+    assert_eq!(again, widget);
+    assert!(server.replica().node(&widget).unwrap().pinned);
+    let refused = post(json!({"title": "w3", "blocks": []})).unwrap_err();
+    assert!(refused.to_string().contains(widget.as_str()), "{refused}");
+    assert!(
+        post(json!({"node": widget.as_str(), "new": true, "title": "w3", "blocks": []})).is_err()
+    );
+    let other_widget = made(post(json!({"new": true, "title": "w3", "blocks": []})).unwrap());
+    assert_ne!(other_widget, widget);
+
     let second = made(call("start_agent", json!({"prompt": "help me"})).unwrap());
     turns(&server, &second, 1);
     assert_eq!(

@@ -39,6 +39,11 @@ const MAX_REQUEST: u64 = 2 * MAX_ARTIFACT + (1 << 20);
 /// How deep agents may start agents, and how many one may have.
 const MAX_AGENT_DEPTH: usize = 3;
 const MAX_CHILD_AGENTS: usize = 10;
+/// What every agent is told on connecting, beside the tool descriptions.
+const INSTRUCTIONS: &str = "Widgets are live views: change one in place instead of posting \
+another. To show new state, call post_widget with the widget's node id (returned when it \
+was posted, and listed by read_tree). Keep its title stable and put what changes in the \
+blocks. Post a second widget only for a different subject, with new: true.";
 
 #[derive(Deserialize)]
 struct Request {
@@ -162,13 +167,20 @@ fn agent_tools() -> Value {
         ),
         tool_spec(
             "post_widget",
-            "Show a widget under your node, or replace one you posted. \
+            "Show a widget under your node, or update one you posted. \
+            To update, pass its node id; the blocks replace all of the old ones. \
+            Without node, a widget of yours with the same title is updated. \
+            While you have a widget, another title is refused unless new is true. \
             Blocks: {type: markdown, text}, {type: table, headers, rows}, {type: metric, label, value}, \
             {type: progress, label, value: 0..1}, {type: buttons, buttons: [{label, prompt}]}.",
             schema(
                 &["title", "blocks"],
                 json!({"title": text, "blocks": {"type": "array",
-                "items": {"type": "object"}}, "node": node, "pinned": {"type": "boolean",
+                "items": {"type": "object"}},
+                "node": {"type": "string", "description": "the widget to update"},
+                "new": {"type": "boolean", "description":
+                "post a separate widget for a different subject"},
+                "pinned": {"type": "boolean",
                 "description": "also show on the dashboard"}})
             )
         ),
@@ -240,6 +252,7 @@ struct Args {
     emoji: Option<String>,
     blocks: Option<Vec<WidgetBlock>>,
     pinned: Option<bool>,
+    new: Option<bool>,
     content: Option<String>,
     path: Option<String>,
     mime: Option<String>,
@@ -264,6 +277,39 @@ fn under(state: &State, own: &NodeId, target: &NodeId, or_self: bool) -> Result<
     } else {
         Err("you may only write below your own node".into())
     }
+}
+
+/// The widget a post without a node id is meant for. `None` if the agent has
+/// none, and an error if it has some but none by this title, so that a lost id
+/// or a reworded title does not leave a duplicate.
+fn same_widget(state: &State, own: &NodeId, title: &str) -> Result<Option<NodeId>, String> {
+    // Those of agents it started are theirs.
+    let mine: Vec<&Node> = state
+        .replica
+        .live()
+        .map(|(_, node)| node)
+        .filter(|node| matches!(node.kind, NodeKind::Widget(_)))
+        .filter(|node| {
+            let path = state.replica.path(&node.id);
+            let owner = path.iter().rev().find(|n| n.agent().is_some());
+            owner.is_some_and(|n| n.id == *own)
+        })
+        .collect();
+    if let Some(node) = mine.iter().find(|node| node.title == title) {
+        return Ok(Some(node.id.clone()));
+    }
+    if mine.is_empty() {
+        return Ok(None);
+    }
+    let list: Vec<String> = mine
+        .iter()
+        .map(|node| format!("{} \"{}\"", node.id, node.title))
+        .collect();
+    Err(format!(
+        "you already have a widget: {}. Pass its id as node to update it, \
+        or new: true if this is a different subject",
+        list.join(", ")
+    ))
 }
 
 fn call(
@@ -359,7 +405,9 @@ fn call(
                 return Err("unknown block type".into());
             }
             let title = need(args.title, "title")?;
-            let node = match args.node {
+            let new = args.new.unwrap_or(false);
+            let target = match args.node {
+                Some(_) if new => return Err("give either node or new".into()),
                 Some(node) => {
                     under(state, own, &node, false)?;
                     if !matches!(
@@ -368,29 +416,38 @@ fn call(
                     ) {
                         return Err("that node is not a widget".into());
                     }
-                    out.events.push(Event::NodeRenamed {
-                        node: node.clone(),
-                        title,
-                    });
+                    Some(node)
+                }
+                None if new => None,
+                None => same_widget(state, own, &title)?,
+            };
+            let (node, done) = match target {
+                Some(node) => {
+                    if commands::node(state, &node).map_err(fail)?.title != title {
+                        out.events.push(Event::NodeRenamed {
+                            node: node.clone(),
+                            title,
+                        });
+                    }
                     out.events.push(Event::WidgetUpdated {
                         node: node.clone(),
                         widget,
                     });
                     out.created = Some(node.clone());
-                    node
+                    (node, "Updated")
                 }
                 None => {
                     let new = NewNode::Widget(widget);
                     let parent = Some(own.clone());
                     commands::add_node(inner, state, &mut out, parent, None, title, new, &by)
                         .map_err(fail)?;
-                    out.created.clone().expect("add_node sets it")
+                    (out.created.clone().expect("add_node sets it"), "Posted")
                 }
             };
             if let Some(pinned) = args.pinned {
                 out.events.push(Event::NodePinned { node, pinned });
             }
-            "Posted"
+            done
         }
         "add_artifact" => {
             let title = need(args.title, "title")?;
@@ -720,6 +777,7 @@ pub fn run_shim(input: impl BufRead, mut output: impl Write) -> Result<(), Strin
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "lim", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": INSTRUCTIONS,
             })),
             Some("ping") => Ok(json!({})),
             Some("tools/list") => {
