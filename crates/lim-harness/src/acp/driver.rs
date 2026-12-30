@@ -2233,5 +2233,11 @@ mod job_tests {
         assert_eq!(jobs(&events)[0].parent, Some("s1".into()));
         let path = mapper.running().next().and_then(|(.., path)| path);
         assert_eq!(path, Some(Path::new("/tmp/b2.output")));
+        // The note to the model is not its output.
+        assert!(matches!(events.iter().rev().find_map(|e| match e {
+            HarnessEvent::ItemUpdated(item) => Some(&item.body),
+            _ => None,
+        }), Some(ItemBody::Tool(call)) if matches!(&call.content[..],
+            [lim_proto::ToolContent::Command { output, .. }] if output.is_empty())));
     }
 }

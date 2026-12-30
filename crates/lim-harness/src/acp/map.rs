@@ -36,6 +36,9 @@ struct Tool {
     label: Option<String>,
     /// A subagent has been matched to this call.
     claimed: bool,
+    /// Left running: its output is what its file says, not what the call said
+    /// on starting it.
+    background: bool,
     order: u64,
 }
 
@@ -166,13 +169,27 @@ impl Mapper {
         std::mem::take(&mut self.unfound)
     }
 
+    /// Drops what the call said on starting a command, a note to the model,
+    /// now that the file it writes to is known.
+    fn quiet(&mut self, key: &str, out: &mut Vec<HarnessEvent>) {
+        if let Some(tool) = self.tools.get_mut(key)
+            && !tool.background
+        {
+            tool.background = true;
+            tool.output.clear();
+            tool.item.body = ItemBody::Tool(render(tool));
+            out.push(HarnessEvent::ItemUpdated(tool.item.clone()));
+        }
+    }
+
     /// Makes a job of a command whose process has been found.
     pub(super) fn found(&mut self, unfound: Unfound, shell: Shell) -> Vec<HarnessEvent> {
         let Some(tool) = self.tools.get(&unfound.key) else {
             return Vec::new();
         };
         let job = self.command(&unfound.key, &unfound.command, tool.item.id.clone());
-        let event = HarnessEvent::Job(job.clone());
+        let mut events = vec![HarnessEvent::Job(job.clone())];
+        self.quiet(&unfound.key, &mut events);
         self.commands.insert(
             unfound.key,
             Command {
@@ -182,7 +199,7 @@ impl Mapper {
                 shell: Some(shell),
             },
         );
-        vec![event]
+        events
     }
 
     /// The running commands that are followed by their process.
@@ -259,15 +276,22 @@ impl Mapper {
             return;
         };
         if let Some(command) = self.commands.get_mut(key) {
-            if command.output.is_none() {
-                command.output = output_file(meta, &tool.output);
-            }
+            let found = match command.output {
+                Some(_) => false,
+                None => {
+                    command.output = output_file(meta, &tool.output);
+                    command.output.is_some()
+                }
+            };
             if let Some(exit) = meta.and_then(|m| m.get("terminal_exit")) {
                 let state = match exit["exit_code"].as_i64() {
                     Some(0) | None => JobState::Done,
                     Some(_) => JobState::Failed,
                 };
                 out.extend(self.finish(key, state));
+            }
+            if found {
+                self.quiet(key, out);
             }
             return;
         }
@@ -301,6 +325,9 @@ impl Mapper {
         let job = self.command(key, title, tool.item.id.clone());
         let output = output_file(meta, &tool.output);
         out.push(HarnessEvent::Job(job.clone()));
+        if output.is_some() {
+            self.quiet(key, out);
+        }
         self.commands.insert(
             key.to_owned(),
             Command {
@@ -480,6 +507,7 @@ impl Mapper {
             exit_code: None,
             label: None,
             claimed: false,
+            background: false,
             order: self.next,
         };
         terminal(&mut tool, meta.as_ref());
@@ -648,7 +676,7 @@ fn render(tool: &Tool) -> ToolCall {
     match command {
         Some(command) if call.kind == acp::ToolKind::Execute => {
             let raw = call.raw_output.as_ref();
-            let output = if !tool.output.is_empty() {
+            let output = if tool.background || !tool.output.is_empty() {
                 tool.output.clone()
             } else if !text.is_empty() {
                 text
