@@ -24,7 +24,7 @@ pub enum ClientFrame {
     Hello(Hello),
     Command {
         id: CommandId,
-        command: Command,
+        command: Box<Command>,
     },
     /// Answered by [`ServerFrame::Detail`], then events for the node follow.
     Subscribe {

@@ -364,7 +364,7 @@ impl Server {
         terminal::recover(&inner)?;
         {
             let mut state = inner.state();
-            let changed = options::refresh(&inner, &state, None, None);
+            let changed = options::refresh(&inner, &state, None, None, None);
             state.commit(changed.into_iter().collect(), None, Vec::new())?;
         }
         inner.keep(mcp::serve(Arc::downgrade(&inner), mcp_listener));

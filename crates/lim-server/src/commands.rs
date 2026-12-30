@@ -253,6 +253,16 @@ fn archive_agents(state: &State, out: &mut Outcome, root: &NodeId) {
     }
 }
 
+pub(crate) fn archive(state: &State, out: &mut Outcome, node: NodeId) {
+    out.events.extend(schedule::stopped(state, &node));
+    archive_agents(state, out, &node);
+    stop_terminals(state, out, &node);
+    out.events.push(Event::NodeArchived {
+        node,
+        archived: true,
+    });
+}
+
 /// Ends the shells in a subtree that is being archived.
 fn stop_terminals(state: &State, out: &mut Outcome, root: &NodeId) {
     for id in subtree(&state.replica, root) {
@@ -307,6 +317,7 @@ fn run(
         }
         Command::RemoveNode { node: id } => {
             node(state, &id)?;
+            out.events.extend(schedule::stopped(state, &id));
             for gone in subtree(&state.replica, &id) {
                 if state
                     .replica
@@ -336,10 +347,10 @@ fn run(
         Command::SetArchived { node: id, archived } => {
             node(state, &id)?;
             if archived {
-                archive_agents(state, out, &id);
-                stop_terminals(state, out, &id);
+                archive(state, out, id);
+            } else {
+                out.events.push(Event::NodeArchived { node: id, archived });
             }
-            out.events.push(Event::NodeArchived { node: id, archived });
         }
         Command::EditNote {
             node: id,
@@ -430,6 +441,9 @@ fn run(
                 model: info.model.clone(),
                 mode: Some(mode.clone()),
             });
+            let used = Some((info.harness.id.as_str(), mode.as_str()));
+            out.events
+                .extend(options::refresh(inner, state, None, None, used));
             out.after
                 .push(After::Actor(node, agent::Msg::SetMode(mode)));
         }
@@ -534,6 +548,9 @@ fn run(
                 return Err(not_found("schedule"));
             }
             out.events.push(Event::ScheduleRemoved { schedule });
+        }
+        Command::RunSchedule { schedule } => {
+            schedule::run_now(inner, state, out, &schedule, by)?;
         }
     }
     Ok(())
@@ -644,10 +661,12 @@ pub(crate) fn add_node(
                 out.side.push(set_agent(&id, "auto_title", title.clone()));
             }
             start = true;
+            let info = harness.info();
+            let mode = spec.mode.as_deref().map(|m| (info.id.as_str(), m));
             out.events
-                .extend(options::refresh(inner, state, None, Some(&cwd)));
+                .extend(options::refresh(inner, state, None, Some(&cwd), mode));
             NodeKind::Agent(Box::new(AgentInfo {
-                harness: harness.info(),
+                harness: info,
                 cwd,
                 status: AgentStatus::Starting,
                 capabilities: harness.capabilities(),

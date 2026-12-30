@@ -342,13 +342,81 @@ fn a_schedule_needs_five_cron_fields() {
     s.enter("");
     s.enter("/tmp");
     s.enter("Triage the inbox");
-    let schedules = s.replica.schedules();
-    assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].cron, "30 8 * * 1-5");
-    // The list turns it off.
+    let last = |s: &Sim| s.replica.schedules().last().unwrap().clone();
+    assert_eq!(last(&s).cron, "30 8 * * 1-5");
+    // The window opens on it, and turns it off.
+    s.press("o");
+    assert!(!last(&s).enabled);
+    // A change asks for one thing, and keeps the rest.
+    s.press("e");
+    s.enter("name");
+    s.enter("Morning triage");
+    let changed = last(&s);
+    assert_eq!(changed.title, "Morning triage");
+    assert_eq!(changed.agent.prompt.as_deref(), Some("Triage the inbox"));
+    assert!(!changed.enabled);
+    // Without a prompt there would be nothing to do.
+    s.press("e");
+    s.enter("what");
+    s.enter("");
+    assert!(matches!(
+        s.view.overlay.as_ref().unwrap().kind,
+        Kind::Prompt(_)
+    ));
+}
+
+#[test]
+fn a_run_opens_its_agent_even_when_archived() {
+    let mut s = Sim::new();
+    let node = NodeId::new("a4");
+    let archive = Command::SetArchived {
+        node: node.clone(),
+        archived: true,
+    };
+    s.run(vec![send(archive)]);
     s.press("space s");
-    s.enter("triage");
-    assert!(!s.replica.schedules()[0].enabled);
+    // The newest run is chosen; the one before it was skipped.
+    s.press("h enter");
+    assert_eq!(s.toasts.last().unwrap(), "That run was skipped");
+    s.press("l enter");
+    assert!(s.view.schedules.is_none());
+    s.view.clamp(&s.replica);
+    assert_eq!(s.focused(), "a4");
+    // Its column goes when it is closed, and does not come back.
+    s.press("space s r");
+    assert!(matches!(s.sent.last(), Some(Command::RunSchedule { .. })));
+    s.press("j");
+    let picked = s.view.schedules.as_ref().unwrap();
+    assert_eq!(
+        picked.schedule(&s.replica).unwrap().title,
+        "Dependency check"
+    );
+    let effects = s.view.remove_schedule(&s.replica);
+    s.run(effects);
+    assert_eq!(s.replica.schedules().len(), 2);
+}
+
+#[test]
+fn the_mode_last_used_is_offered_first() {
+    let mut s = Sim::new();
+    s.view.start = crate::backend::Demo::start_options();
+    s.press("space c a");
+    s.enter("claude");
+    s.enter("/tmp");
+    let overlay = s.view.overlay.as_ref().unwrap();
+    assert!(matches!(overlay.kind, Kind::Mode(_)));
+    assert_eq!(overlay.selected().unwrap().value, "auto");
+    let effects = s.view.submit(&s.replica, &s.keymap);
+    s.run(effects);
+    s.enter("go");
+    let Some(Command::AddNode {
+        node: NewNode::Agent(agent),
+        ..
+    }) = s.sent.last()
+    else {
+        panic!("{:?}", s.sent.last());
+    };
+    assert_eq!(agent.mode.as_deref(), Some("auto"));
 }
 
 #[test]

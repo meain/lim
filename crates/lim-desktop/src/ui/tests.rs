@@ -639,7 +639,7 @@ fn every_view_renders(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_key_is_lost_between_starting_an_agent_and_typing_to_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
-    cx.simulate_keystrokes("space c a enter enter");
+    cx.simulate_keystrokes("space c a enter enter enter");
     cx.simulate_input("write");
     frame(cx);
     view.read_with(cx, |app, cx| {

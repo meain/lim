@@ -11,6 +11,7 @@ use lim_proto::*;
 
 pub mod diff;
 pub mod jobs;
+pub mod schedules;
 
 use crate::keys::{Act, Ctx, Keymap, Match};
 use crate::margin::Margin;
@@ -234,6 +235,9 @@ pub struct ViewState {
     pub states: HashMap<Col, ColState>,
     pub overlay: Option<Overlay>,
     pub jobs_menu: Option<jobs::JobsMenu>,
+    pub schedules: Option<schedules::Schedules>,
+    /// Archived runs that were opened, whose columns stay.
+    kept: HashSet<NodeId>,
     pub writing: Option<Writing>,
     /// The note being written in.
     pub editing: Option<NodeId>,
@@ -429,14 +433,17 @@ impl ViewState {
     /// Call after the replica changes, which can remove what is open or shorten
     /// the list under the cursor.
     pub fn clamp(&mut self, replica: &Replica) {
-        let shown = self.show_archived;
+        let (shown, kept) = (self.show_archived, self.kept.clone());
         self.keep_columns(|c| {
             let gone = match &c.view {
                 View::Job(job) => !replica.jobs(&c.node).iter().any(|j| j.id == *job),
                 _ => false,
             };
-            !gone && replica.node(&c.node).is_some() && (shown || !replica.is_archived(&c.node))
+            let hidden = !shown && !kept.contains(&c.node) && replica.is_archived(&c.node);
+            !gone && !hidden && replica.node(&c.node).is_some()
         });
+        self.kept
+            .retain(|id| self.cols.iter().any(|c| c.node == *id));
         if let Some(menu) = &self.jobs_menu
             && replica.jobs(&menu.node).is_empty()
         {
@@ -579,6 +586,9 @@ impl ViewState {
     pub fn press(&mut self, key: &str, replica: &Replica, keymap: &Keymap) -> Option<Vec<Effect>> {
         if self.jobs_menu.is_some() {
             return Some(self.press_jobs(key, replica));
+        }
+        if self.schedules.is_some() {
+            return Some(self.press_schedules(key, replica, keymap));
         }
         if key == "escape" && !self.pending.is_empty() {
             self.pending.clear();
@@ -737,39 +747,88 @@ impl ViewState {
             .hint("Enter takes the highlighted directory, or the path you type.")
     }
 
-    fn model_choices(&self, harness: &str) -> Vec<Item_> {
-        let found = self.start.harnesses.iter().find(|h| h.id == harness);
-        let models = found.map_or(&[][..], |h| &h.models);
-        if models.is_empty() {
-            return Vec::new();
+    fn harness(&self, id: &str) -> Option<&HarnessOption> {
+        self.start.harnesses.iter().find(|h| h.id == id)
+    }
+
+    /// `choices` under a way to leave it to the agent, with `now` highlighted.
+    fn choice_overlay(kind: Kind, what: &str, choices: &[Choice], now: Option<&str>) -> Overlay {
+        let items = std::iter::once(Item_::new("", format!("Default {what}")))
+            .chain(choices.iter().map(|c| Item_::new(&*c.id, &*c.label)))
+            .collect();
+        let at = choices.iter().position(|c| Some(&*c.id) == now);
+        let mut title = what.to_owned();
+        title[..1].make_ascii_uppercase();
+        let mut overlay = Overlay::new(kind, title).items(items);
+        overlay.sel = at.map_or(0, |i| i + 1);
+        overlay
+    }
+
+    fn model_overlay(&self, flow: AgentFlow) -> Overlay {
+        let (harness, now) = (self.harness(&flow.harness), flow.model.clone());
+        let models = harness.map_or(&[][..], |h| &h.models);
+        Self::choice_overlay(Kind::Model(flow), "model", models, now.as_deref())
+    }
+
+    /// Offers the mode last chosen for that agent first.
+    fn mode_overlay(&self, flow: AgentFlow) -> Overlay {
+        let harness = self.harness(&flow.harness);
+        let last = harness.and_then(|h| h.last_mode.clone());
+        let now = match flow.edit {
+            Some(_) => flow.mode.clone(),
+            None => last,
+        };
+        let modes = harness.map_or(&[][..], |h| &h.modes);
+        let hint = match flow.schedule {
+            Some(_) => "One that asks for permission can leave a run waiting until you are back.",
+            None => "",
+        };
+        Self::choice_overlay(Kind::Mode(flow), "mode", modes, now.as_deref()).hint(hint)
+    }
+
+    /// The step after the one `flow` just came from, skipping those with
+    /// nothing to choose from. A change to a schedule is over after one.
+    fn next_step(&mut self, flow: AgentFlow, asked: u8, replica: &Replica) -> Vec<Effect> {
+        if flow.edit.is_some() {
+            return self.finish_flow(flow, replica);
         }
-        std::iter::once(Item_::new("", "Default model"))
-            .chain(models.iter().map(|m| Item_::new(&*m.id, &*m.label)))
-            .collect()
+        let harness = self.harness(&flow.harness);
+        let some =
+            |f: fn(&HarnessOption) -> &Vec<Choice>| harness.is_some_and(|h| !f(h).is_empty());
+        let next = if asked < 1 && some(|h| &h.models) {
+            self.model_overlay(flow)
+        } else if asked < 2 && some(|h| &h.modes) {
+            self.mode_overlay(flow)
+        } else {
+            Self::prompt_overlay(flow)
+        };
+        self.open_overlay(next)
     }
 
     fn prompt_overlay(flow: AgentFlow) -> Overlay {
-        let title = if flow.schedule.is_some() {
-            "What should it do each time?"
+        let (title, hint) = if flow.schedule.is_some() {
+            (
+                "What should it do each time?",
+                "Enter saves it, Shift-Enter adds a line. It is told how the last run went.",
+            )
         } else {
-            "First message"
+            (
+                "First message",
+                "Enter starts it, Shift-Enter adds a line. It may be left empty.",
+            )
         };
+        let prompt = flow.prompt.clone();
         Overlay::new(Kind::Prompt(flow), title)
-            .hint("Enter starts it, Shift-Enter adds a line. It may be left empty.")
+            .query(prompt)
+            .hint(hint)
     }
 
-    fn schedules_overlay(replica: &Replica) -> Overlay {
-        let mut items = vec![Item_::new("", "New schedule...")];
-        let home = std::env::var("HOME").unwrap_or_default();
-        items.extend(replica.schedules().iter().map(|s| {
-            let state = if s.enabled { "on" } else { "off" };
-            Item_::new(s.id.as_str(), &*s.title)
-                .detail(format!("{}  {}", s.cron, short_path(&s.agent.cwd, &home)))
-                .keys(state)
-        }));
-        Overlay::new(Kind::Schedules, "Schedules")
-            .items(items)
-            .hint("Enter turns one on or off. Ctrl-D removes it.")
+    fn cron_overlay(flow: AgentFlow) -> Overlay {
+        let items = ["0 9 * * *", "0 9 * * 1-5", "0 * * * *", "0 9 * * 1"]
+            .map(|cron| Item_::new(cron, schedules::when(cron)).detail(cron));
+        Overlay::new(Kind::Cron(flow), "When")
+            .items(items.into())
+            .hint("Pick one, or type five cron fields.")
     }
 
     fn jump_items(replica: &Replica) -> Vec<Item_> {
@@ -1539,7 +1598,7 @@ impl ViewState {
                     None => Self::toast("Pick an agent to review"),
                 };
             }
-            Schedules => return self.open_overlay(Self::schedules_overlay(replica)),
+            Schedules => self.schedules = Some(Default::default()),
             MoveNode => {
                 let Some(id) = focused else { return none };
                 let mut inside = HashSet::from([id.clone()]);
@@ -2102,21 +2161,6 @@ impl ViewState {
         });
     }
 
-    /// Ctrl-D in a list: removes a schedule.
-    pub fn overlay_remove(&mut self) -> Vec<Effect> {
-        let Some(o) = &self.overlay else {
-            return Vec::new();
-        };
-        let id = o.selected().map(|c| c.value.clone()).unwrap_or_default();
-        if o.kind != Kind::Schedules || id.is_empty() {
-            return Vec::new();
-        }
-        self.overlay = None;
-        vec![send(Command::RemoveSchedule {
-            schedule: ScheduleId::new(id),
-        })]
-    }
-
     /// Enter in the overlay.
     pub fn submit(&mut self, replica: &Replica, keymap: &Keymap) -> Vec<Effect> {
         let Some(o) = self.overlay.take() else {
@@ -2132,7 +2176,7 @@ impl ViewState {
                 | Kind::QuickNote
                 | Kind::ScheduleTitle(_)
                 | Kind::Reply(..)
-        );
+        ) || matches!(&o.kind, Kind::Prompt(flow) if flow.schedule.is_some());
         let needs_value = !o.takes_text() && o.kind != Kind::Info;
         // A word that names none of the emoji.
         let no_emoji =
@@ -2212,11 +2256,21 @@ impl ViewState {
                 Effect::Toast("Saved under Quick notes".into()),
             ],
             Kind::Harness(mut flow) => {
-                flow.harness = value.unwrap_or_default();
-                let found = self.start.harnesses.iter().find(|h| h.id == flow.harness);
+                let harness = value.unwrap_or_default();
+                let found = self.harness(&harness);
                 if let Some(why) = found.and_then(|h| h.unavailable.as_ref()) {
                     return vec![Effect::Toast(format!("!{why}"))];
                 }
+                if flow.edit.is_some() {
+                    // The other one's models and modes mean nothing to it.
+                    if flow.harness != harness {
+                        flow.model = None;
+                        flow.mode = found.and_then(|h| h.last_mode.clone());
+                        flow.harness = harness;
+                    }
+                    return self.finish_flow(flow, replica);
+                }
+                flow.harness = harness;
                 self.open_overlay(self.dir_overlay(replica, flow))
             }
             Kind::Dir(mut flow) => {
@@ -2225,66 +2279,29 @@ impl ViewState {
                     Some(v) if !typed_path => v,
                     _ => text,
                 };
-                let models = self.model_choices(&flow.harness);
-                self.open_overlay(if models.is_empty() {
-                    Self::prompt_overlay(flow)
-                } else {
-                    Overlay::new(Kind::Model(flow), "Model").items(models)
-                })
+                self.next_step(flow, 0, replica)
             }
             Kind::Model(mut flow) => {
                 flow.model = value.filter(|v| !v.is_empty());
-                self.open_overlay(Self::prompt_overlay(flow))
+                self.next_step(flow, 1, replica)
             }
-            Kind::Prompt(flow) => {
-                let agent = StartAgent {
-                    harness: flow.harness,
-                    cwd: flow.cwd,
-                    prompt: (!text.is_empty()).then_some(text),
-                    model: flow.model,
-                    mode: None,
-                };
-                if let Some(p) = &flow.parent {
-                    self.closed.remove(p);
-                }
-                match flow.schedule {
-                    Some((title, cron)) => vec![
-                        send(Command::SaveSchedule {
-                            schedule: Schedule {
-                                id: ScheduleId::new(uuid::Uuid::new_v4().to_string()),
-                                parent: flow.parent,
-                                title,
-                                cron,
-                                agent,
-                                enabled: true,
-                                last_run: None,
-                                next_run: None,
-                            },
-                        }),
-                        Effect::Toast("Scheduled".into()),
-                    ],
-                    None => vec![create(Command::AddNode {
-                        parent: flow.parent,
-                        index: None,
-                        title: String::new(),
-                        node: NewNode::Agent(agent),
-                    })],
-                }
+            Kind::Mode(mut flow) => {
+                flow.mode = value.filter(|v| !v.is_empty());
+                self.next_step(flow, 2, replica)
+            }
+            Kind::Prompt(mut flow) => {
+                flow.prompt = text;
+                self.finish_flow(flow, replica)
             }
             Kind::ScheduleTitle(mut flow) => {
+                if flow.edit.is_some() {
+                    if let Some(s) = &mut flow.schedule {
+                        s.0 = text;
+                    }
+                    return self.finish_flow(flow, replica);
+                }
                 flow.schedule = Some((text, String::new()));
-                let items = [
-                    ("0 9 * * *", "Every day at 09:00"),
-                    ("0 9 * * 1-5", "Weekdays at 09:00"),
-                    ("0 * * * *", "Every hour"),
-                    ("0 9 * * 1", "Mondays at 09:00"),
-                ]
-                .map(|(v, l)| Item_::new(v, l).detail(v));
-                self.open_overlay(
-                    Overlay::new(Kind::Cron(flow), "When")
-                        .items(items.into())
-                        .hint("Pick one, or type five cron fields."),
-                )
+                self.open_overlay(Self::cron_overlay(flow))
             }
             Kind::Cron(mut flow) => {
                 let typed = text.split_whitespace().count() == 5;
@@ -2293,7 +2310,7 @@ impl ViewState {
                     _ if typed => text,
                     _ => {
                         return self.open_overlay(
-                            Overlay::new(Kind::Cron(flow), "When")
+                            Self::cron_overlay(flow)
                                 .query(text)
                                 .hint("A cron expression has five fields."),
                         );
@@ -2302,22 +2319,13 @@ impl ViewState {
                 if let Some(s) = &mut flow.schedule {
                     s.1 = cron;
                 }
+                if flow.edit.is_some() {
+                    return self.finish_flow(flow, replica);
+                }
                 let next = self.harness_overlay(flow);
                 self.open_overlay(next)
             }
-            Kind::Schedules => {
-                let id = value.unwrap_or_default();
-                if id.is_empty() {
-                    let act = Act::NewSchedule;
-                    return self.run(act, replica, keymap);
-                }
-                let found = replica.schedules().iter().find(|s| s.id.as_str() == id);
-                found.map_or_else(Vec::new, |s| {
-                    let mut schedule = s.clone();
-                    schedule.enabled = !schedule.enabled;
-                    vec![send(Command::SaveSchedule { schedule })]
-                })
-            }
+            Kind::Edit(flow) => self.edit_step(&value.unwrap_or_default(), flow, replica),
             Kind::SetModel(node) => vec![send(Command::SetModel {
                 node,
                 model: value.unwrap_or_default(),

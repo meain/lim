@@ -139,7 +139,7 @@ fn two_clients_race_for_a_permission() {
     // Sending the winner again does nothing more.
     a.send(ClientFrame::Command {
         id: first.clone(),
-        command: answer("allow"),
+        command: answer("allow").into(),
     });
     assert_eq!(a.outcome(&first), Ok(None));
 }
@@ -1589,4 +1589,204 @@ fn slash_commands_are_kept_by_directory_and_followed() {
         cwd: "/nowhere at all".into(),
     });
     assert_eq!(heard(&mut client), ("/nowhere at all".into(), vec![]));
+}
+
+fn schedule(w: &World, prompt: &str) -> Schedule {
+    Schedule {
+        id: "flaky".into(),
+        parent: None,
+        title: "Flaky tests".into(),
+        cron: "0 3 * * *".into(),
+        agent: StartAgent {
+            harness: "fake".into(),
+            cwd: w.work.to_string_lossy().into_owned(),
+            prompt: Some(prompt.into()),
+            model: None,
+            mode: None,
+        },
+        enabled: true,
+        last_run: None,
+        next_run: None,
+        runs: Vec::new(),
+    }
+}
+
+fn runs(server: &Server) -> Vec<ScheduleRun> {
+    server.replica().schedules()[0].runs.clone()
+}
+
+fn run_now(server: &Server) -> NodeId {
+    let schedule = "flaky".into();
+    run(server, Command::RunSchedule { schedule }).unwrap()
+}
+
+fn over(server: &Server, count: usize) -> Vec<ScheduleRun> {
+    until("the run to end", || {
+        let runs = runs(server);
+        (runs.len() == count && runs.iter().all(|r| r.ended_at.is_some())).then_some(runs)
+    })
+}
+
+/// Holds its turn open with a permission, so that a test can act for it.
+fn finish_run(server: &Server, harness: &Recording, node: &NodeId, outcome: &str, summary: &str) {
+    let ask = ask(server, node);
+    let spec = harness.specs.lock().unwrap().last().unwrap().clone();
+    let tools = mcp(&spec, None, Value::Null).unwrap().to_string();
+    assert!(tools.contains("finish_run"));
+    let args = json!({"outcome": outcome, "summary": summary});
+    mcp(&spec, Some("finish_run"), args).unwrap();
+    let runs = runs(server);
+    let run_of = |r: &&ScheduleRun| r.agent.as_ref() == Some(node);
+    assert!(runs.iter().find(run_of).unwrap().ended_at.is_none());
+    let answer = Answer::Option { id: "allow".into() };
+    run(
+        server,
+        Command::Answer {
+            ask: ask.id,
+            answer,
+        },
+    );
+}
+
+#[test]
+fn a_schedule_keeps_what_its_runs_found() {
+    let w = world();
+    let turn = || vec![permission()];
+    let (server, harness) = w.open(vec![turn(), turn(), turn()]);
+    let saved = schedule(&w, "look at CI");
+    run(
+        &server,
+        Command::SaveSchedule {
+            schedule: saved.clone(),
+        },
+    );
+
+    let first = run_now(&server);
+    assert_eq!(
+        fail(
+            &server,
+            Command::RunSchedule {
+                schedule: "flaky".into()
+            }
+        ),
+        ErrorCode::Conflict
+    );
+    // Due again while it is going.
+    let due = server.replica().schedules()[0].next_run.unwrap();
+    server.tick(due);
+    finish_run(&server, &harness, &first, "found", "sync_test failed twice");
+    let seen = over(&server, 2);
+    assert_eq!(seen[0].outcome, Some(RunOutcome::Found));
+    assert_eq!(seen[0].agent.as_ref(), Some(&first));
+    assert!(seen[0].by_hand);
+    assert_eq!(seen[1].outcome, Some(RunOutcome::Skipped));
+    assert!(!server.replica().node(&first).unwrap().archived);
+
+    // A client that saves what it had does not lose them.
+    run(&server, Command::SaveSchedule { schedule: saved });
+    assert_eq!(runs(&server), seen);
+
+    let second = run_now(&server);
+    let asked = &messages(&server, &second)[0].1;
+    assert!(asked.starts_with("The last finding was on "), "{asked}");
+    assert!(asked.contains("(found): sync_test failed twice"), "{asked}");
+    assert!(asked.ends_with("look at CI"), "{asked}");
+    finish_run(&server, &harness, &second, "same as before", "still two");
+    assert_eq!(over(&server, 3)[2].outcome, Some(RunOutcome::SameAsBefore));
+    until("it to be archived", || {
+        server.replica().node(&second)?.archived.then_some(())
+    });
+
+    // One that says nothing stays, and is no longer offered the tool.
+    let third = run_now(&server);
+    let ask = ask(&server, &third);
+    let answer = Answer::Option { id: "allow".into() };
+    run(
+        &server,
+        Command::Answer {
+            ask: ask.id,
+            answer,
+        },
+    );
+    assert_eq!(over(&server, 4)[3].outcome, Some(RunOutcome::Unknown));
+    assert!(!server.replica().node(&third).unwrap().archived);
+    let spec = harness.specs.lock().unwrap().last().unwrap().clone();
+    let args = json!({"outcome": "found", "summary": "late"});
+    assert!(mcp(&spec, Some("finish_run"), args).is_err());
+}
+
+#[test]
+fn a_quiet_run_with_a_message_waiting_is_not_archived() {
+    let w = world();
+    let (server, harness) = w.open(vec![vec![permission()], vec![say("sure")]]);
+    run(
+        &server,
+        Command::SaveSchedule {
+            schedule: schedule(&w, "look"),
+        },
+    );
+    let node = run_now(&server);
+    ask(&server, &node);
+    prompt(&server, &node, "and this?");
+    finish_run(&server, &harness, &node, "nothing", "all fine");
+    turns(&server, &node, 2);
+    assert_eq!(over(&server, 1)[0].outcome, Some(RunOutcome::Nothing));
+    assert!(!server.replica().node(&node).unwrap().archived);
+}
+
+#[test]
+fn a_run_that_cannot_start_or_is_cut_short_is_recorded() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![permission()], vec![permission()]]);
+    run(
+        &server,
+        Command::SaveSchedule {
+            schedule: schedule(&w, "look"),
+        },
+    );
+    std::fs::rename(&w.work, w.dir.path().join("moved")).unwrap();
+    let node = run_now(&server);
+    let seen = runs(&server);
+    assert_eq!(seen[0].outcome, Some(RunOutcome::Failed));
+    assert!(
+        seen[0]
+            .summary
+            .as_ref()
+            .unwrap()
+            .contains("not a directory")
+    );
+    assert_eq!(seen[0].agent.as_ref(), Some(&node));
+    let agent = server
+        .replica()
+        .node(&node)
+        .unwrap()
+        .agent()
+        .unwrap()
+        .clone();
+    assert!(matches!(agent.status, AgentStatus::Failed { .. }));
+    assert_eq!(agent.turns_ended, 1);
+    // It can still be turned off.
+    let mut off = schedule(&w, "look");
+    off.enabled = false;
+    run(&server, Command::SaveSchedule { schedule: off });
+
+    std::fs::rename(w.dir.path().join("moved"), &w.work).unwrap();
+    let node = run_now(&server);
+    ask(&server, &node);
+    run(
+        &server,
+        Command::SetArchived {
+            node,
+            archived: true,
+        },
+    );
+    assert_eq!(over(&server, 2)[1].outcome, Some(RunOutcome::Unknown));
+
+    let node = run_now(&server);
+    ask(&server, &node);
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    let last = over(&server, 3).remove(2);
+    assert_eq!(last.outcome, Some(RunOutcome::Failed));
+    assert!(last.summary.unwrap().contains("server stopped"));
 }

@@ -380,7 +380,7 @@ async fn handle(
                 let server = crate::Server {
                     inner: inner.clone(),
                 };
-                reply(match server.execute(id.clone(), command, Actor::User) {
+                reply(match server.execute(id.clone(), *command, Actor::User) {
                     Ok(created) => ServerFrame::Done {
                         command: id,
                         created,

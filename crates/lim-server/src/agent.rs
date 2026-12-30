@@ -11,7 +11,7 @@ use lim_harness::{HarnessEvent, McpServer, Session, SessionSpec, Sink, StopReaso
 use lim_proto::*;
 
 use crate::store::set_agent;
-use crate::{ActorHandle, Inner, Side, State, commands, git, mcp, new_id, now, options};
+use crate::{ActorHandle, Inner, Side, State, commands, git, mcp, new_id, now, options, schedule};
 
 pub(crate) enum Msg {
     /// Bring the session up, resuming the earlier one if there was one.
@@ -268,6 +268,15 @@ impl Actor_ {
             (self.ensure_session(), snapshot.join())
         });
         if !up {
+            let mut state = self.inner.state();
+            let info = state.replica.node(&self.node).and_then(Node::agent);
+            let error = match info.map(|a| &a.status) {
+                Some(AgentStatus::Failed { error }) => error.clone(),
+                _ => "It did not start.".into(),
+            };
+            let ended = schedule::ended(&state, &self.node, Some(error));
+            let events = ended.map(|(event, _)| event).into_iter().collect();
+            self.commit(&mut state, events, Vec::new());
             return;
         }
         // Again: starting the session may have changed it.
@@ -359,6 +368,7 @@ impl Actor_ {
                     &self.inner,
                     &state,
                     Some((&info.harness.id, &capabilities)),
+                    None,
                     None,
                 );
                 let mut events = vec![Event::AgentConfigured {
@@ -615,11 +625,18 @@ impl Actor_ {
                 node: self.node.clone(),
                 changes,
             }));
+            let run = schedule::ended(&state, &self.node, error.clone());
             events.push(self.status(match error {
                 Some(error) => AgentStatus::Failed { error },
                 None => AgentStatus::Idle,
             }));
+            let quiet = run.as_ref().is_some_and(|(_, outcome)| outcome.quiet());
+            events.extend(run.map(|(event, _)| event));
             self.commit(&mut state, events, std::mem::take(&mut side));
+            // Not when `finish_run` is called: archiving stops the agent.
+            if quiet && self.queue.is_empty() && !schedule::wanted(&state, &self.node) {
+                schedule::put_away(&self.inner, &mut state, &self.node);
+            }
         }
         if let Some(next) = self.queue.pop_front() {
             self.begin(next);
@@ -916,6 +933,7 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
         });
         state.commit(events, None, side)?;
     }
+    schedule::recover(inner)?;
     let mut state = inner.state();
     let stale = state.store.generating().map_err(crate::internal)?;
     let events = stale

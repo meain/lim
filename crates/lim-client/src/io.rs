@@ -145,10 +145,7 @@ impl State {
         Some(match request {
             Request::Command(id, command) => {
                 self.pending.push((id.clone(), (*command).clone()));
-                ClientFrame::Command {
-                    id,
-                    command: *command,
-                }
+                ClientFrame::Command { id, command }
             }
             Request::Subscribe(node) => {
                 self.subscribed.insert(node.clone());
@@ -288,7 +285,7 @@ async fn drive(
                         for (id, command) in &state.pending {
                             let frame = ClientFrame::Command {
                                 id: id.clone(),
-                                command: command.clone(),
+                                command: Box::new(command.clone()),
                             };
                             send(&mut socket, &frame).await?;
                         }

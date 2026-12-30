@@ -16,4 +16,53 @@ pub struct Schedule {
     pub enabled: bool,
     pub last_run: Option<Timestamp>,
     pub next_run: Option<Timestamp>,
+    /// The newest [`Schedule::RUNS`], oldest first. The server's: what a
+    /// client saves here is ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ScheduleRun>,
+}
+
+impl Schedule {
+    pub const RUNS: usize = 50;
+}
+
+/// One time a schedule was due, or was started by hand.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ScheduleRun {
+    /// `None` when it was skipped.
+    pub agent: Option<NodeId>,
+    pub at: Timestamp,
+    #[serde(default)]
+    pub by_hand: bool,
+    /// Reported by the agent before its turn ends; `None` until then.
+    #[serde(default)]
+    pub outcome: Option<RunOutcome>,
+    /// One line on what came of it, or the error.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// `None` while it is going.
+    #[serde(default)]
+    pub ended_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Found,
+    /// What an earlier run found is still so, and nothing else.
+    SameAsBefore,
+    Nothing,
+    Failed,
+    /// It was due while the one before was still going.
+    Skipped,
+    /// The agent ended without saying. Also one from a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+impl RunOutcome {
+    /// Whether there is nothing in it to read.
+    pub fn quiet(self) -> bool {
+        matches!(self, Self::Nothing | Self::SameAsBefore)
+    }
 }

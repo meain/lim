@@ -16,7 +16,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::commands::{self, After, Outcome};
 use crate::{
-    Inner, State, config, git, internal, new_id, now, private_dir, review, subtree, terminal,
+    Inner, State, config, git, internal, new_id, now, private_dir, review, schedule, subtree,
+    terminal,
 };
 
 /// What a token allows.
@@ -117,7 +118,7 @@ fn handle(
         Some(Grant::Agent { node }) => node.clone(),
     };
     match tool {
-        None => Ok(agent_tools()),
+        None => Ok(agent_tools(schedule::is_run(&state, &node))),
         Some(tool) => call(inner, &mut state, &node, tool, args),
     }
 }
@@ -131,10 +132,11 @@ fn schema(required: &[&str], properties: Value) -> Value {
         "additionalProperties": false})
 }
 
-fn agent_tools() -> Value {
+/// `run` is for an agent that a schedule started.
+fn agent_tools(run: bool) -> Value {
     let text = json!({"type": "string"});
     let node = json!({"type": "string", "description": "node id from read_tree"});
-    json!([
+    let mut tools = json!([
         tool_spec(
             "read_tree",
             "The whole Lim tree, with node ids. Yours is marked.",
@@ -240,7 +242,23 @@ fn agent_tools() -> Value {
             "Send a message to another agent.",
             schema(&["node", "text"], json!({"node": node, "text": text}))
         ),
-    ])
+    ]);
+    if run && let Some(tools) = tools.as_array_mut() {
+        tools.push(tool_spec(
+            "finish_run",
+            "Say what came of this scheduled run, once, when everything else is done. \
+            found: there is something new for the user to read. \
+            same as before: what the last run found is still so and nothing else is. \
+            nothing: there is nothing to report. \
+            The last two are put away without bothering the user.",
+            schema(
+                &["outcome", "summary"],
+                json!({"outcome": {"enum": ["found", "same as before", "nothing"]},
+                "summary": {"type": "string", "description": "one line for the list of runs"}}),
+            ),
+        ));
+    }
+    tools
 }
 
 #[derive(Deserialize)]
@@ -266,6 +284,8 @@ struct Args {
     cwd: Option<String>,
     text: Option<String>,
     comment: Option<CommentId>,
+    outcome: Option<String>,
+    summary: Option<String>,
 }
 
 fn need<T>(value: Option<T>, name: &str) -> Result<T, String> {
@@ -584,6 +604,13 @@ fn call(
                 },
             });
             "Replied"
+        }
+        "finish_run" => {
+            let outcome = need(args.outcome, "outcome")?;
+            let summary = need(args.summary, "summary")?;
+            out.events
+                .push(schedule::report(state, own, &outcome, &summary)?);
+            "Recorded. End your turn."
         }
         "message_agent" => {
             let node = need(args.node, "node")?;

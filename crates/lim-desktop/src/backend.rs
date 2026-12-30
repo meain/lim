@@ -169,13 +169,22 @@ impl Demo {
     }
 
     pub fn start_options() -> StartOptions {
-        let harnesses = [("claude-code", "Claude Code"), ("opencode", "OpenCode")]
-            .map(|(id, label)| HarnessOption {
+        let harnesses =
+            [("claude-code", "Claude Code"), ("opencode", "OpenCode")].map(|(id, label)| {
+                HarnessOption {
+                    id: id.into(),
+                    label: label.into(),
+                    ..HarnessOption::default()
+                }
+            });
+        let mut harnesses = Vec::from(harnesses);
+        harnesses[0].modes = [("default", "Ask first"), ("auto", "Auto")]
+            .map(|(id, label)| lim_proto::Choice {
                 id: id.into(),
                 label: label.into(),
-                ..HarnessOption::default()
             })
             .into();
+        harnesses[0].last_mode = Some("auto".into());
         StartOptions {
             harnesses,
             ..StartOptions::default()

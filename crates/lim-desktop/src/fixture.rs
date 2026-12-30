@@ -367,7 +367,26 @@ impl Fixture {
                     at: now(),
                 },
             }],
-            Command::SaveSchedule { schedule } => vec![Event::ScheduleSaved { schedule }],
+            Command::SaveSchedule { mut schedule } => {
+                let old = replica.schedules().iter().find(|s| s.id == schedule.id);
+                schedule.runs = old.map(|s| s.runs.clone()).unwrap_or_default();
+                vec![Event::ScheduleSaved { schedule }]
+            }
+            Command::RunSchedule { schedule: id } => {
+                let found = replica.schedules().iter().find(|s| s.id == id);
+                let ran = found.cloned().map(|mut schedule| {
+                    schedule.runs.push(ScheduleRun {
+                        agent: None,
+                        at: now(),
+                        by_hand: true,
+                        outcome: Some(RunOutcome::Nothing),
+                        summary: Some("The demo runs no agents.".into()),
+                        ended_at: Some(now()),
+                    });
+                    Event::ScheduleSaved { schedule }
+                });
+                ran.into_iter().collect()
+            }
             Command::RemoveSchedule { schedule } => vec![Event::ScheduleRemoved { schedule }],
             // The rest is the server's to do.
             _ => Vec::new(),
@@ -604,6 +623,7 @@ impl Fixture {
         }
         events.extend(asks(ago));
         events.extend(self.jobs(ago));
+        events.extend(schedules(ago));
         events
     }
 
@@ -880,6 +900,97 @@ fn agent(status: AgentStatus) -> AgentInfo {
         step: None,
         history: Vec::new(),
     }
+}
+
+/// One with a finding, one whose last run failed, and one that is off.
+fn schedules(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
+    const DAY: i64 = 24 * 60;
+    let run = |days: i64, outcome, summary: &str, agent: Option<&str>| ScheduleRun {
+        agent: agent.map(NodeId::new),
+        at: ago(days * DAY + 90),
+        by_hand: false,
+        outcome: Some(outcome),
+        summary: Some(summary.into()),
+        ended_at: Some(ago(days * DAY + 84)),
+    };
+    let schedule = |id: &str, title: &str, cron: &str, prompt: &str, runs| Schedule {
+        id: ScheduleId::new(id),
+        parent: None,
+        title: title.into(),
+        cron: cron.into(),
+        agent: StartAgent {
+            harness: "claude-code".into(),
+            cwd: "~/src/invites".into(),
+            prompt: Some(prompt.into()),
+            model: None,
+            mode: None,
+        },
+        enabled: true,
+        last_run: None,
+        next_run: Some(ago(-22 * 60)),
+        runs,
+    };
+    let quiet = "Read 214 runs. No new flaky tests.";
+    let race = "sync_test failed in 3 of 214 runs, always at the clock read.";
+    let mut watch: Vec<_> = (4..18)
+        .rev()
+        .map(|day| match day {
+            13 => run(day, RunOutcome::Found, "cache_test timed out twice.", None),
+            9 => run(
+                day,
+                RunOutcome::Failed,
+                "~/src/invites is not a directory",
+                None,
+            ),
+            _ => run(day, RunOutcome::Nothing, quiet, None),
+        })
+        .collect();
+    watch.push(run(3, RunOutcome::Found, race, Some("a3")));
+    watch.push(run(
+        2,
+        RunOutcome::SameAsBefore,
+        "sync_test, as before.",
+        None,
+    ));
+    watch.push(run(
+        1,
+        RunOutcome::Skipped,
+        "The run before it was still going.",
+        None,
+    ));
+    watch.push(run(0, RunOutcome::Unknown, "", Some("a4")));
+    let failed = vec![
+        run(
+            7,
+            RunOutcome::Found,
+            "Two updates with security fixes.",
+            None,
+        ),
+        run(0, RunOutcome::Failed, "Claude Code is not logged in.", None),
+    ];
+    let mut off = schedule(
+        "s3",
+        "Clean old branches",
+        "0 22 * * *",
+        "Delete merged branches.",
+        Vec::new(),
+    );
+    off.enabled = false;
+    off.next_run = None;
+    let look = "Look at yesterday's CI runs. Report tests that failed and then passed.";
+    [
+        schedule("s1", "Flaky test watch", "30 8 * * 1-5", look, watch),
+        schedule(
+            "s2",
+            "Dependency check",
+            "0 9 * * 1",
+            "Look for updates.",
+            failed,
+        ),
+        off,
+    ]
+    .map(|schedule| Event::ScheduleSaved { schedule })
+    .into()
 }
 
 fn asks(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {

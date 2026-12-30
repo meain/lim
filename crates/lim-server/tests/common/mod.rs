@@ -283,7 +283,7 @@ impl Client {
         let id = id();
         self.send(ClientFrame::Command {
             id: id.clone(),
-            command,
+            command: command.into(),
         });
         id
     }

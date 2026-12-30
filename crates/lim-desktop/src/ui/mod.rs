@@ -11,6 +11,7 @@ mod overlay;
 mod page;
 mod pane;
 mod review;
+mod schedules;
 mod sidebar;
 mod slash;
 mod terminal;
@@ -1123,8 +1124,6 @@ impl App {
             } else if name == "tab" {
                 self.view.overlay_to_top(replica!(self));
                 Vec::new()
-            } else if name == "d" && m.control {
-                self.view.overlay_remove()
             } else if name == "enter" && !typing {
                 self.view.submit(replica!(self), &self.keymap)
             } else {
@@ -1132,6 +1131,14 @@ impl App {
             };
             self.run(effects, window, cx);
             return true;
+        }
+        if self.view.schedules.is_some() {
+            if name == "d" && m.control {
+                let effects = self.view.remove_schedule(replica!(self));
+                self.run(effects, window, cx);
+                return true;
+            }
+            return false;
         }
         if self.view.editing.is_some() && self.editor.focus_handle(cx).is_focused(window) {
             return self.write_key(key, window, cx);
@@ -1756,7 +1763,9 @@ impl Render for App {
             }
         };
         let which_key = (!self.view.pending.is_empty() && self.which_key).then(|| self.which_key());
-        let overlay = self.overlay(window, cx);
+        let overlay = self
+            .overlay(window, cx)
+            .or_else(|| self.schedules_window(cx));
         div()
             .size_full()
             .relative()

@@ -133,6 +133,10 @@ pub enum Command {
     RemoveSchedule {
         schedule: ScheduleId,
     },
+    /// Runs it now, also when it is off.
+    RunSchedule {
+        schedule: ScheduleId,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

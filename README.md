@@ -97,6 +97,8 @@ make stop
 | `Space c a` / `n` / `e` | start an agent, new note, new terminal |
 | `Space k`, then `r` `g` `p` `t` `i` | mark the row red, green, purple, teal, pink |
 | `Space k e` / `x` | mark with an emoji, clear the mark |
+| `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
+| `Space s` / `Space c s` | schedules and their runs, new schedule |
 | `Space r`, then `1` `2` `3` | review: behaviour, changes, turns |
 
 In a review:
@@ -116,13 +118,28 @@ In a review:
 | `y` / `x` | accept / send back, choosing which comments go |
 
 Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review. Agents answer in a comment's thread with the `reply_comment` MCP tool; what they say in chat stays in the chat.
-| `Space q` / `d` / `t` / `l` | quick note, dashboard, light or dark, pair a phone |
 
 ## What the colours say
 
 Each top-level row has a colour, worn by everything under it and by the headers of its columns: the full colour on the column you are in, a tint on the rest. Mark the row (`Space k`) to choose it; others take turns.
 
 An agent's icon is its state: an amber dot needs you, a ring is working, a cross failed, a small dot is idle. Under a working agent's name is what it is doing. The bars beside it are its last hour, five minutes each: coloured for working, amber for waiting on you, red for failed.
+
+## Schedules
+
+A schedule starts an agent at set times (`Space c s`). `Space s` lists them, with what each run came to:
+
+| Keys | Action |
+|---|---|
+| `j` `k` / `h` `l` | another schedule / an older or newer run |
+| `Enter` | open the run's agent, also one that was archived |
+| `r` | run it now |
+| `e` / `o` / `n` | change it / turn it on or off / new one |
+| `Ctrl-D` | delete the schedule; its agents stay |
+
+The agent ends a run by saying whether it found something, found the same as before, or found nothing. The last two are archived without a mark. One that does not say stays in the tree, and so does one that failed; a red dot in the list means the last run failed. Each run is told what the last finding was. If a run is still going when the next is due, the next is skipped. The newest 50 are kept.
+
+Starting an agent or a schedule asks for the mode, with the one you last chose for that agent highlighted. For a schedule, choose one that does not stop to ask.
 
 ## Drafts
 

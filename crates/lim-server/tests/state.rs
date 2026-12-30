@@ -371,6 +371,7 @@ fn schedules_start_agents_when_due() {
         enabled: true,
         last_run: None,
         next_run: None,
+        runs: Vec::new(),
     };
     let bad = Command::SaveSchedule {
         schedule: schedule("every day"),
@@ -485,4 +486,32 @@ impl lim_harness::Session for Quiet {
     fn cancel(&mut self) -> Result<(), lim_harness::Error> {
         Ok(())
     }
+}
+
+#[test]
+fn the_mode_last_chosen_is_remembered_by_harness() {
+    let w = world();
+    let (server, _) = w.open(Vec::new());
+    add(
+        &server,
+        None,
+        "Agent",
+        NewNode::Agent(StartAgent {
+            harness: "fake".into(),
+            cwd: w.work.to_string_lossy().into_owned(),
+            prompt: None,
+            model: None,
+            mode: Some("auto".into()),
+        }),
+    );
+    let last = |server: &Server| {
+        let replica = server.replica();
+        replica.start_options().harnesses[0].last_mode.clone()
+    };
+    assert_eq!(last(&server).as_deref(), Some("auto"));
+    // One started without saying leaves it.
+    agent(&server, &w.work, None);
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    assert_eq!(last(&server).as_deref(), Some("auto"));
 }

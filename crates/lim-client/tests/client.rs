@@ -306,7 +306,7 @@ fn resends_commands_until_answered() {
     assert!(client.is_pending(&id));
     let sent = ClientFrame::Command {
         id: id.clone(),
-        command,
+        command: command.into(),
     };
 
     let (mut conn, _) = server.accept();

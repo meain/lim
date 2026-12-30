@@ -227,3 +227,62 @@ fn opencode_default_model_answers_or_says_why() {
     println!("messages: {:?}", messages(&server, &node));
     server.shutdown();
 }
+
+/// Whether a real model finds `finish_run` and is told of the last finding.
+fn scheduled(harness: AcpHarness, model: &str, mode: Option<&str>) {
+    let w = world();
+    let agent = StartAgent {
+        harness: harness.info().id,
+        cwd: w.work.to_string_lossy().into_owned(),
+        prompt: Some("Read status.txt and tell me what is broken.".into()),
+        model: Some(model.into()),
+        mode: mode.map(Into::into),
+    };
+    std::fs::write(w.work.join("status.txt"), "The nightly backup failed.\n").unwrap();
+    let server = Server::open(w.config(), vec![Arc::new(harness)]).unwrap();
+    let id = ScheduleId::new("watch");
+    let schedule = Schedule {
+        id: id.clone(),
+        parent: None,
+        title: "Watch".into(),
+        cron: "0 3 * * *".into(),
+        agent,
+        enabled: true,
+        last_run: None,
+        next_run: None,
+        runs: Vec::new(),
+    };
+    run(&server, Command::SaveSchedule { schedule });
+    for (i, wanted) in [RunOutcome::Found, RunOutcome::SameAsBefore]
+        .into_iter()
+        .enumerate()
+    {
+        let schedule = id.clone();
+        let node = run(&server, Command::RunSchedule { schedule }).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let done = loop {
+            let last = server.replica().schedules()[0].runs[i].clone();
+            if last.ended_at.is_some() {
+                break last;
+            }
+            let said = messages(&server, &node);
+            assert!(std::time::Instant::now() < deadline, "stuck: {said:?}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        println!("{:?}: {:?}", done.outcome, done.summary);
+        assert_eq!(done.outcome, Some(wanted), "{:?}", messages(&server, &node));
+    }
+    server.shutdown();
+}
+
+#[test]
+#[ignore = "spends tokens"]
+fn a_schedule_with_claude() {
+    scheduled(AcpHarness::claude(), "haiku", Some("bypassPermissions"));
+}
+
+#[test]
+#[ignore = "spends tokens"]
+fn a_schedule_with_opencode() {
+    scheduled(AcpHarness::opencode(), "google/gemini-3.5-flash-lite", None);
+}

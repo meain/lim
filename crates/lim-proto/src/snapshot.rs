@@ -50,6 +50,9 @@ pub struct HarnessOption {
     /// Empty until one of its sessions has been up.
     pub models: Vec<Choice>,
     pub modes: Vec<Choice>,
+    /// The mode last chosen for one of its agents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_mode: Option<String>,
 }
 
 /// The content of one node.

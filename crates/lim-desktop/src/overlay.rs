@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use lim_proto::{CommentId, NodeId};
+use lim_proto::{CommentId, NodeId, ScheduleId};
 
 /// What has been chosen so far about an agent to start.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -12,8 +12,12 @@ pub struct AgentFlow {
     pub harness: String,
     pub cwd: String,
     pub model: Option<String>,
+    pub mode: Option<String>,
+    pub prompt: String,
     /// Title and cron, when this is for a schedule.
     pub schedule: Option<(String, String)>,
+    /// The schedule being changed. Each step is then the last.
+    pub edit: Option<ScheduleId>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,10 +40,12 @@ pub enum Kind {
     Harness(AgentFlow),
     Dir(AgentFlow),
     Model(AgentFlow),
+    Mode(AgentFlow),
     Prompt(AgentFlow),
     ScheduleTitle(AgentFlow),
     Cron(AgentFlow),
-    Schedules,
+    /// What to change about a schedule.
+    Edit(AgentFlow),
     SetModel(NodeId),
     SetMode(NodeId),
     Reply(NodeId, CommentId),

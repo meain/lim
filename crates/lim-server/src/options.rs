@@ -9,12 +9,13 @@ const RECENT: usize = 10;
 
 /// The event that brings the options up to date, if they changed. `learned` is
 /// what a session of a harness just reported, `used` a directory an agent is
-/// being started in.
+/// being started in, `mode` the one just chosen for a harness.
 pub(crate) fn refresh(
     inner: &Inner,
     state: &State,
     learned: Option<(&str, &Capabilities)>,
     used: Option<&str>,
+    mode: Option<(&str, &str)>,
 ) -> Option<Event> {
     let old = state.replica.start_options();
     let harnesses = inner
@@ -35,12 +36,17 @@ pub(crate) fn refresh(
                     modes.clone_from(&capabilities.modes);
                 }
             }
+            let last_mode = match mode {
+                Some((id, mode)) if id == h.id => Some(mode.to_owned()),
+                _ => before.and_then(|b| b.last_mode.clone()),
+            };
             HarnessOption {
                 unavailable: inner.config.unavailable.get(&h.id).cloned(),
                 id: h.id,
                 label: h.label,
                 models,
                 modes,
+                last_mode,
             }
         })
         .collect();
