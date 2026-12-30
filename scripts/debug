@@ -83,7 +83,7 @@ start)
     alive && die "already running: scripts/debug stop"
     quit
     ! lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null || die "port $port is taken"
-    nix develop -c cargo build -p lim-server -p lim-desktop --features lim-desktop/driver
+    cargo build -p lim-server -p lim-desktop --features lim-desktop/driver
     rm -rf "$dir/data"
     mkdir -p "$dir/shots"
     printf 'menu_bar = false\nnotifications = false\n' >"$dir/lim.toml"

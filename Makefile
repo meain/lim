@@ -1,11 +1,10 @@
-NIX := nix develop -c
 DATA := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/lim
 LOG := $(DATA)/app.log
 
 .PHONY: build run stop restart test lint
 
 build:
-	$(NIX) cargo build --release -p lim-server -p lim-desktop
+	cargo build --release -p lim-server -p lim-desktop
 
 run:
 	./run.sh
@@ -24,8 +23,8 @@ restart: build stop
 	set -m; nohup ./run.sh >"$(LOG)" 2>&1 </dev/null &
 
 test:
-	$(NIX) cargo test --workspace
+	cargo test --workspace
 
 lint:
-	$(NIX) cargo fmt --all --check
-	$(NIX) cargo clippy --workspace --all-targets -- -D warnings
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings

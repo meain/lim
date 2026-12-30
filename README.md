@@ -4,6 +4,8 @@ An agent development environment: a server that owns your tree and runs coding a
 
 ## Run
 
+The commands here expect the flake's dev shell (`direnv allow`, or `nix develop`).
+
 ```sh
 ./run.sh            # your real agents (Claude Code, OpenCode)
 ./run.sh --fake     # a scripted agent and demo tree, no model calls
@@ -127,8 +129,8 @@ Enter the printed URL and token in the app. The connection is plain `ws`, so use
 ## Development
 
 ```sh
-nix develop -c cargo test --workspace
-nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+make test
+make lint
 ```
 
 Tests against real agents are ignored by default because they use your model accounts. See `docs/ARCHITECTURE.md` for how the pieces fit.
