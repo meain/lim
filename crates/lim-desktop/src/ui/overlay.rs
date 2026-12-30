@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use super::{App, hint, kbd, replica};
 use crate::overlay::Kind;
-use crate::view_state::Effect;
+use crate::view_state::{Effect, own_shell};
 
 impl App {
     /// Puts the field in step with a new overlay and gives it the keyboard.
@@ -24,10 +24,15 @@ impl App {
             }),
             _ => {
                 let placeholder = if o.takes_text() { "" } else { "Type to filter" };
+                // The offered shell is replaced by whatever is typed.
+                let select = matches!(o.kind, Kind::Terminal { .. }) && query == own_shell();
                 self.line.update(cx, |i, cx| {
                     i.set_placeholder(placeholder, window, cx);
                     i.set_value(query, window, cx);
-                    i.focus(window, cx)
+                    i.focus(window, cx);
+                    if select {
+                        i.select_all(window, cx);
+                    }
                 });
             }
         }

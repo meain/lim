@@ -514,7 +514,8 @@ impl ViewState {
             Self::title_of(replica, parent.as_ref())
         );
         Overlay::new(Kind::Terminal { parent }, title)
-            .hint("Enter starts a shell, or the command you type. Tab puts it at the top level.")
+            .query(own_shell())
+            .hint("Enter starts it, or type a command instead. Tab puts it at the top level.")
     }
 
     fn harness_overlay(&self, flow: AgentFlow) -> Overlay {
@@ -2026,7 +2027,9 @@ impl ViewState {
                     title: String::new(),
                     node: NewNode::Terminal {
                         cwd: String::new(),
-                        command: Some(text).filter(|t| !t.is_empty()),
+                        // Left as offered, the server starts its own shell
+                        // as a login shell.
+                        command: Some(text).filter(|t| !t.is_empty() && *t != own_shell()),
                     },
                 })]
             }
@@ -2206,6 +2209,11 @@ impl ViewState {
             Kind::Info => Vec::new(),
         }
     }
+}
+
+/// The shell offered for a new terminal.
+pub fn own_shell() -> String {
+    std::env::var("SHELL").unwrap_or_default()
 }
 
 /// A directory for a narrow list: the home as `~`, the middle left out when

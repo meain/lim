@@ -629,6 +629,32 @@ fn open_terminal(cx: &mut TestAppContext) -> (Entity<App>, &mut VisualTestContex
     (view, cx)
 }
 
+/// The command of the terminal in the only column.
+fn command(view: &Entity<App>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |app, _| {
+        let node = app.backend.replica().unwrap().node(&app.view.cols[0].node);
+        match &node.unwrap().kind {
+            NodeKind::Terminal(info) => info.command.clone(),
+            _ => unreachable!("a terminal was opened"),
+        }
+    })
+}
+
+#[gpui_kit::test]
+fn the_offered_shell_starts_as_it_is(cx: &mut TestAppContext) {
+    let (view, cx) = open_terminal(cx);
+    assert_eq!(command(&view, cx), None);
+}
+
+#[gpui_kit::test]
+fn typing_replaces_the_offered_shell(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "space h space c e");
+    cx.simulate_input("htop");
+    keys(cx, "enter");
+    assert_eq!(command(&view, cx).as_deref(), Some("htop"));
+}
+
 #[gpui_kit::test]
 fn a_new_terminal_takes_every_key_until_left(cx: &mut TestAppContext) {
     let (view, cx) = open_terminal(cx);

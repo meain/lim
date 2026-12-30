@@ -65,7 +65,7 @@ Comments stay with the review until you send it back or accept; asking now sends
 
 ## Terminals
 
-A terminal is a row in the tree and a column of its own. It opens a shell, or runs the command you give it, in the folder of the agent above it, else the default one.
+A terminal is a row in the tree and a column of its own. It opens a shell, or runs the command you give it, in the folder of the agent above it, else the default one. On the desktop your shell is filled in and selected: Enter starts it, typing replaces it.
 
 | Keys | Action |
 |---|---|
