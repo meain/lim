@@ -1,5 +1,7 @@
 //! The reducer the server and every client share. No IO, no clock, no randomness.
 
+pub mod draft;
+pub mod merge;
 pub mod units;
 
 use std::collections::{BTreeMap, HashMap};

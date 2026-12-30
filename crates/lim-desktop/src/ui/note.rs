@@ -1,17 +1,17 @@
-//! A note: rendered markdown with margin comments, or its source in the
-//! editor. Files and artifacts are shown here too, read only.
+//! A note: rendered markdown with margin comments, and a field in the place of
+//! the unit being written in (see `writing.rs`). Files and artifacts are shown here too, read only.
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_core::units::{self, Kind, Task, Unit};
+use lim_core::units::{Kind, Task, Unit};
 use lim_proto::{Actor, NodeId, NodeKind};
 
 use super::menu::Target;
-use super::{App, hint, replica};
+use super::{App, replica};
 use crate::margin::{Margin, unit_of};
 use crate::mermaid;
 use crate::view_state::{Col, Writing};
@@ -52,26 +52,6 @@ impl App {
     pub(super) fn note(&mut self, col: &Col, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let id = col.node.clone();
-        if self.view.editing.as_ref().is_some_and(|(n, _)| *n == id) {
-            return div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .px(px(16.))
-                .pt(px(8.))
-                .pb(px(8.))
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .font_family(self.mono())
-                        .child(Textarea::new(&self.editor).h_full()),
-                )
-                .child(hint("Esc", "saves and closes the editor", p))
-                .into_any_element();
-        }
         let scroll = self.scroll_handle(col);
         let replica = replica!(self);
         let node = replica.node(&id);
@@ -107,7 +87,22 @@ impl App {
                 .children(lines)
                 .into_any_element();
         }
-        let margin = Margin::new(replica, &id);
+        // A draft is ahead of what is saved.
+        let page = self.notes.all.get(&id);
+        let (margin, field_at) = match page {
+            Some(page) => {
+                let (units, at) = page.draft.units();
+                let comments = replica.content(&id).map_or(&[][..], |c| c.comments());
+                let pinned = at.map(|at| (at, page.pinned.as_slice()));
+                (
+                    Some(Margin::of(page.draft.text(), units, comments, pinned)),
+                    at,
+                )
+            }
+            None => (Margin::new(replica, &id), None),
+        };
+        let markdown = margin.as_ref().map_or("", |m| m.markdown);
+        let clashes = page.map_or(&[][..], |p| p.draft.clashes());
         // A note that does not start with a title shows the node's.
         let titled = margin
             .as_ref()
@@ -138,7 +133,25 @@ impl App {
             let here: Vec<_> = here.map(|c| self.thread(c)).collect();
             let body = div()
                 .ml(px(18. * unit.depth as f32))
-                .child(self.unit(&id, j, unit, &markdown[unit.range.clone()], cx))
+                .when(matches!(unit.kind, Kind::Heading(2..)), |d| d.pt(px(12.)))
+                .map(|d| {
+                    let source = &markdown[unit.range.clone()];
+                    if field_at != Some(j) {
+                        return d.child(self.unit(&id, j, unit, source, cx));
+                    }
+                    let drawing = source
+                        .trim_start_matches(['`', '~', ' '])
+                        .starts_with("mermaid");
+                    d.child(self.unit_field(unit.kind, cx))
+                        .when(unit.kind == Kind::Fence && drawing, |d| {
+                            d.child(self.unit(&id, j, unit, source, cx))
+                        })
+                })
+                .children(clashes.iter().enumerate().filter_map(|(n, clash)| {
+                    let last = next.is_none_or(|n| clash.mine.start < n.range.start);
+                    let first = j == 0 || clash.mine.start >= unit.range.start;
+                    (last && first).then(|| self.clash(&id, n, &clash.theirs, cx))
+                }))
                 .when(writing == Some(Some(j)), field);
             let side = rail.then(|| {
                 div().flex_none().w(px(180.)).when(!here.is_empty(), |d| {
@@ -203,13 +216,66 @@ impl App {
             .children(rows)
             .when(writing == Some(None), |d| d.child(field(div().flex_none())))
             .when(empty, |d| {
-                d.child(div().text_color(p.ink3).child(if loaded {
-                    "Nothing written yet."
+                let words = div().id("empty").text_color(p.ink3);
+                d.child(if loaded {
+                    let node = id.clone();
+                    words
+                        .cursor_text()
+                        .child("Nothing written yet.")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.write(&node, 0, None, window, cx);
+                        }))
                 } else {
-                    "Loading..."
-                }))
+                    words.child("Loading...")
+                })
             })
             .into_any_element()
+    }
+
+    /// What someone else wrote in the lines above, which were changed here too.
+    fn clash(&self, node: &NodeId, n: usize, theirs: &str, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let button = |name: &'static str, theirs: bool, cx: &mut Context<Self>| {
+            let node = node.clone();
+            div()
+                .id((name, n))
+                .cursor_pointer()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.here)
+                .child(name)
+                .test_support()
+                .debug_selector(move || format!("{}-{n}", name.replace(' ', "-").to_lowercase()))
+                // The field keeps the keyboard.
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.settle_clash(&node, n, theirs, window, cx);
+                }))
+        };
+        let gone = theirs.trim().is_empty();
+        div()
+            .my(px(4.))
+            .pl(px(8.))
+            .border_l_2()
+            .border_color(p.needdot)
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(p.ink2)
+            .child(if gone {
+                "Someone else deleted this meanwhile.".to_string()
+            } else {
+                format!("Meanwhile changed to: {theirs}")
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(button("Use theirs", true, cx))
+                    .child(button("Keep mine", false, cx)),
+            )
     }
 
     /// A place the cursor can be, with what is drawn there.
@@ -222,7 +288,8 @@ impl App {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = self.palette;
-        let (col, asked) = (col.clone(), col.clone());
+        let writing = self.view.editing.as_ref() == Some(&col.node);
+        let (col, asked, clicked) = (col.clone(), col.clone(), col.clone());
         div()
             .id(("para", j))
             .flex_1()
@@ -233,7 +300,7 @@ impl App {
             .rounded(px(4.))
             .border_l_2()
             .border_color(if cur { p.here } else { transparent_black() })
-            .when(cur, |d| d.bg(p.sel))
+            .when(cur && !writing, |d| d.bg(p.sel))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -243,6 +310,22 @@ impl App {
             )
             .test_support()
             .debug_selector(move || format!("para-{j}"))
+            // Links and checkboxes keep their clicks to themselves, and a drag
+            // selects.
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let ClickEvent::Mouse(mouse) = event else {
+                    return;
+                };
+                let moved = mouse.up.position - mouse.down.position;
+                let still = moved.x.abs() < px(3.) && moved.y.abs() < px(3.);
+                let written = this.view.editing.as_ref() == Some(&clicked.node)
+                    && this.view.state(&clicked).cursor == j
+                    && this.typing(window, cx);
+                let units = this.unit_count(&clicked.node);
+                if still && !written && j < units {
+                    this.write(&clicked.node, j, Some(mouse.up.position), window, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -283,12 +366,19 @@ impl App {
             Kind::Heading(level) => {
                 let text = source.trim_start().trim_start_matches('#').trim();
                 self.heading(level)
-                    .when(level > 1, |d| d.mt(px(12.)))
                     .child(view(text.to_string()))
                     .into_any_element()
             }
             _ => {
                 let (mut text, cut) = outdent(source);
+                // Offsets in what is drawn, less those in the source.
+                let mut longer = 0;
+                if let Some(number) = unit.number {
+                    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+                    let number = number.to_string();
+                    longer = number.len() as isize - digits as isize;
+                    text.replace_range(..digits, &number);
+                }
                 if unit.kind == Kind::Code {
                     text = text.lines().map(|l| format!("    {l}\n")).collect();
                 }
@@ -297,7 +387,8 @@ impl App {
                 view(text)
                     .on_task_toggle(move |event, window, cx| {
                         let task = Task {
-                            at: start + cut + event.marker_range().start + 1,
+                            at: (start + cut + event.marker_range().start + 1)
+                                .saturating_add_signed(-longer),
                             done: !event.checked(),
                         };
                         let _ = this.update(cx, |app, cx| app.tick(&node, task, window, cx));
@@ -307,17 +398,11 @@ impl App {
         }
     }
 
-    fn tick(&mut self, node: &NodeId, task: Task, window: &mut Window, cx: &mut Context<Self>) {
-        // The note may have changed since it was drawn.
-        let drawn = replica!(self).note(node).is_some_and(|n| {
-            let mut units = units::units(&n.markdown).into_iter();
-            units.any(|u| {
-                u.task == Some(task) || u.kind == Kind::Quote && u.range.contains(&task.at)
-            })
-        });
-        if drawn {
-            let effects = crate::view_state::ViewState::tick(replica!(self), node, task);
-            self.run(effects, window, cx);
+    /// How many units a note has, as it is shown.
+    fn unit_count(&self, node: &NodeId) -> usize {
+        match self.notes.all.get(node) {
+            Some(page) => page.draft.units().0.len(),
+            None => Margin::new(replica!(self), node).map_or(0, |m| m.units.len()),
         }
     }
 }

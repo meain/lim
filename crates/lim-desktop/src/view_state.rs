@@ -160,7 +160,10 @@ pub enum Effect {
     FocusComment,
     /// The overlay changed kind: reset its field to its query.
     Overlay,
-    StartEdit(String),
+    /// Write in a unit of a note.
+    Write(NodeId, usize),
+    /// Turn a checkbox of a note over.
+    Tick(NodeId, units::Task),
     ToggleTheme,
     CycleFont,
     Pair,
@@ -230,8 +233,8 @@ pub struct ViewState {
     pub overlay: Option<Overlay>,
     pub jobs_menu: Option<jobs::JobsMenu>,
     pub writing: Option<Writing>,
-    /// The note whose markdown is being edited, and the revision it started from.
-    pub editing: Option<(NodeId, u64)>,
+    /// The note being written in.
+    pub editing: Option<NodeId>,
     pub wide: Option<Col>,
     pub details: bool,
     /// Archived rows are in the tree, greyed, where they were.
@@ -554,7 +557,6 @@ impl ViewState {
             self.visit(col.node);
             self.act = self.cols.len().checked_sub(1).map(|last| i.min(last));
             self.opened = true;
-            self.editing = None;
             self.writing = None;
         }
     }
@@ -1370,6 +1372,10 @@ impl ViewState {
                 }
                 (Ctx::Dashboard, _, Some(id)) => self.show(id),
                 (Ctx::Chat, ..) => return vec![Effect::FocusInput],
+                (Ctx::Note, Some(col), _) if replica.note(&col.node).is_some() => {
+                    let cursor = self.state(&col).cursor;
+                    return vec![Effect::Write(col.node, cursor)];
+                }
                 (Ctx::Review, Some(col), _) => {
                     let st = self.state_mut(&col);
                     if st.tab == 1 && !st.open.remove(&st.cursor) {
@@ -1761,11 +1767,11 @@ impl ViewState {
                 ) {
                     return Self::toast("Files are read only here");
                 }
-                let Some(note) = replica.note(&col.node) else {
+                if replica.note(&col.node).is_none() {
                     return Self::toast("Still loading");
-                };
-                self.editing = Some((col.node, note.revision));
-                return vec![Effect::StartEdit(note.markdown.clone())];
+                }
+                let cursor = self.state(&col).cursor;
+                return vec![Effect::Write(col.node, cursor)];
             }
             Tick => {
                 let Some(col) = col else { return none };
@@ -1773,7 +1779,7 @@ impl ViewState {
                 let cursor = self.state(&col).cursor;
                 let task = margin.and_then(|m| m.units.get(cursor)?.task);
                 return match task {
-                    Some(task) => Self::tick(replica, &col.node, task),
+                    Some(task) => vec![Effect::Tick(col.node, task)],
                     None => Self::toast("No checkbox here"),
                 };
             }
@@ -2072,33 +2078,6 @@ impl ViewState {
                 node,
                 text: text.into(),
             },
-        })]
-    }
-
-    /// Turns the checkbox `task` of a note over.
-    pub fn tick(replica: &Replica, node: &NodeId, task: units::Task) -> Vec<Effect> {
-        let Some(note) = replica.note(node) else {
-            return Vec::new();
-        };
-        vec![send(Command::EditNote {
-            node: node.clone(),
-            base_revision: note.revision,
-            markdown: units::tick(&note.markdown, task),
-        })]
-    }
-
-    /// The editor was left with `text` in it.
-    pub fn save_edit(&mut self, text: &str, replica: &Replica) -> Vec<Effect> {
-        let Some((node, base_revision)) = self.editing.take() else {
-            return Vec::new();
-        };
-        if replica.note(&node).is_some_and(|n| n.markdown == text) {
-            return Vec::new();
-        }
-        vec![send(Command::EditNote {
-            node,
-            base_revision,
-            markdown: text.into(),
         })]
     }
 

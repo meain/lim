@@ -237,7 +237,7 @@ impl App {
                         ]);
                     }
                     (ColumnKind::Note, _) => {
-                        content.push(entry(Act::EditNote, "Edit markdown", IconName::SquarePen));
+                        content.push(entry(Act::EditNote, "Write here", IconName::SquarePen));
                     }
                     (ColumnKind::Terminal, _) => content = own(&col.node),
                     (ColumnKind::Page, _) => content.extend([
@@ -285,7 +285,7 @@ impl App {
                     vec![copy],
                     vec![
                         entry(Act::Comment, "Comment", IconName::MessageSquare),
-                        entry(Act::EditNote, "Edit markdown", IconName::SquarePen),
+                        entry(Act::EditNote, "Write here", IconName::SquarePen),
                     ],
                     thread,
                 ]

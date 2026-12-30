@@ -13,6 +13,7 @@ mod review;
 mod sidebar;
 mod terminal;
 mod widget;
+mod writing;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -32,7 +33,9 @@ use gpui_kit::App as Cx;
 
 use lim_client::{Client, Update};
 use lim_core::Replica;
-use lim_proto::{Answer, Command, CommandId, ItemId, NewNode, NodeId, NodeKind, Timestamp};
+use lim_proto::{
+    Answer, Command, CommandId, ErrorCode, ItemId, NewNode, NodeId, NodeKind, Timestamp,
+};
 
 use crate::backend::{Backend, Demo, Target};
 use crate::config::Config;
@@ -87,8 +90,8 @@ pub struct App {
     restore: bool,
     /// Settles the strip on a column edge once it stops moving.
     snapping: Task<()>,
-    /// Note edits on their way, to give back the text if one fails.
-    edits: HashMap<CommandId, (NodeId, String)>,
+    /// The notes being written in or not saved yet.
+    notes: writing::Pages,
     watch: Watch,
     tray: Option<lim_tray::Tray>,
     tray_status: lim_tray::Status,
@@ -173,7 +176,7 @@ impl App {
                 .auto_grow(3, 12)
                 .submit_on_enter(true)
         });
-        let editor = cx.new(|cx| TextareaState::new(window, cx).rows(20));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10_000));
         let mut subscriptions = vec![
             cx.subscribe_in(&comment, window, |this, input, event, window, cx| {
                 if let InputEvent::PressEnter { secondary, .. } = event {
@@ -185,6 +188,10 @@ impl App {
                 let value = input.read(cx).value();
                 this.overlay_input(event, &value, window, cx);
             }),
+            cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
+                this.editor_event(event, window, cx);
+            }),
+            cx.on_app_quit(|this, cx| this.save_all(cx)),
             cx.subscribe_in(&area, window, |this, input, event, window, cx| {
                 let value = input.read(cx).value();
                 this.overlay_input(event, &value, window, cx);
@@ -239,7 +246,7 @@ impl App {
             saved: Saved::default(),
             restore: true,
             snapping: Task::ready(()),
-            edits: HashMap::new(),
+            notes: writing::Pages::default(),
             watch: Watch::default(),
             tray: None,
             tray_status: Default::default(),
@@ -391,6 +398,7 @@ impl App {
     /// Drops the connection and everything loaded over it, then connects again.
     fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.subscribed.clear();
+        self.drop_saves();
         self.ready = false;
         self.watch.reset();
         self.start(window, cx);
@@ -530,7 +538,9 @@ impl App {
                 Update::Paged { node, added } => self.paged(&node, added),
                 Update::Scrollback { node } => self.terminal_scrollback(&node),
                 Update::Done { command, created } => {
-                    self.edits.remove(&command);
+                    if self.save_done(&command, true, window, cx) {
+                        continue;
+                    }
                     if self.open_on_done.remove(&command)
                         && let Some(id) = created
                     {
@@ -546,12 +556,11 @@ impl App {
                 }
                 Update::Failed { command, error } => {
                     self.open_on_done.remove(&command);
-                    if let Some((node, text)) = self.edits.remove(&command) {
-                        // Nothing typed is lost: the editor comes back with it.
-                        let revision = replica!(self).note(&node).map_or(0, |n| n.revision);
-                        self.view.show(node.clone());
-                        self.view.editing = Some((node, revision));
-                        effects.push(Effect::StartEdit(text));
+                    // One that met another change is merged and sent again.
+                    if self.save_done(&command, false, window, cx)
+                        && error.code == ErrorCode::Conflict
+                    {
+                        continue;
                     }
                     effects.push(Effect::Toast(format!("!{}", error.message)));
                 }
@@ -581,6 +590,7 @@ impl App {
             self.view.notice(replica!(self));
             self.tell(window, cx);
         }
+        self.tend_notes(window, cx);
         self.run(effects, window, cx);
         if self.view.opened {
             self.reveal(before);
@@ -633,10 +643,6 @@ impl App {
             self.show_toast("Not connected: nothing was sent", true, cx);
             return;
         }
-        let edit = match &command {
-            Command::EditNote { node, markdown, .. } => Some((node.clone(), markdown.clone())),
-            _ => None,
-        };
         // What is typed into next: a new agent without a message, or a shell.
         let silent = match &command {
             Command::AddNode {
@@ -661,9 +667,6 @@ impl App {
         }
         if silent {
             self.message_next.insert(id.clone());
-        }
-        if let Some(edit) = edit {
-            self.edits.insert(id, edit);
         }
         if let Some(node) = prompted
             && let Some(t) = self.lists.get(&Col {
@@ -796,6 +799,8 @@ impl App {
         if added.is_empty() && gone.is_empty() {
             return;
         }
+        // While the content of the closed ones is still here.
+        self.tend_notes(window, cx);
         for node in &added {
             self.backend.subscribe(node);
         }
@@ -846,10 +851,8 @@ impl App {
                     });
                 }
                 Effect::Overlay => self.show_overlay(window, cx),
-                Effect::StartEdit(text) => self.editor.update(cx, |i, cx| {
-                    i.set_value(text, window, cx);
-                    i.focus(window, cx)
-                }),
+                Effect::Write(node, unit) => self.write(&node, unit, None, window, cx),
+                Effect::Tick(node, task) => self.tick(&node, task, window, cx),
                 Effect::ToggleTheme => {
                     self.dark = !self.dark;
                     self.palette = Palette::new(self.dark);
@@ -1100,11 +1103,16 @@ impl App {
             return true;
         }
         if self.view.editing.is_some() && self.editor.focus_handle(cx).is_focused(window) {
-            if name == "escape" || (name == "s" && (m.platform || m.control)) {
-                self.save_edit(window, cx);
-                return true;
-            }
-            return false;
+            return self.write_key(key, window, cx);
+        }
+        if name == "z"
+            && !typing
+            && (m.platform || m.control)
+            && let Some(col) = self.view.active().cloned()
+            && self.notes.all.contains_key(&col.node)
+        {
+            self.replay(&col.node, !m.shift, window, cx);
+            return true;
         }
         if name == "escape" && typing {
             self.view.writing = None;
@@ -1130,13 +1138,6 @@ impl App {
             .iter()
             .find(|i| i.focus_handle(cx).is_focused(window))
             .is_some_and(|i| i.update(cx, |i, cx| i.marked_text_range(window, cx).is_some()))
-    }
-
-    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.editor.read(cx).value();
-        let effects = self.view.save_edit(&text, replica!(self));
-        window.focus(&self.focus, cx);
-        self.run(effects, window, cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

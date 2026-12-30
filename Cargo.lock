@@ -4819,6 +4819,7 @@ version = "0.1.0"
 dependencies = [
  "lim-proto",
  "serde_json",
+ "similar",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ struct Sim {
     keymap: Keymap,
     sent: Vec<Command>,
     toasts: Vec<String>,
+    ticked: usize,
 }
 
 impl Sim {
@@ -36,6 +37,7 @@ impl Sim {
             keymap: Keymap::default(),
             sent: Vec::new(),
             toasts: Vec::new(),
+            ticked: 0,
         }
     }
 
@@ -43,6 +45,18 @@ impl Sim {
         for effect in effects {
             match effect {
                 Effect::Toast(t) => self.toasts.push(t),
+                Effect::Tick(node, task) => {
+                    self.ticked += 1;
+                    let note = self.replica.note(&node).unwrap();
+                    let command = Command::EditNote {
+                        node,
+                        base_revision: note.revision,
+                        markdown: lim_core::units::tick(&note.markdown, task),
+                    };
+                    for envelope in self.fixture.execute(&self.replica, command) {
+                        self.replica.apply(&envelope);
+                    }
+                }
                 Effect::Send { command, open } => {
                     self.sent.push((*command).clone());
                     for envelope in self.fixture.execute(&self.replica, *command) {
@@ -379,6 +393,7 @@ fn a_step_is_ticked_and_a_comment_on_lost_text_stays_reachable() {
     s.press("t");
     assert_eq!(s.replica.note(&"plan".into()).unwrap().revision, 1);
     s.press("j j j j j j j t");
+    assert_eq!(s.ticked, 1);
     let note = s.replica.note(&"plan".into()).unwrap();
     assert!(note.markdown.contains("- [x] check the bucket"));
     assert!(note.markdown.contains("- [ ] test bursts"));
@@ -395,18 +410,6 @@ fn a_step_is_ticked_and_a_comment_on_lost_text_stays_reachable() {
     s.press("j j j j j v");
     let comments = s.replica.content(&"plan".into()).unwrap().comments();
     assert!(comments.iter().all(|c| c.resolved));
-}
-
-#[test]
-fn editing_sends_the_revision_it_started_from() {
-    let mut s = Sim::new();
-    s.view.act = Some(1);
-    s.press("e");
-    assert_eq!(s.view.editing, Some(("plan".into(), 1)));
-    let effects = s.view.save_edit("# New\n\ntext", &s.replica);
-    s.run(effects);
-    assert_eq!(s.replica.note(&"plan".into()).unwrap().revision, 2);
-    assert!(s.view.editing.is_none());
 }
 
 #[test]
@@ -897,8 +900,8 @@ fn a_page_has_its_own_keys_and_reads_as_source_on_request() {
     assert_eq!(press("j"), vec![Effect::Scroll(60.)]);
 
     // There is no editor for a page.
-    s.press("e");
-    assert!(s.view.editing.is_none());
+    let effects = s.view.press("e", &s.replica, &s.keymap);
+    assert!(!matches!(effects.as_deref(), Some([Effect::Write(..)])));
 }
 
 #[test]

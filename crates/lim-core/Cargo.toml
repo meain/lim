@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 lim-proto.workspace = true
+similar = "2"
 
 [dev-dependencies]
 serde_json.workspace = true

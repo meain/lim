@@ -530,6 +530,14 @@ impl Fixture {
             }));
         }
         events.extend(plan(ago(30)));
+        events.push(Event::NoteRevised {
+            node: "research".into(),
+            note: NoteDoc {
+                revision: 1,
+                markdown: RESEARCH.into(),
+            },
+            by: Actor::User,
+        });
         events.push(widget(ago(5)));
         events.extend(page(ago(2)));
         events.extend(review(ago));
@@ -937,6 +945,37 @@ fn page(at: Timestamp) -> [Event; 2] {
     };
     [added, content]
 }
+
+/// A note with one of everything.
+const RESEARCH: &str = "\
+Where to keep events, and what it costs to read them back.
+
+## Compared
+
+| Store | Write 100k | Replay |
+|---|---|---|
+| SQLite | 0.9 s | 0.4 s |
+| Files | 0.3 s | 2.1 s |
+
+1. Write a batch in one transaction
+2. Read it back
+   - from the start
+   - [ ] from a sequence number
+
+> Replay is what people wait for.
+
+```sql
+create table events (
+  seq integer primary key,
+  json text not null
+);
+```
+
+```mermaid
+flowchart LR
+  Agent --> Server --> SQLite
+```
+";
 
 const PLAN_TITLE: &str = "Invite rate limiting";
 

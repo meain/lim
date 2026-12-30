@@ -114,7 +114,7 @@ actions! {
     Reload "reload" ["r"] [Page, Terminal] "Reload, or restart";
     Browser "browser" ["b"] [Page] "Open in the browser";
 
-    EditNote "edit" ["e", "i"] [Note] "Edit markdown";
+    EditNote "edit" ["e", "i"] [Note] "Write";
     Tick "tick" ["t"] [Note] "Tick or untick";
     Comment "comment" ["c"] [Note, Review] "Comment";
     Reply "reply" ["r"] [Note, Review] "Reply to comment";

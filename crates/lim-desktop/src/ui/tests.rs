@@ -663,6 +663,185 @@ fn the_more_button_of_a_row_toggles_its_menu(cx: &mut TestAppContext) {
     assert!(cols(&view, cx).is_empty(), "the row did not open");
 }
 
+fn plan(view: &Entity<App>, cx: &mut VisualTestContext) -> lim_proto::NoteDoc {
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        replica.note(&"plan".into()).unwrap().clone()
+    })
+}
+
+/// An agent rewrites the plan.
+fn agent_edits(view: &Entity<App>, change: (&str, &str), cx: &mut VisualTestContext) {
+    let note = plan(view, cx);
+    assert!(note.markdown.contains(change.0));
+    let event = lim_proto::Event::NoteRevised {
+        node: "plan".into(),
+        note: lim_proto::NoteDoc {
+            revision: note.revision + 1,
+            markdown: note.markdown.replace(change.0, change.1),
+        },
+        by: lim_proto::Actor::Agent { node: "a1".into() },
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let Backend::Demo(demo) = &mut app.backend else {
+                unreachable!()
+            };
+            demo.apply(&lim_proto::Envelope::new(
+                None,
+                lim_proto::Timestamp(0),
+                event,
+            ));
+            app.poll(window, cx);
+        })
+    });
+    frame(cx);
+}
+
+fn later(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    frame(cx);
+}
+
+/// Everything stays where it was when a unit turns into a field and back.
+#[gpui_kit::test]
+fn writing_in_a_unit_does_not_move_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    let names = [
+        "para-0", "para-1", "para-2", "para-3", "para-4", "para-5", "para-6", "para-7", "para-8",
+    ];
+    let places = |cx: &mut VisualTestContext| names.map(|n| cx.debug_bounds(n).unwrap());
+    let before = places(cx);
+    for name in names {
+        click(cx, name);
+        frame(cx);
+        assert!(cx.debug_bounds("unit-field").is_some(), "{name}");
+        assert_eq!(places(cx), before, "{name}");
+    }
+    keys(cx, "escape");
+    assert_eq!(places(cx), before);
+    assert!(cx.debug_bounds("unit-field").is_none());
+    assert_eq!(plan(&view, cx).revision, 1);
+}
+
+#[gpui_kit::test]
+fn the_caret_goes_where_the_unit_was_clicked(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    let at = cx.debug_bounds("para-1").unwrap();
+    // Left of the second line.
+    let at = point(at.left() + px(9.), at.bottom() - px(8.));
+    cx.simulate_click(at, Modifiers::default());
+    frame(cx);
+    let caret = view.read_with(cx, |app, cx| app.editor.read(cx).selected_range().start);
+    assert!(caret > 20, "{caret}");
+    // Down to the same place in the next unit, then up again.
+    keys(cx, "down");
+    view.read_with(cx, |app, cx| {
+        assert!(app.editor.read(cx).value().starts_with("Each workspace"));
+        assert_eq!(app.editor.read(cx).selected_range(), 0..0);
+    });
+    keys(cx, "up");
+    let back = view.read_with(cx, |app, cx| app.editor.read(cx).selected_range().start);
+    assert_eq!(back, caret);
+}
+
+#[gpui_kit::test]
+fn a_word_can_be_composed_while_an_agent_edits(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    click(cx, "para-1");
+    keys(cx, "end");
+    let editor = view.read_with(cx, |app, _| app.editor.clone());
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            editor.update(cx, |i, cx| {
+                i.replace_and_mark_text_in_range(None, text, None, window, cx)
+            })
+        });
+        frame(cx);
+    };
+    compose("に", cx);
+    agent_edits(&view, ("## Steps", "New line.\n\n## Steps"), cx);
+    agent_edits(&view, ("# Invite", "Above.\n\n# Invite"), cx);
+    compose("にほん", cx);
+    cx.update(|window, cx| {
+        editor.update(cx, |i, cx| {
+            assert!(i.marked_text_range(window, cx).is_some());
+            i.replace_text_in_range(None, "日本", window, cx)
+        })
+    });
+    frame(cx);
+    later(cx, 1100);
+    let note = plan(&view, cx);
+    assert!(note.markdown.contains("日本"), "{}", note.markdown);
+    assert!(note.markdown.contains("New line."));
+    assert!(note.markdown.starts_with("Above."));
+    assert_eq!(note.revision, 4);
+    view.read_with(cx, |app, cx| {
+        assert!(app.editor.read(cx).value().contains("日本"))
+    });
+}
+
+#[gpui_kit::test]
+fn a_list_is_written_from_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l l G k i");
+    view.update_in(cx, |app, window, cx| {
+        app.write(&"plan".into(), 8, None, window, cx)
+    });
+    frame(cx);
+    keys(cx, "enter");
+    cx.simulate_input("ship it");
+    keys(cx, "enter tab");
+    cx.simulate_input("tell people");
+    keys(cx, "enter enter enter");
+    cx.simulate_input("Done.");
+    keys(cx, "escape");
+    let end = "- [ ] test bursts and the refill\n- [ ] ship it\n  - [ ] tell people\n\nDone.";
+    let note = plan(&view, cx);
+    assert!(note.markdown.ends_with(end), "{}", note.markdown);
+    // One undo stack for the note, also when nothing is being written in.
+    for _ in 0..20 {
+        keys(cx, "cmd-z");
+    }
+    later(cx, 1100);
+    let start = plan(&view, cx).markdown;
+    assert!(start.ends_with("refill"), "{start}");
+}
+
+/// Saved a second after the last key, and every few seconds while typing.
+#[gpui_kit::test]
+fn a_note_saves_itself(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    click(cx, "para-1");
+    cx.simulate_input("a");
+    later(cx, 900);
+    assert_eq!(plan(&view, cx).revision, 1);
+    later(cx, 200);
+    assert_eq!(plan(&view, cx).revision, 2);
+    for _ in 0..20 {
+        cx.simulate_input("b");
+        later(cx, 500);
+    }
+    let saves = plan(&view, cx).revision;
+    assert!((3..=4).contains(&saves), "{saves}");
+}
+
+#[gpui_kit::test]
+fn the_same_line_changed_by_both_is_offered(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    click(cx, "para-1");
+    cx.simulate_input("Mine. ");
+    agent_edits(&view, ("Limit how", "Bound how"), cx);
+    view.read_with(cx, |app, cx| {
+        assert!(app.editor.read(cx).value().contains("Mine."))
+    });
+    click(cx, "use-theirs-0");
+    later(cx, 1100);
+    let note = plan(&view, cx);
+    assert!(note.markdown.contains("Bound how") && !note.markdown.contains("Mine."));
+    assert!(cx.debug_bounds("use-theirs-0").is_none());
+}
+
 #[gpui_kit::test]
 fn a_checkbox_is_ticked_with_the_mouse(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);

@@ -2,7 +2,7 @@
 
 use lim_core::Replica;
 use lim_core::units::{self, Unit};
-use lim_proto::{Anchor, Comment, NodeId};
+use lim_proto::{Anchor, Comment, CommentId, NodeId};
 
 pub struct Margin<'a> {
     pub markdown: &'a str,
@@ -18,19 +18,32 @@ impl<'a> Margin<'a> {
         let content = replica.content(node)?;
         let markdown = content.note()?.markdown.as_str();
         let units = units::units(markdown);
+        Some(Self::of(markdown, units, content.comments(), None))
+    }
+
+    /// The same for a note that is being written in. The comments `pinned` to
+    /// a unit stay there although their text changes.
+    pub fn of(
+        markdown: &'a str,
+        units: Vec<Unit>,
+        comments: &'a [Comment],
+        pinned: Option<(usize, &[CommentId])>,
+    ) -> Self {
         let (mut placed, mut lost) = (Vec::new(), Vec::new());
-        for comment in content.comments().iter().filter(|c| !c.resolved) {
-            match unit_of(markdown, &units, &comment.anchor) {
+        for comment in comments.iter().filter(|c| !c.resolved) {
+            let pinned = pinned.filter(|(_, ids)| ids.contains(&comment.id));
+            let unit = pinned.map(|(i, _)| i);
+            match unit.or_else(|| unit_of(markdown, &units, &comment.anchor)) {
                 Some(i) => placed.push((i, comment)),
                 None => lost.push(comment),
             }
         }
-        Some(Self {
+        Self {
             markdown,
             units,
             placed,
             lost,
-        })
+        }
     }
 
     /// How many places the cursor can be: the units, then the lost comments.

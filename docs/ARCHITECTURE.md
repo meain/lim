@@ -64,6 +64,8 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Behaviour review:** generated when first opened. A separate one-shot session gets the diff, the note it hangs under and test output and submits through an MCP `submit_review` tool with a strict schema. "Tested" is accepted only when it cites a recorded command result, otherwise "inferred". Cached by diff hash; on failure show the plain diff.
 - **Changes under review:** at the end of each turn the server records the diff from the last accept to the new snapshot (`ChangesChanged`), so reading it needs no model. Accept and send back name the snapshot the reader saw and fail if it moved on. Each file has a hash of its change; a viewed mark is stored on the server and lapses when the hash changes. Unchanged lines are read on demand (`File` frame), only for paths in the changes.
 - **Notes as units:** `lim_core::units` splits a note into headings, paragraphs, single list items, quotes, tables and code. Cursor, comments, ticking and the row menu work per unit on every client. Units and the whitespace between them give back every byte, so replacing one leaves the rest as written.
+- **Writing in notes:** one unit at a time is a text field in place of its rendered text, showing its source. `lim_core::draft::Draft` holds the note being written in: what the keys do to it, one undo stack, and saving. It has no UI in it. While an input method is composing, others' changes wait.
+- **Saving notes:** on its own, a second after the last change and every 5 seconds while typing, one save at a time, since each stores the whole note. What agents change meanwhile is merged line by line into the draft (`lim_core::merge`) and is not undone by undo. Where both changed a line the user's stays, and is saved; the agent's is shown under it to take or leave.
 - **Note comments:** placed by their quoted text; the stored offset only chooses between equal quotes, and ticking a box does not count as a change. One whose text is gone is listed under the note.
 - **Line comments:** anchored to path, side, line range and the quoted text; one whose text is gone is listed as outdated. A comment waits for the verdict. Asking now prompts the agent at once (queued if busy), tells it to answer without editing (an instruction, not enforced), and keeps the change up for review.
 - **No review inbox:** a finished turn does not ask to be reviewed. A review is opened from the agent's menu or with `Space r`.
@@ -90,7 +92,6 @@ Each ends in a usable app.
 
 ## Risks
 
-- GPUI markdown editing with IME and margin comments; fallback is block-level editing.
 - Adapter drift.
 - Menu bar support: GPUI has none; Linux needs StatusNotifierItem, missing on stock GNOME.
 - Android SDK and NDK through Nix.

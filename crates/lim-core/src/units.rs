@@ -39,6 +39,8 @@ pub struct Unit {
     /// How many list items it is inside.
     pub depth: usize,
     pub task: Option<Task>,
+    /// What a numbered item is shown with, whatever the source says.
+    pub number: Option<u64>,
 }
 
 struct Line<'a> {
@@ -185,6 +187,8 @@ pub fn units(markdown: &str) -> Vec<Unit> {
     let mut out: Vec<Unit> = Vec::new();
     // The columns where the text of the enclosing items starts.
     let mut lists: Vec<usize> = Vec::new();
+    // The number of the last item at each depth.
+    let mut numbers: Vec<Option<u64>> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let line = &lines[i];
@@ -202,7 +206,7 @@ pub fn units(markdown: &str) -> Vec<Unit> {
         // Text this far in is code, whatever it looks like.
         let code = indent >= base + 4;
         let from = i;
-        let mut task = None;
+        let (mut task, mut number) = (None, None);
         let kind = if code {
             i += 1;
             while i < lines.len() && !lines[i].blank() && lines[i].indent() >= base + 4 {
@@ -232,6 +236,13 @@ pub fn units(markdown: &str) -> Vec<Unit> {
             });
             let column = indent + mark.chars().count() + usize::from(!mark.ends_with([' ', '\t']));
             lists.push(column);
+            let own = mark.trim_end().trim_end_matches(['.', ')']).parse::<u64>();
+            numbers.truncate(depth + 1);
+            numbers.resize(depth + 1, None);
+            number = own
+                .ok()
+                .map(|own| numbers[depth].map_or(own, |last| last + 1));
+            numbers[depth] = number;
             i += 1;
             i = fence(text).map_or(i, |open| past_fence(i - 1, open));
             // What follows is part of it while it is indented to its text, or
@@ -271,11 +282,15 @@ pub fn units(markdown: &str) -> Vec<Unit> {
             }
             Kind::Paragraph
         };
+        if kind != Kind::Item {
+            numbers.truncate(depth);
+        }
         out.push(Unit {
             range: lines[from].start..lines[i - 1].end(),
             kind,
             depth,
             task,
+            number,
         });
     }
     out
@@ -368,6 +383,13 @@ mod tests {
                 (Code, 0, "    - code"),
             ]
         );
+    }
+
+    #[test]
+    fn numbers_count_on() {
+        let md = "3. a\n1. b\n   7) x\n9. c\n\ntext\n\n5. d";
+        let numbers: Vec<_> = units(md).iter().map(|u| u.number).collect();
+        assert_eq!(numbers, [Some(3), Some(4), Some(7), Some(5), None, Some(5)]);
     }
 
     #[test]
