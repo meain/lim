@@ -255,12 +255,25 @@ impl Actor_ {
     }
 
     fn begin(&mut self, prompt: Prompt) {
-        if !self.ensure_session() {
-            return;
-        }
         let Some(info) = self.info() else { return };
         let cwd = PathBuf::from(&info.cwd);
-        let start_tree = match git::snapshot(&self.inner, &cwd) {
+        // A session changes nothing before its prompt, so neither the start of
+        // one nor the snapshot has to wait for the other.
+        let (up, snapshot) = std::thread::scope(|s| {
+            let inner = self.inner.clone();
+            let snapshot = s.spawn({
+                let cwd = &cwd;
+                move || git::snapshot(&inner, cwd)
+            });
+            (self.ensure_session(), snapshot.join())
+        });
+        if !up {
+            return;
+        }
+        // Again: starting the session may have changed it.
+        let Some(info) = self.info() else { return };
+        let snapshot = snapshot.unwrap_or_else(|_| Err("the snapshot panicked".into()));
+        let start_tree = match snapshot {
             Ok(tree) => Some(tree),
             Err(e) => {
                 eprintln!("lim-server: {}: no snapshot: {e}", self.node);
@@ -558,9 +571,15 @@ impl Actor_ {
                 turn.start_tree.as_deref(),
             );
             let base = review_base(&self.inner.state(), &self.node);
-            let review = end_tree
-                .as_deref()
-                .and_then(|end| up_for_review(&self.inner, Path::new(&info.cwd), base?, end));
+            let review = end_tree.as_deref().and_then(|end| {
+                let base = base?;
+                // Nothing accepted since this turn began: its diff is the one.
+                if Some(&base) == turn.start_tree.as_ref() {
+                    let (end, files) = (end.to_owned(), files.clone());
+                    return Some(Changes { end, files });
+                }
+                up_for_review(&self.inner, Path::new(&info.cwd), base, end)
+            });
             let mut state = self.inner.state();
             let mut events = Vec::new();
             let said = last_message(&state, &self.node, &turn.id);

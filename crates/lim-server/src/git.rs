@@ -76,7 +76,7 @@ impl Repo {
             .output()
             .map_err(|e| format!("could not run git: {e}"))?;
         // `add` reports files it had to skip through its exit status.
-        if out.status.success() || args.first() == Some(&"add") {
+        if out.status.success() || args.contains(&"add") {
             Ok(out.stdout)
         } else {
             Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
@@ -156,12 +156,22 @@ pub(crate) fn snapshot(inner: &Inner, cwd: &Path) -> Result<String, String> {
     let (repo, lock) = repo(inner, cwd);
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     repo.init()?;
-    repo.git(&["add", "--all", "--ignore-errors", "."])?;
+    let add = ["add", "--all", "--ignore-errors", "."];
+    if repo.dir.join("index").exists() {
+        repo.git(&add)?;
+    } else {
+        // What counts as big goes into one pack, which for all of a large tree
+        // is about twice as fast as a file for each object.
+        repo.git(&[&["-c", "core.bigFileThreshold=1"], &add[..]].concat())?;
+    }
     let tree = String::from_utf8_lossy(&repo.git(&["write-tree"])?)
         .trim()
         .to_owned();
-    // A ref keeps the objects from being pruned.
-    repo.git(&["update-ref", &format!("refs/lim/{tree}"), &tree])?;
+    // A ref keeps the objects from being pruned. Nothing changed if it is there.
+    let name = format!("refs/lim/{tree}");
+    if !repo.dir.join(&name).exists() {
+        repo.git(&["update-ref", &name, &tree])?;
+    }
     Ok(tree)
 }
 
@@ -177,13 +187,17 @@ pub(crate) fn diff(
     }
     let (repo, lock) = repo(inner, cwd);
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let common = ["diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv"];
-    let mut args = common.to_vec();
-    args.extend(["--name-status", "-z", from, to]);
-    let names = repo.git(&args)?;
-    let mut args = common.to_vec();
-    args.extend(["-p", "--no-color", from, to]);
-    let patch = repo.git(&args)?;
+    let run = |output: [&str; 2]| {
+        let common = ["diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv"];
+        repo.git(&[&common[..], &output, &[from, to]].concat())
+    };
+    // Both only read, so they need not wait for each other.
+    let (names, patch) = std::thread::scope(|s| {
+        let names = s.spawn(|| run(["--name-status", "-z"]));
+        let patch = run(["-p", "--no-color"]);
+        (names.join().expect("does not panic"), patch)
+    });
+    let (names, patch) = (names?, patch?);
     let mut files = parse(&names, &String::from_utf8_lossy(&patch));
     for file in &mut files {
         // A binary file shows no lines, so only the snapshot tells versions apart.
