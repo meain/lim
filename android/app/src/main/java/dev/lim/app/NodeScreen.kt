@@ -52,12 +52,6 @@ fun ColumnScope.NodeScreen(store: Store, id: String) {
     val detail = store.details[id]
     TopBar(node?.title ?: "", { store.close(id) }) {
         if (!store.connected) Dim("Connecting…")
-        // A task has its checkbox instead.
-        if (node != null && node.type != "task") {
-            TextButton({ store.send(Commands.taskDone(id, !node.done)) }) {
-                Text(if (node.done) "Reopen" else "Mark done")
-            }
-        }
     }
     if (node == null || detail == null) return
     when (node.type) {

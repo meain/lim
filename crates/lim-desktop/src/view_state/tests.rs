@@ -918,16 +918,3 @@ fn the_tree_follows_the_focused_column() {
     assert!(!s.view.follow(&s.replica));
     assert_eq!(marked(&s), parent.to_string());
 }
-
-#[test]
-fn any_node_is_marked_done_and_reopened() {
-    let mut s = Sim::new();
-    s.view.act = None;
-    for node in ["plan", "a1", "ship"] {
-        s.view.put_cursor(&node.into(), &s.replica);
-        for done in [true, false] {
-            s.press("C");
-            assert_eq!(s.replica.node(&node.into()).unwrap().is_done(), done);
-        }
-    }
-}

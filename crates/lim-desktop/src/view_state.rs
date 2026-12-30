@@ -1470,13 +1470,6 @@ impl ViewState {
                 ];
             }
             Archived => return self.open_overlay(Self::archived_overlay(replica)),
-            MarkDone => {
-                let Some(n) = node else { return none };
-                return vec![send(Command::SetTaskDone {
-                    node: n.id.clone(),
-                    done: !n.is_done(),
-                })];
-            }
             ToggleDone => {
                 let Some(n) = node else { return none };
                 return match &n.kind {

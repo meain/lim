@@ -380,7 +380,9 @@ fn run(
             out.events.push(Event::NodeArchived { node: id, archived });
         }
         Command::SetTaskDone { node: id, done } => {
-            node(state, &id)?;
+            if !matches!(node(state, &id)?.kind, NodeKind::Task { .. }) {
+                return Err(invalid("that node is not a task"));
+            }
             out.events.push(Event::TaskChecked { node: id, done });
         }
         Command::EditNote {
@@ -726,7 +728,6 @@ pub(crate) fn add_node(
             created_at: now(),
             pinned: false,
             archived: false,
-            done: false,
             mark: Default::default(),
         },
         index,
@@ -844,7 +845,6 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
                     created_at: now(),
                     pinned: false,
                     archived: false,
-                    done: false,
                     mark: Default::default(),
                 },
                 index: None,
@@ -862,7 +862,6 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
             created_at: now(),
             pinned: false,
             archived: false,
-            done: false,
             mark: Default::default(),
         },
         index: None,

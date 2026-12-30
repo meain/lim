@@ -45,7 +45,6 @@ pub enum Command {
         node: NodeId,
         archived: bool,
     },
-    /// Marks any node done, or reopens it. Named for tasks, which came first.
     SetTaskDone {
         node: NodeId,
         done: bool,

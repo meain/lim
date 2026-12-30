@@ -18,10 +18,6 @@ pub struct Node {
     /// Hidden, with everything under it, until restored.
     #[serde(default)]
     pub archived: bool,
-    /// Finished with, but kept in the tree, greyed with everything under it.
-    /// A task says so in its kind instead: ask [`Node::is_done`].
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub done: bool,
     /// What makes its row stand out in the tree.
     #[serde(default, skip_serializing_if = "Mark::is_empty")]
     pub mark: Mark,
@@ -119,10 +115,6 @@ impl NodeKind {
 }
 
 impl Node {
-    pub fn is_done(&self) -> bool {
-        self.done || matches!(self.kind, NodeKind::Task { done: true })
-    }
-
     pub fn agent(&self) -> Option<&AgentInfo> {
         match &self.kind {
             NodeKind::Agent(info) => Some(info),
