@@ -48,7 +48,9 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 - **Columns** are identified by (node, view), so an agent's chat and its review can both be open. A subagent's transcript or a command's output is a third view (`View::Job`), read only and not restored after a restart.
 - **Jobs:** subagents and background commands are not nodes. They are kept on the agent (`AgentInfo.jobs`, the newest 50 finished), change with `JobChanged` and are stopped with `StopJob`. A subagent's items carry its id (`Item.job`), so they are paged with the agent's but never shown in its chat.
 - **Claude Code subagents:** Lim declares the ACP `subagents` capability, which gives each one a child session. The prompt is then answered while they still run, so the turn is held until they end and the agent has followed up.
-- **Background commands:** the adapter offers no way to stop one without giving up subagent cancel, so Lim kills the processes holding its output file open (`lsof`, `/proc` on Linux).
+- **Claude Code background commands:** the adapter offers no way to stop one without giving up subagent cancel, so Lim kills the processes holding its output file open (`lsof`, `/proc` on Linux).
+- **OpenCode subagents:** Lim opts in to `opencode/child-session-updates`, without which their text lands in the agent's own. They are stopped with `session/close`, since a cancel does nothing. A background one does not hold the turn, and what the agent says about it afterwards is not sent.
+- **OpenCode background commands:** ACP reports no exit and offers no stop, so Lim follows the process: a `sh -c` of the command, or what it became, under the agent and leading its own group. One that cannot be matched is not shown as a job; how one ended is unknown, so it shows as done. They are stopped with the session.
 - **Harnesses:** ACP over stdio (`agent-client-protocol` crate) to `claude-agent-acp` and `opencode acp`. Capabilities are data; the UI never checks harness names. Adapter versions are pinned in the flake.
 - **Agent names:** an unnamed agent is first called after its prompt, then takes the title the harness reports: Claude Code pushes it (`session_info_update`), OpenCode is asked with `session/list` after each turn. The server keeps the name it gave (`agents.auto_title`) and replaces it only while the node still has it, so a chosen name stays.
 - **MCP:** a small stdio shim, `lim mcp`, with a per-agent token. The server enforces "write only under your own node". Comments are answered only through `reply_comment`: prompts carry the comment's id, and an agent may reply only to comments sent to it. Nothing is read out of its chat messages.
@@ -87,4 +89,4 @@ Each ends in a usable app.
 
 ## Deferred
 
-ACP v2 (preview), iOS, permission buttons in Linux notifications, nesting OpenCode subagents.
+ACP v2 (preview), iOS, permission buttons in Linux notifications.

@@ -11,6 +11,7 @@ use lim_proto::{
 };
 use serde_json::Value;
 
+use super::process::Shell;
 use crate::HarnessEvent;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,11 @@ struct Tool {
     call: acp::ToolCall,
     output: String,
     exit_code: Option<i32>,
+    /// Shown in place of the agent's title.
+    label: Option<String>,
+    /// A subagent has been matched to this call.
+    claimed: bool,
+    order: u64,
 }
 
 /// Turns the updates of one session into events.
@@ -46,6 +52,16 @@ pub struct Mapper {
     job: Option<JobId>,
     /// Background commands, by tool call id.
     commands: HashMap<String, Command>,
+    /// Commands whose process has yet to be found.
+    unfound: Vec<Unfound>,
+}
+
+/// A command left running that reports nothing more, so it is followed by its
+/// process.
+pub(super) struct Unfound {
+    pub key: String,
+    pub command: String,
+    output: Option<PathBuf>,
 }
 
 /// A command left running in the background.
@@ -55,6 +71,8 @@ struct Command {
     output: Option<PathBuf>,
     /// It is being stopped, so however it ends, it was stopped.
     stopping: bool,
+    /// Its process, where the agent reports no exit.
+    shell: Option<Shell>,
 }
 
 fn now() -> Timestamp {
@@ -84,6 +102,7 @@ impl Mapper {
             usage: Usage::default(),
             job: None,
             commands: HashMap::new(),
+            unfound: Vec::new(),
         }
     }
 
@@ -116,6 +135,76 @@ impl Mapper {
         out.push(HarnessEvent::ItemStarted(item.clone()));
         out.push(HarnessEvent::ItemUpdated(item));
         out
+    }
+
+    /// Matches a subagent to the call that started it, by its description:
+    /// the line about it and what it was asked.
+    pub(super) fn claim_subagent(
+        &mut self,
+        description: &str,
+        out: &mut Vec<HarnessEvent>,
+    ) -> Option<(ItemId, String)> {
+        let tool = self
+            .tools
+            .values_mut()
+            .filter(|t| !t.claimed)
+            .filter(|t| {
+                let input = t.call.raw_input.as_ref();
+                input.is_some_and(|i| i["description"] == description && i["prompt"].is_string())
+            })
+            // Those under way first, in the order they were made.
+            .min_by_key(|t| (t.call.status != acp::ToolCallStatus::InProgress, t.order))?;
+        tool.claimed = true;
+        tool.label = Some(format!("Subagent: {description}"));
+        tool.item.body = ItemBody::Tool(render(tool));
+        out.push(HarnessEvent::ItemUpdated(tool.item.clone()));
+        let prompt = tool.call.raw_input.as_ref()?["prompt"].as_str()?;
+        Some((tool.item.id.clone(), prompt.to_owned()))
+    }
+
+    pub(super) fn take_unfound(&mut self) -> Vec<Unfound> {
+        std::mem::take(&mut self.unfound)
+    }
+
+    /// Makes a job of a command whose process has been found.
+    pub(super) fn found(&mut self, unfound: Unfound, shell: Shell) -> Vec<HarnessEvent> {
+        let Some(tool) = self.tools.get(&unfound.key) else {
+            return Vec::new();
+        };
+        let job = self.command(&unfound.key, &unfound.command, tool.item.id.clone());
+        let event = HarnessEvent::Job(job.clone());
+        self.commands.insert(
+            unfound.key,
+            Command {
+                job,
+                output: unfound.output,
+                stopping: false,
+                shell: Some(shell),
+            },
+        );
+        vec![event]
+    }
+
+    /// The running commands that are followed by their process.
+    pub(super) fn shells(&self) -> impl Iterator<Item = (&str, &Shell)> {
+        self.commands
+            .iter()
+            .filter(|(_, c)| c.job.running())
+            .filter_map(|(key, c)| Some((key.as_str(), c.shell.as_ref()?)))
+    }
+
+    fn command(&self, key: &str, title: &str, item: ItemId) -> Job {
+        Job {
+            id: JobId::new(key),
+            parent: self.job.clone(),
+            kind: JobKind::Command,
+            title: title.to_owned(),
+            state: JobState::Running,
+            step: None,
+            started_at: now(),
+            ended_at: None,
+            item: Some(item),
+        }
     }
 
     /// The background commands still running, with their output files.
@@ -182,9 +271,24 @@ impl Mapper {
             }
             return;
         }
+        let input = tool.call.raw_input.as_ref();
+        // OpenCode: the call completes saying where the output goes.
+        if input.is_some_and(|i| i["background"] == true)
+            && tool.call.status == acp::ToolCallStatus::Completed
+            && let Some(command) = input.and_then(|i| i["command"].as_str())
+            && let Some(output) = streaming_to(&tool.call)
+        {
+            if !self.unfound.iter().any(|u| u.key == key) {
+                self.unfound.push(Unfound {
+                    key: key.to_owned(),
+                    command: command.to_owned(),
+                    output: Some(output),
+                });
+            }
+            return;
+        }
         let response = meta.and_then(|m| m.get("claudeCode"));
         let named = response.is_some_and(|c| c["toolResponse"]["backgroundTaskId"].is_string());
-        let input = tool.call.raw_input.as_ref();
         // A subagent's results carry no such id, so go by what was asked for.
         let asked = input.is_some_and(|i| i["run_in_background"] == true)
             && tool.call.status == acp::ToolCallStatus::Completed;
@@ -194,17 +298,7 @@ impl Mapper {
         if !named && !asked {
             return;
         }
-        let job = Job {
-            id: JobId::new(key),
-            parent: self.job.clone(),
-            kind: JobKind::Command,
-            title: title.to_owned(),
-            state: JobState::Running,
-            step: None,
-            started_at: now(),
-            ended_at: None,
-            item: Some(tool.item.id.clone()),
-        };
+        let job = self.command(key, title, tool.item.id.clone());
         let output = output_file(meta, &tool.output);
         out.push(HarnessEvent::Job(job.clone()));
         self.commands.insert(
@@ -213,6 +307,7 @@ impl Mapper {
                 job,
                 output,
                 stopping: false,
+                shell: None,
             },
         );
     }
@@ -383,6 +478,9 @@ impl Mapper {
             call,
             output: String::new(),
             exit_code: None,
+            label: None,
+            claimed: false,
+            order: self.next,
         };
         terminal(&mut tool, meta.as_ref());
         tool.item.body = ItemBody::Tool(render(&tool));
@@ -451,6 +549,20 @@ impl Mapper {
             }
         }
     }
+}
+
+/// Where OpenCode says a command it left running writes.
+fn streaming_to(call: &acp::ToolCall) -> Option<PathBuf> {
+    call.content.iter().find_map(|part| {
+        let acp::ToolCallContent::Content(part) = part else {
+            return None;
+        };
+        let acp::ContentBlock::Text(t) = &part.content else {
+            return None;
+        };
+        let (_, rest) = t.text.split_once("Output is streaming to: ")?;
+        Some(rest.lines().next()?.trim().into())
+    })
 }
 
 /// Where a background command writes, from its result or the text of it.
@@ -560,7 +672,7 @@ fn render(tool: &Tool) -> ToolCall {
         _ => {}
     }
     ToolCall {
-        title: call.title.clone(),
+        title: tool.label.clone().unwrap_or_else(|| call.title.clone()),
         kind: kind(call.kind),
         status,
         content,

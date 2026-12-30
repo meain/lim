@@ -96,7 +96,9 @@ impl AcpConfig {
                 .map_or_else(|| "opencode".into(), PathBuf::from),
             args: vec!["acp".into()],
             env: Vec::new(),
-            client_meta: Map::new(),
+            // Subagents as sessions of their own; without it what they say
+            // is mixed into the agent's.
+            client_meta: object(json!({ "opencode/child-session-updates": true })),
             session_meta: Map::new(),
             subagents: false,
             questions: true,

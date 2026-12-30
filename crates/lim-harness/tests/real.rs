@@ -6,6 +6,7 @@
 //! ```
 //!
 //! Without `LIM_STEPS` it only starts a session and prints what it offers.
+//! `LIM_DENY=1` refuses every permission instead of allowing it.
 //! `LIM_DIR` must be a directory that may be written to. `LIM_FRAMES` appends
 //! the raw ACP lines to a file; `LIM_MCP` is a stdio MCP server to register.
 
@@ -90,6 +91,7 @@ impl Run {
                     let answer = match kind {
                         AskKind::Permission { options, .. } => options
                             .iter()
+                            .filter(|_| env("LIM_DENY").is_none())
                             .find(|o| o.kind == lim_proto::PermissionKind::AllowOnce)
                             .map(|o| Answer::Option { id: o.id.clone() }),
                         AskKind::Question { options, .. } => {
@@ -121,7 +123,7 @@ impl Run {
         self.turn(
             "jobs",
             "Do both of these. Run `sleep 300` with your shell tool in the background \
-             (run_in_background). Then use your agent tool to start one subagent that \
+             (run_in_background, or background=true). Then use your agent tool to start one subagent that \
              runs `echo child` and reports the output. Then say done, leaving the \
              background command running.",
             false,
