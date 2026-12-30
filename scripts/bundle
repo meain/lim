@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Builds Lim.app and Lim.dmg into target/bundle.
+#
+#   LIM_SIGN_IDENTITY  certificate to sign with; ad-hoc when unset
+#   LIM_FEATURES       extra cargo features, such as lim-desktop/driver
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+die() { echo "bundle: $*" >&2; exit 1; }
+[[ $(uname -s) == Darwin ]] || die "only macOS can build the app"
+
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+[[ -n $version ]] || die "no version in Cargo.toml"
+
+# A target directory of its own: what differs here would otherwise rebuild the
+# development binaries each time, and replace ones that are running.
+export CARGO_TARGET_DIR=target/bundle
+export MACOSX_DEPLOYMENT_TARGET=14.0
+export LIM_BUILD="$version+$(date -u +%Y%m%d%H%M%S)"
+# The dev shell's adapter is a /nix/store path no other Mac has.
+unset LIM_CLAUDE_ACP_FALLBACK
+cargo build --release --locked -p lim-server -p lim-desktop ${LIM_FEATURES:+--features "$LIM_FEATURES"}
+
+app=$CARGO_TARGET_DIR/Lim.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp packaging/Lim.icns "$app/Contents/Resources/"
+sed "s/@VERSION@/$version/g" packaging/Info.plist >"$app/Contents/Info.plist"
+
+for name in lim lim-server; do
+    binary=$app/Contents/MacOS/$name
+    cp "$CARGO_TARGET_DIR/release/$name" "$binary"
+    # A build in the Nix shell links Nix's copies of libraries macOS has.
+    for library in $(otool -L "$binary" | awk '/^\t\/nix\/store\// { print $1 }'); do
+        [[ ${library##*/} == libiconv.2.dylib ]] || die "$name needs $library"
+        install_name_tool -change "$library" "/usr/lib/${library##*/}" "$binary"
+    done
+    if otool -l "$binary" | grep -E '^ +(name|path) /nix/store/'; then
+        die "$name still loads from /nix/store"
+    fi
+done
+
+# Inside out: the app's signature covers the server's.
+codesign --force --sign "${LIM_SIGN_IDENTITY:--}" "$app/Contents/MacOS/lim-server"
+codesign --force --sign "${LIM_SIGN_IDENTITY:--}" "$app"
+codesign --verify --strict "$app"
+
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+cp -R "$app" "$staging/"
+ln -s /Applications "$staging/Applications"
+hdiutil create -quiet -volname Lim -srcfolder "$staging" -format UDZO -ov "$CARGO_TARGET_DIR/Lim.dmg"
+
+echo "bundle: $app and $CARGO_TARGET_DIR/Lim.dmg ($LIM_BUILD)"
