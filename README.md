@@ -2,7 +2,21 @@
 
 An agent development environment: a server that owns your tree and runs coding agents, a desktop app, and an Android app.
 
-## Run
+## Install on a Mac
+
+For Apple Silicon and macOS 14 or later. Build the disk image with `make app` (it lands in `target/bundle/Lim.dmg`), or take it from a GitHub release, then drag Lim into Applications.
+
+The app is not signed with an Apple Developer ID, so macOS blocks the first launch. Open it once, then choose "Open Anyway" under System Settings → Privacy & Security. macOS may ask for access to your folders again after an update.
+
+Lim drives agents you install yourself:
+
+- Claude Code: `npm install -g @agentclientprotocol/claude-agent-acp` (needs Node), then log in with `claude`.
+- OpenCode: install `opencode`.
+- Diffs need `git`: `xcode-select --install` if you have none.
+
+The app reads your login shell's environment when it starts the server, so API keys, proxies and `PATH` set there apply. After installing a harness or changing the environment, run `pkill lim-server` and reopen Lim. After an update, Lim offers to restart the server left running by the old version.
+
+## Run from source
 
 The commands here expect the flake's dev shell (`direnv allow`, or `nix develop`).
 
@@ -14,10 +28,10 @@ The commands here expect the flake's dev shell (`direnv allow`, or `nix develop`
 The app starts `lim-server` if none is running. The server keeps running after you close the window, so agents carry on. After rebuilding, stop the old one to pick up changes (this stops its agents):
 
 ```sh
-pkill lim-server
+make stop
 ```
 
-`--fake` and the real server share the default data directory and port. To try the demo without touching your data:
+`run.sh` uses port 7341 and keeps its data in `~/.local/share/lim-dev`, so it runs beside an installed Lim without touching its tree. `--fake` shares both with your real agents from source. To keep the demo apart:
 
 ```sh
 ./run.sh --fake --data-dir /tmp/lim-demo --port 7399
@@ -119,10 +133,13 @@ adb install android/app/build/outputs/apk/debug/app-debug.apk
 The server only listens on this machine by default. To let the phone in, stop it and start it on your Tailscale address:
 
 ```sh
-pkill lim-server
-target/release/lim-server --listen <tailscale-ip> &
-target/release/lim-server pair
+pkill -x lim-server
+server=/Applications/Lim.app/Contents/MacOS/lim-server
+$server --listen <tailscale-ip> &
+$server pair
 ```
+
+From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 A terminal shows its screen with a command line and the keys a phone lacks.
 

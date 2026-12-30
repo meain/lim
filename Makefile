@@ -1,7 +1,7 @@
-DATA := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/lim
+DATA := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/lim-dev
 LOG := $(DATA)/app.log
 
-.PHONY: build run stop restart test lint
+.PHONY: build run stop restart test lint app
 
 build:
 	cargo build --release -p lim-server -p lim-desktop
@@ -9,11 +9,17 @@ build:
 run:
 	./run.sh
 
-# Stops the app and the server, including any agents mid-turn.
+# Lim.app and a disk image of it, in target/bundle.
+app:
+	./scripts/bundle
+
+# Stops this checkout's app and server, including any agents mid-turn. An
+# installed Lim.app is left alone.
+RELEASE := ^$(CURDIR)/target/release
 stop:
-	-pkill -x lim
-	-pkill -x lim-server
-	while pgrep -x lim-server >/dev/null; do sleep 0.2; done
+	-pkill -f '$(RELEASE)/lim( |$$)'
+	-pkill -f '$(RELEASE)/lim-server( |$$)'
+	while pgrep -f '$(RELEASE)/lim-server( |$$)' >/dev/null; do sleep 0.2; done
 
 # Builds first, so a broken build leaves the running app alone.
 # The app is detached so it outlives the terminal; output goes to $(LOG).
