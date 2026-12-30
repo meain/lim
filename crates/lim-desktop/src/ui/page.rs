@@ -4,6 +4,11 @@
 //! it. So it is shown only while its column is wholly on screen and nothing is
 //! open over it, and a note stands in its place otherwise. Hiding keeps the
 //! page running; closing the column ends it.
+//!
+//! A clicked view holds the keyboard, and GPUI's view never takes it back by
+//! itself: shortcuts and Enter would still arrive, typing would only beep. So
+//! it is released on a click outside the pages, when a field or terminal is
+//! focused, and before a view is hidden or dropped.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -63,6 +68,11 @@ impl Pages {
         }
     }
 
+    /// Whether a page is drawn at `at`.
+    pub(super) fn covers(&self, at: Point<Pixels>) -> bool {
+        self.views.values().any(|page| page.covers(at))
+    }
+
     /// Gives the keyboard back to the window from whichever page has it.
     pub(super) fn release_keys(&self) {
         for page in self.views.values() {
@@ -82,7 +92,13 @@ impl App {
         pages.covered = covered;
         // A closed column takes its page with it.
         let cols = &self.view.cols;
-        pages.views.retain(|col, _| cols.contains(col));
+        pages.views.retain(|col, page| {
+            let open = cols.contains(col);
+            if !open {
+                page.release_keys();
+            }
+            open
+        });
         if covered || blank || self.view.dashboard {
             pages.hide_all();
         }
@@ -212,9 +228,11 @@ impl App {
         if let Some(i) = self.view.cols.iter().position(|c| *c == col) {
             self.view.act = Some(i);
             self.menu = None;
+            // A field left focused would look like it still takes what is typed,
+            // and focusing it again would not be a change.
+            window.focus(&self.focus, cx);
             if escaped {
                 self.pages.borrow().release_keys();
-                window.focus(&self.focus, cx);
             }
             cx.notify();
         }
@@ -249,7 +267,7 @@ mod view {
     use std::borrow::Cow;
     use std::sync::{Arc, Mutex};
 
-    use gpui_kit::{Bounds, Pixels, Window};
+    use gpui_kit::{Bounds, Pixels, Point, Window};
     use wry::dpi::{LogicalPosition, LogicalSize};
     use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
 
@@ -361,6 +379,10 @@ mod view {
             let _ = self.view.focus_parent();
         }
 
+        pub(super) fn covers(&self, at: Point<Pixels>) -> bool {
+            self.shown && self.bounds.is_some_and(|b| b.contains(&at))
+        }
+
         pub(super) fn show(&mut self, shown: bool) {
             if shown == self.shown {
                 return;
@@ -400,7 +422,7 @@ mod view {
 /// Where no page can be drawn, none is ever made.
 #[cfg(not(all(target_os = "macos", not(test))))]
 mod view {
-    use gpui_kit::{Bounds, Pixels, Window};
+    use gpui_kit::{Bounds, Pixels, Point, Window};
 
     use super::PageSender;
     use crate::view_state::Col;
@@ -421,6 +443,9 @@ mod view {
         pub(super) fn reload(&self) {}
         pub(super) fn script(&self, _: &str) {}
         pub(super) fn release_keys(&self) {}
+        pub(super) fn covers(&self, _: Point<Pixels>) -> bool {
+            false
+        }
         pub(super) fn show(&mut self, _: bool) {}
         pub(super) fn place(&mut self, _: Bounds<Pixels>) {}
     }

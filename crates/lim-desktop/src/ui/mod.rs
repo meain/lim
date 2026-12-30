@@ -137,6 +137,8 @@ pub struct App {
     texts: HashMap<(NodeId, ItemId), chat::Text>,
     selection: Option<Selection>,
     selecting: bool,
+    /// What GPUI had focused when last drawn.
+    focused: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -266,6 +268,7 @@ impl App {
             texts: HashMap::new(),
             selection: None,
             selecting: false,
+            focused: None,
             _subscriptions: subscriptions,
         };
         if let Some(problem) = config_problem.or_else(|| key_errors.first().cloned()) {
@@ -1508,6 +1511,14 @@ pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>, p: Pal
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A field or terminal that gained focus needs the keyboard from the pages.
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            if focused.as_ref().is_some_and(|f| *f != self.focus) {
+                self.pages.borrow().release_keys();
+            }
+            self.focused = focused;
+        }
         // Likewise, what you are now in is no longer unseen.
         self.view.look();
         // However the focus moved, the tree marks the column you are in.
@@ -1568,6 +1579,12 @@ impl Render for App {
             .key_context("Lim")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                let pages = this.pages.borrow();
+                if !pages.covers(event.position) {
+                    pages.release_keys();
+                }
+            }))
             .on_action(cx.listener(Self::copy))
             .on_mouse_up(
                 MouseButton::Left,
