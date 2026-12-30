@@ -41,9 +41,10 @@ impl Selection {
     }
 
     /// What goes on the clipboard: the markdown source of the selection.
-    pub fn text(&self, items: &[Item]) -> String {
+    pub fn text(&self, items: &[Item], hidden: impl Fn(usize) -> bool) -> String {
         let ((first, _), (last, _)) = self.ends();
         (first..=last.min(items.len().saturating_sub(1)))
+            .filter(|&ix| !hidden(ix))
             .filter_map(|ix| {
                 let body = &items[ix].body;
                 let range = self.range_in(ix, body.text().len())?;
@@ -88,7 +89,7 @@ mod tests {
             anchor: (0, 6),
             head: (2, 3),
         };
-        assert_eq!(forward.text(&msgs), "world\n\nmiddle\n\nthe");
+        assert_eq!(forward.text(&msgs, |_| false), "world\n\nmiddle\n\nthe");
         let back = Selection {
             chat: Col {
                 node: "a1".into(),
@@ -97,7 +98,8 @@ mod tests {
             anchor: (2, 3),
             head: (0, 6),
         };
-        assert_eq!(back.text(&msgs), forward.text(&msgs));
+        assert_eq!(back.text(&msgs, |_| false), forward.text(&msgs, |_| false));
+        assert_eq!(forward.text(&msgs, |ix| ix == 1), "world\n\nthe");
         assert_eq!(forward.range_in(3, 9), None);
     }
 }

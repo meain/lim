@@ -34,6 +34,22 @@ class LimTest {
     }
 
     @Test
+    fun callsFoldOnceAMessageFollows() {
+        fun item(id: String, body: String) = JSONObject("""{"id":"$id","body":$body}""")
+        fun call(id: String, status: String = "done") =
+            item(id, """{"type":"tool","kind":"read","title":"Read a","status":"$status"}""")
+        fun message(id: String) = item(id, """{"type":"message"}""")
+        val items = listOf(
+            call("1"), call("2", "failed"), call("3", "running"), message("4"),
+            call("5"), message("6"), call("7"), call("8"),
+        )
+        val folded = entries(items, emptyList())
+        assertEquals(listOf("3", "fold:4", "4", "5", "6", "7", "8"), folded.map { it.key })
+        assertEquals("Read 1 file", summary(folded[1].items))
+        assertEquals(1, failures(folded[1].items, emptyList()))
+    }
+
+    @Test
     fun marksAreRead() {
         fun of(mark: String) = node(JSONObject("""{"id":"n","parent":null,"title":"n","kind":{"type":"note"}$mark}"""))
         val marked = of(""","mark":{"color":"teal","emoji":"⭐"}""")

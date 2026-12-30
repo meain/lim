@@ -5,6 +5,7 @@ use std::ops::Range;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Copy, Textarea};
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -15,6 +16,7 @@ use lim_proto::{
 
 use super::jobs::state_word;
 use super::{App, hint, replica};
+use crate::fold;
 use crate::mermaid;
 use crate::selection::{Pos, Selection};
 use crate::view_state::{Col, View};
@@ -58,7 +60,9 @@ impl App {
         });
         let have = t.list.item_count();
         if t.first == first && len > have {
-            t.list.splice(have..have, len - have);
+            // What is said now may fold the calls before it.
+            let from = fold::start(items, have);
+            t.list.splice(from..have, len - from);
         } else if t.first != first && len > have && have > 0 {
             // Older items paged in.
             t.list.splice(0..0, len - have);
@@ -144,6 +148,85 @@ impl App {
             t.list.remeasure();
         }
         cx.notify();
+    }
+
+    /// Calls still going are never folded away.
+    fn live(&self, node: &NodeId) -> impl Fn(&Item) -> bool {
+        let jobs = replica!(self).jobs(node);
+        move |item| {
+            fold::running(item)
+                || jobs
+                    .iter()
+                    .any(|j| j.running() && j.item.as_ref() == Some(&item.id))
+        }
+    }
+
+    /// Whether the run behind `message` shows. `o` flips it along with every output.
+    fn unfolded(&self, col: &Col, message: &ItemId) -> bool {
+        let st = self.view.state(col);
+        st.expanded.contains(message) != st.expand_all
+    }
+
+    /// The number beside a message: how many calls and thoughts led up to it.
+    fn gutter(&self, col: &Col, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        let items = items_of(replica!(self), col);
+        let run = fold::run(items, self.live(&col.node), ix);
+        if run.is_empty() {
+            return None;
+        }
+        let jobs = replica!(self).jobs(&col.node);
+        let failed = run
+            .iter()
+            .filter(|item| {
+                matches!(&item.body, ItemBody::Tool(c) if c.status == ToolStatus::Failed)
+                    || jobs
+                        .iter()
+                        .any(|j| j.state == JobState::Failed && j.item.as_ref() == Some(&item.id))
+            })
+            .count();
+        let mut about = fold::summary(&run);
+        if failed > 0 {
+            about = format!("{about} · {failed} failed");
+        }
+        let id = items[ix].id.clone();
+        let open = self.unfolded(col, &id);
+        let user = matches!(
+            items[ix].body,
+            ItemBody::Message {
+                role: Role::User,
+                ..
+            }
+        );
+        let color = match (failed > 0, open) {
+            (true, _) => p.bad,
+            (false, true) => p.ink,
+            (false, false) => p.ink3.opacity(0.7),
+        };
+        let at = col.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("fold-{id}")))
+                .test_support()
+                .absolute()
+                .left_0()
+                // Level with the first line of the message.
+                .top(px(if user { 16. } else { 0. }))
+                .w(px(if user { 11. } else { 18. }))
+                .flex()
+                .justify_end()
+                .cursor_pointer()
+                .text_size(px(11.))
+                .line_height(px(22.))
+                .text_color(color)
+                .hover(|d| d.text_color(if failed > 0 { p.bad } else { p.ink }))
+                .child(run.len().to_string())
+                .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
+                // Not the start of a text selection.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_item(&at, id.clone(), cx)))
+                .into_any_element(),
+        )
     }
 
     /// A tool call or a thought: one muted line, with the rest on demand.
@@ -336,12 +419,29 @@ impl App {
                 }
             }));
         let Some(role) = role else {
+            let items = items_of(replica!(self), col);
+            let folded = fold::behind(items, self.live(id), ix).map(|at| items[at].id.clone());
             let item = item.clone();
-            return row
-                .pb(px(8.))
-                .child(self.aside(col, &item, cx))
-                .into_any_element();
+            return match folded {
+                Some(message) if !self.unfolded(col, &message) => row.into_any_element(),
+                // A rule ties an opened run to the message it leads up to.
+                Some(_) => row
+                    .child(
+                        div()
+                            .border_l_2()
+                            .border_color(p.edge)
+                            .pl(px(8.))
+                            .pb(px(8.))
+                            .child(self.aside(col, &item, cx)),
+                    )
+                    .into_any_element(),
+                None => row
+                    .pb(px(8.))
+                    .child(self.aside(col, &item, cx))
+                    .into_any_element(),
+            };
         };
+        let row = row.relative().children(self.gutter(col, ix, cx));
         let Some(text) = self.text(col, ix, cx) else {
             return row.into_any_element();
         };
@@ -439,7 +539,12 @@ impl App {
 
     pub(super) fn selected_text(&self) -> Option<String> {
         let s = self.selection.as_ref().filter(|s| !s.is_empty())?;
-        Some(s.text(items_of(replica!(self), &s.chat)))
+        let items = items_of(replica!(self), &s.chat);
+        let live = self.live(&s.chat.node);
+        // What is folded away is not copied.
+        Some(s.text(items, |ix| {
+            fold::behind(items, &live, ix).is_some_and(|at| !self.unfolded(&s.chat, &items[at].id))
+        }))
     }
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {

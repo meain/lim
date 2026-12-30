@@ -117,10 +117,13 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
 
 /** A line that folds something away. */
 @Composable
-fun Fold(title: String, start: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun Fold(title: String, start: Boolean = false, bad: String? = null, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(start) }
     Column(Modifier.fillMaxWidth()) {
-        Dim((if (open) "▾  " else "▸  ") + title, Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp))
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp)) {
+            Dim((if (open) "▾  " else "▸  ") + title, Modifier.weight(1f, fill = false))
+            if (bad != null) Text("  " + bad, color = LocalPalette.current.bad, style = MaterialTheme.typography.bodySmall)
+        }
         if (open) content()
     }
 }

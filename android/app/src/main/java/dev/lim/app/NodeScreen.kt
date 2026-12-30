@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -269,13 +269,14 @@ private fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
 @Composable
 private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: List<Job>, view: (String) -> Unit) {
     val list = rememberLazyListState()
+    val entries = entries(detail.items.map { it.second }, jobs)
     val newest = detail.items.lastOrNull()?.let { it.first to it.second.getJSONObject("body").optString("text").length }
     // Follow the stream, unless the reader has scrolled back.
     LaunchedEffect(newest) {
         val info = list.layoutInfo
         val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
         if (detail.items.isNotEmpty() && (last >= info.totalItemsCount - 3 || info.totalItemsCount == 0)) {
-            list.scrollToItem(detail.items.size, Int.MAX_VALUE / 2)
+            list.scrollToItem(entries.size, Int.MAX_VALUE / 2)
         }
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
@@ -283,15 +284,27 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
             if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
             else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
         }
-        itemsIndexed(detail.items, key = { _, it -> it.first }) { _, (id, item) ->
-            Item(item, jobs.firstOrNull { it.item == id }, view)
-        }
+        items(entries, key = { it.key }) { Entry(it, jobs, view) }
     }
     if (jobs.isNotEmpty()) JobsBar(store, node, jobs, view)
     // Pinned above the composer.
     store.asks.filter { it.agent == node.id && it.type != "review" }.forEach { AskCard(store, it, header = false) }
     Composer("Reply", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
         store.send(Commands.prompt(node.id, it))
+    }
+}
+
+/** One item, or a run folded behind a line saying what it did. */
+@Composable
+fun Entry(entry: Entry, jobs: List<Job>, view: (String) -> Unit) {
+    @Composable
+    fun show(item: JSONObject) = Item(item, jobs.firstOrNull { it.item == item.getString("id") }, view)
+    if (entry.items.size == 1) return show(entry.items[0])
+    val failed = failures(entry.items, jobs)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Fold(summary(entry.items), bad = if (failed > 0) "$failed failed" else null) {
+            entry.items.forEach { show(it) }
+        }
     }
 }
 

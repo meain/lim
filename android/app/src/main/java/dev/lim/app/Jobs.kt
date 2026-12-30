@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -129,10 +129,7 @@ fun ColumnScope.JobView(store: Store, node: Node, detail: Detail, jobs: List<Job
                 if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
                 if (items.isEmpty()) Dim("No messages yet.", Modifier.padding(12.dp))
             }
-            itemsIndexed(items, key = { _, it -> it.getString("id") }) { _, item ->
-                val id = item.getString("id")
-                Item(item, jobs.firstOrNull { it.item == id }) { view(it) }
-            }
+            items(entries(items, jobs), key = { it.key }) { entry -> Entry(entry, jobs) { view(it) } }
         }
     } else {
         val command = remember(job.id, job.item, detail.revision) {
