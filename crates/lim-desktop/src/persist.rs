@@ -3,11 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use lim_core::Replica;
 use lim_proto::NodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::ui::letters::{Edits, node_of};
 use crate::view_state::{Col, View, ViewState};
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -25,6 +27,7 @@ pub struct Saved {
     /// Kept, so that what happens while the window is closed is marked too.
     known: Option<HashMap<NodeId, u64>>,
     unseen: HashSet<NodeId>,
+    letters: Edits,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -60,6 +63,7 @@ impl Saved {
             tree_width: view.tree_width,
             known: view.known.clone(),
             unseen: view.unseen.clone(),
+            letters: view.letters.clone(),
         }
     }
 
@@ -89,6 +93,9 @@ impl Saved {
         view.tree_width = self.tree_width;
         view.known.clone_from(&self.known);
         view.unseen.clone_from(&self.unseen);
+        let mut letters = self.letters.clone();
+        Arc::make_mut(&mut letters).retain(|key, _| replica.node(&node_of(key).into()).is_some());
+        view.letters = letters;
         view.opened = view.act.is_some();
     }
 
@@ -123,6 +130,8 @@ mod tests {
         view.show_archived = true;
         view.notice(&replica);
         view.unseen.insert("plan".into());
+        Arc::make_mut(&mut view.letters).insert("plan:1f".into(), "mine".into());
+        Arc::make_mut(&mut view.letters).insert("gone:1f".into(), "mine".into());
         let path = std::env::temp_dir().join(format!("lim-view-{}.json", std::process::id()));
         Saved::of(&view).store(&path).unwrap();
 
@@ -137,5 +146,6 @@ mod tests {
         assert!(back.show_archived);
         assert_eq!(back.known, view.known);
         assert!(back.unseen.contains("plan"));
+        assert_eq!(back.letters.keys().collect::<Vec<_>>(), ["plan:1f"]);
     }
 }

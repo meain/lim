@@ -79,7 +79,7 @@ const CHATS: [(&str, [&str; 4]); 7] = [
             "Compare event stores for one server and one user.",
             "SQLite in WAL mode is enough for this load and needs no extra process.",
             "Read 6 notes in this branch",
-            "I added a note, **Try SQLite**, under this note.",
+            "I added a note, **Try SQLite**, under this note. Here is a reply for the thread:\n\n```draft https://example.com/thread/42\nWe can keep events in **SQLite**:\n\n- one file, no extra process\n- 100,000 events replay in a second\n\nDetails in [LIM-42](https://example.com/LIM-42). Any objections before Thursday?\n```\n\nShall I make it shorter?",
         ],
     ),
     (

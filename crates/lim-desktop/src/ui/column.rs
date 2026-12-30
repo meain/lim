@@ -47,6 +47,7 @@ pub(super) fn button(
     primary: bool,
     p: Palette,
 ) -> Stateful<Div> {
+    let key: SharedString = key.into();
     let (bg, fg, edge) = if primary {
         (p.accent, p.on, p.accent)
     } else {
@@ -68,7 +69,9 @@ pub(super) fn button(
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .child(label.into())
-        .child(div().opacity(0.65).text_size(px(12.)).child(key.into()))
+        .when(!key.is_empty(), |d| {
+            d.child(div().opacity(0.65).text_size(px(12.)).child(key))
+        })
 }
 
 impl App {

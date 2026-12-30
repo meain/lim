@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
 use lim_core::draft::{Caret, Draft};
-use lim_core::{slash, units};
+use lim_core::{html, letter, slash, units};
 use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
 use serde::Serialize;
 
@@ -203,6 +203,19 @@ fn shown(markdown: &str, all: Vec<units::Unit>) -> Vec<NoteUnit> {
 pub fn place_comment(markdown: String, quote: String, start: u64) -> Option<u32> {
     let all = units::units(&markdown);
     units::place(&markdown, &all, &quote, start as usize).map(|i| i as u32)
+}
+
+/// Markdown as HTML for the clipboard.
+#[uniffi::export]
+pub fn markdown_html(markdown: String) -> String {
+    html::document(&markdown)
+}
+
+/// Where a draft is to be sent, from the first line of its fence; only a link
+/// that may be opened.
+#[uniffi::export]
+pub fn draft_link(info: String) -> Option<String> {
+    letter::link(&info).map(str::to_owned)
 }
 
 /// The units of a note being written in, and which of them is.

@@ -4,6 +4,7 @@
 mod chat;
 mod column;
 mod jobs;
+pub(crate) mod letters;
 mod menu;
 mod note;
 mod overlay;
@@ -143,6 +144,10 @@ pub struct App {
     line: Entity<InputState>,
     area: Entity<TextareaState>,
     editor: Entity<TextareaState>,
+    /// The draft being changed, what the agent wrote, and the field for it.
+    letter: Option<String>,
+    letter_original: String,
+    letter_field: Entity<TextareaState>,
     /// Parsed messages, kept once shown so that selection can ask where their text is.
     texts: HashMap<(NodeId, ItemId), chat::Text>,
     selection: Option<Selection>,
@@ -179,7 +184,17 @@ impl App {
                 .submit_on_enter(true)
         });
         let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10_000));
+        let letter_field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 30));
         let mut subscriptions = vec![
+            cx.subscribe_in(
+                &letter_field,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::Change => this.letter_typed(cx),
+                    InputEvent::Blur if window.is_window_active() => this.close_letter(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(&comment, window, |this, input, event, window, cx| {
                 if let InputEvent::PressEnter { secondary, .. } = event {
                     let _ = input;
@@ -282,6 +297,9 @@ impl App {
             line,
             area,
             editor,
+            letter: None,
+            letter_original: String::new(),
+            letter_field,
             texts: HashMap::new(),
             selection: None,
             selecting: false,
@@ -871,6 +889,7 @@ impl App {
                 Effect::ReadFile { node, path } => self.backend.file(&node, &path),
                 Effect::ReloadPage(col) => self.pages.borrow().reload(&col),
                 Effect::OpenInBrowser(col) => self.open_in_browser(&col, cx),
+                Effect::CopyLetter(col) => self.copy_letter(&col, cx),
                 Effect::Copy(text) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.show_toast("Copied", false, cx);
@@ -1054,7 +1073,7 @@ impl App {
             || self
                 .inputs
                 .values()
-                .chain([&self.area, &self.editor])
+                .chain([&self.area, &self.editor, &self.letter_field])
                 .any(|i| i.focus_handle(cx).is_focused(window))
             || self.comment.focus_handle(cx).is_focused(window)
             || self.line.focus_handle(cx).is_focused(window)
@@ -1128,6 +1147,7 @@ impl App {
         }
         if name == "escape" && typing {
             self.view.writing = None;
+            self.close_letter(window, cx);
             window.focus(&self.focus, cx);
             cx.notify();
             return true;
@@ -1140,7 +1160,7 @@ impl App {
         let focused = self
             .inputs
             .values()
-            .chain([&self.area, &self.editor])
+            .chain([&self.area, &self.editor, &self.letter_field])
             .find(|i| i.focus_handle(cx).is_focused(window))
             .cloned();
         if let Some(area) = focused {

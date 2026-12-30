@@ -97,7 +97,7 @@ fun BlockView(block: Block, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val type = MaterialTheme.typography
     when (block.kind) {
-        BlockKind.Code -> Text(
+        BlockKind.Code -> if (block.isLetter) LetterView(block, modifier) else Text(
             block.text,
             modifier.fillMaxWidth().background(p.raised).padding(8.dp),
             style = Code,

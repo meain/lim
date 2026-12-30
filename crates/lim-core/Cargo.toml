@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 lim-proto.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
 similar = "2"
 
 [dev-dependencies]

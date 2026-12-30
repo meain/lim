@@ -69,6 +69,15 @@ class LimTest {
     }
 
     @Test
+    fun aFenceEndsWithAsManyMarks() {
+        val parsed = blocks("````draft https://x.y\nHi\n\n```sh\nls\n```\n````\nafter\n~~~\na\n```\n~~~\n```js\nopen")
+        assertEquals(listOf("Hi\n\n```sh\nls\n```", "after", "a\n```", "open"), parsed.map { it.text })
+        assertEquals(listOf(true, false, false, false), parsed.map { it.isLetter })
+        assertEquals("draft https://x.y", parsed[0].info)
+        assertEquals(BlockKind.Paragraph, blocks("```a``` b").single().kind)
+    }
+
+    @Test
     fun inlineMarks() {
         assertEquals(
             listOf(Span("a ", Style.Plain), Span("b", Style.Code), Span(" ", Style.Plain), Span("c", Style.Bold)),

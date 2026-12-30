@@ -177,6 +177,8 @@ pub enum Effect {
     },
     /// To the clipboard.
     Copy(String),
+    /// The draft in a column, formatted.
+    CopyLetter(Col),
     Toast(String),
     /// `open` shows the node the command makes.
     Send {
@@ -249,6 +251,8 @@ pub struct ViewState {
     pub known: Option<HashMap<NodeId, u64>>,
     /// New, or an agent that finished a turn, and not opened since.
     pub unseen: HashSet<NodeId>,
+    /// The reader's changes to drafts agents wrote.
+    pub letters: crate::ui::letters::Edits,
     /// The node of the column the tree last followed.
     followed: Option<NodeId>,
     /// Agents visited, most recent last.
@@ -1783,6 +1787,7 @@ impl ViewState {
                     None => Self::toast("No checkbox here"),
                 };
             }
+            CopyDraft => return col.map(Effect::CopyLetter).into_iter().collect(),
             Comment => return self.start_comment(replica),
             Reply => {
                 let Some(c) = self.comment_at_cursor(replica) else {

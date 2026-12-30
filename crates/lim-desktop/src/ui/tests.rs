@@ -185,6 +185,93 @@ fn a_message_is_typed_and_answered(cx: &mut TestAppContext) {
     assert_eq!(cols(&view, cx), ["plan", "a7"]);
 }
 
+/// What was copied: as text, and as HTML if that was copied too.
+fn copied(cx: &mut VisualTestContext) -> (String, Option<String>) {
+    let item = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    (item.text().unwrap(), item.metadata().cloned())
+}
+
+/// Clicks what has `selector`.
+fn click_on(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(at, Modifiers::none());
+    frame(cx);
+}
+
+#[gpui_kit::test]
+fn a_draft_is_copied_and_changed_on_this_device_only(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update_in(cx, |app, window, cx| {
+        app.view.show("a5".into());
+        app.run(Vec::new(), window, cx);
+    });
+    frame(cx);
+    frame(cx);
+    assert!(cx.debug_bounds("draft").is_some());
+    assert!(cx.debug_bounds("draft-open").is_some());
+    keys(cx, "Y");
+    let (text, html) = copied(cx);
+    assert!(
+        text.starts_with("We can keep events in **SQLite**:"),
+        "{text}"
+    );
+    let html = html.expect("formatted");
+    assert!(
+        html.contains("<b>SQLite</b>:</p><p>&nbsp;</p><ul><li>one file"),
+        "{html}"
+    );
+
+    click_on("draft-edit", cx);
+    view.update_in(cx, |app, window, cx| assert!(app.typing(window, cx)));
+    keys(cx, "cmd-a");
+    cx.simulate_input("Mine.");
+    keys(cx, "escape");
+    frame(cx);
+    view.update_in(cx, |app, window, cx| {
+        assert!(!app.typing(window, cx));
+        assert!(app.letter.is_none());
+        let items = app.backend.replica().unwrap().items(&"a5".into());
+        assert!(!items.iter().any(|i| i.body.text().contains("Mine.")));
+    });
+    assert!(cx.debug_bounds("draft-edited").is_some());
+    keys(cx, "Y");
+    assert_eq!(copied(cx).0, "Mine.");
+    click_on("draft-markdown", cx);
+    assert_eq!(copied(cx), ("Mine.".into(), None));
+}
+
+#[gpui_kit::test]
+fn a_message_is_copied_with_its_formatting(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update_in(cx, |app, window, cx| {
+        app.view.show("a5".into());
+        app.run(Vec::new(), window, cx);
+    });
+    frame(cx);
+    frame(cx);
+    let menu = |cx: &mut VisualTestContext, entry: &'static str| {
+        let at = view.read_with(cx, |app, _| {
+            let list = &app.lists.values().next().unwrap().list;
+            let bounds = list.bounds_for_item(1).unwrap();
+            point(bounds.left() + px(40.), bounds.top() + px(6.))
+        });
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        frame(cx);
+        click_on(entry, cx);
+    };
+    menu(cx, "menu-copy");
+    let (text, html) = copied(cx);
+    assert!(
+        text.starts_with("SQLite in WAL mode") && html.is_none(),
+        "{text}"
+    );
+    menu(cx, "menu-copy-formatted");
+    let (again, html) = copied(cx);
+    assert_eq!(again, text);
+    assert!(html.unwrap().contains("<p>SQLite in WAL mode"));
+}
+
 /// What is in the message box of `node`.
 fn draft(view: &Entity<App>, node: &str, cx: &VisualTestContext) -> String {
     view.read_with(cx, |app, cx| {

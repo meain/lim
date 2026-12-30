@@ -89,6 +89,7 @@ make stop
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |
 | `/` at the start of a message | the agent's commands: `↑` `↓` move, `Tab` or `Enter` fills one in, `Esc` closes the list |
+| `Y` | copy the draft in this column |
 | `c` | comment on a paragraph, list item or line |
 | `i` / `Enter` / `e`, or a click | in a note: write there. `Esc` stops, `↑` `↓` go on to the next piece, `Enter` starts a new one, `Tab` `Shift-Tab` indent a list item |
 | `⌘z` / `⇧⌘z` | undo, redo your changes to the note |
@@ -122,6 +123,20 @@ Comments stay with the review until you send it back or accept; asking now sends
 Each top-level row has a colour, worn by everything under it and by the headers of its columns: the full colour on the column you are in, a tint on the rest. Mark the row (`Space k`) to choose it; others take turns.
 
 An agent's icon is its state: an amber dot needs you, a ring is working, a cross failed, a small dot is idle. Under a working agent's name is what it is doing. The bars beside it are its last hour, five minutes each: coloured for working, amber for waiting on you, red for failed.
+
+## Drafts
+
+When an agent writes something for you to send elsewhere, it comes in a box with buttons. **Copy** (`Y`) keeps the formatting when pasted into Teams, Mail or a document, **Copy markdown** copies the source, and **Open thread** opens the link the agent gave. What you change with **Edit** stays on that device: the agent does not see it.
+
+An agent makes one by fencing the text as `draft`, with a link if there is one:
+
+````
+```draft https://example.com/thread/42
+We can keep events in **SQLite**.
+```
+````
+
+A right click on a message or a piece of a note copies that, or the selection, with its formatting (on the phone, "Copy…"). On Linux formatted copies are markdown.
 
 ## Terminals
 

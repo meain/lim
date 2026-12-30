@@ -199,7 +199,10 @@ private fun Note(store: Store, node: Node, detail: Detail) {
         }
         placed[i]?.forEach { Comment(store, node.id, it) }
         if (picked == i && at < 0) {
-            if (editable) Button({ write(i) }) { Text("Edit") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (editable) Button({ write(i) }) { Text("Edit") }
+                CopyMenu(unit.source)
+            }
             NewComment(store, node, note.getLong("revision"), unit) { picked = -1 }
         }
     }
@@ -448,7 +451,10 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
         "message" -> if (body.optString("role") == "user") {
             Markdown(body.getString("text"), pad.background(p.chrome).padding(8.dp))
         } else {
-            Markdown(body.getString("text"), pad)
+            Column(pad) {
+                Markdown(body.getString("text"))
+                CopyMenu(body.getString("text"))
+            }
         }
         "thought" -> Column(pad) { Fold("Thought") { Dim(body.getString("text")) } }
         "tool" -> Column(pad) {

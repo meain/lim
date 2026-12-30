@@ -1,6 +1,8 @@
 //! The reducer the server and every client share. No IO, no clock, no randomness.
 
 pub mod draft;
+pub mod html;
+pub mod letter;
 pub mod merge;
 pub mod slash;
 pub mod units;

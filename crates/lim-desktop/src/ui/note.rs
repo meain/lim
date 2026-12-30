@@ -13,7 +13,6 @@ use lim_proto::{Actor, NodeId, NodeKind};
 use super::menu::Target;
 use super::{App, replica};
 use crate::margin::{Margin, unit_of};
-use crate::mermaid;
 use crate::view_state::{Col, Writing};
 
 impl App {
@@ -359,7 +358,7 @@ impl App {
     ) -> AnyElement {
         let view = |text: String| {
             TextView::markdown((SharedString::from(node.to_string()), j), text)
-                .markdown_extensions(mermaid::extensions(self.dark))
+                .markdown_extensions(self.extensions(node, cx))
                 .selectable(true)
         };
         match unit.kind {

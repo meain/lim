@@ -12,9 +12,24 @@ data class Block(
     val start: Int,
     val end: Int,
     val level: Int = 0,
-)
+    /** What follows the marks on the first line of a fence. */
+    val info: String = "",
+) {
+    /** Whether an agent drafted this to be sent elsewhere. */
+    val isLetter get() = kind == BlockKind.Code && info.substringBefore(' ') == "draft"
+}
 
 private val HEADING = Regex("""^(#{1,6})\s+(.*)""")
+/** At least three marks. A fence ends with as many or more, and nothing else. */
+private val FENCE = Regex("""^ {0,3}(`{3,}|~{3,})\s*(.*?)\s*$""")
+
+/** The marks and info of a line that opens a fence. */
+private fun fence(line: String): Pair<String, String>? {
+    val (marks, info) = FENCE.find(line)?.destructured ?: return null
+    // Backticks after them make it code in a line of text.
+    return if (marks[0] == '`' && '`' in info) null else marks to info
+}
+
 private val BULLET = Regex("""^(\s*)(?:[-*+]|(\d+\.))\s+(.*)""")
 
 fun blocks(markdown: String): List<Block> {
@@ -29,26 +44,29 @@ fun blocks(markdown: String): List<Block> {
         chars = index
         return bytes
     }
-    fun add(kind: BlockKind, text: String, from: Int, to: Int, level: Int = 0) {
+    fun add(kind: BlockKind, text: String, from: Int, to: Int, level: Int = 0, info: String = "") {
         val begin = at[from]
         val finish = at[to] + lines[to].length
-        out += Block(kind, text, markdown.substring(begin, finish), byteAt(begin), byteAt(finish), level)
+        out += Block(kind, text, markdown.substring(begin, finish), byteAt(begin), byteAt(finish), level, info)
     }
     fun plain(line: String) =
-        line.isNotBlank() && !line.startsWith("```") && !HEADING.matches(line) && !BULLET.matches(line)
+        line.isNotBlank() && fence(line) == null && !HEADING.matches(line) && !BULLET.matches(line)
 
     var i = 0
     while (i < lines.size) {
         val line = lines[i]
         val heading = HEADING.find(line)
         val bullet = BULLET.find(line)
+        val fence = fence(line)
         when {
             line.isBlank() -> i++
-            line.startsWith("```") -> {
+            fence != null -> {
+                val (marks, info) = fence
+                fun ends(line: String) = fence(line)?.let { (m, i) -> m.startsWith(marks) && i.isEmpty() } == true
                 var end = i + 1
-                while (end < lines.size && !lines[end].startsWith("```")) end++
+                while (end < lines.size && !ends(lines[end])) end++
                 val last = minOf(end, lines.size - 1)
-                add(BlockKind.Code, lines.subList(i + 1, end).joinToString("\n"), i, last)
+                add(BlockKind.Code, lines.subList(i + 1, end).joinToString("\n"), i, last, info = info)
                 i = last + 1
             }
             heading != null -> {

@@ -1,4 +1,5 @@
 mod backend;
+mod clipboard;
 mod config;
 mod fixture;
 mod fold;

@@ -43,7 +43,12 @@ const MAX_CHILD_AGENTS: usize = 10;
 const INSTRUCTIONS: &str = "Widgets are live views: change one in place instead of posting \
 another. To show new state, call post_widget with the widget's node id (returned when it \
 was posted, and listed by read_tree). Keep its title stable and put what changes in the \
-blocks. Post a second widget only for a different subject, with new: true.";
+blocks. Post a second widget only for a different subject, with new: true.
+
+When you write something for the user to send elsewhere, such as a reply, an email or a post, \
+put just that text in a fenced block whose language is draft, followed by the https link of \
+the thread if you know it: ```draft https://example.com/thread. Write it in markdown; the user \
+can copy it formatted. Use four backticks if it has a code block in it.";
 
 #[derive(Deserialize)]
 struct Request {

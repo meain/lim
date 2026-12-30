@@ -15,9 +15,9 @@ use lim_proto::{
 };
 
 use super::jobs::state_word;
+use super::menu::Target;
 use super::{App, replica};
 use crate::fold;
-use crate::mermaid;
 use crate::selection::{Pos, Selection};
 use crate::view_state::{Col, View};
 
@@ -512,7 +512,17 @@ impl App {
                     .into_any_element(),
             };
         };
-        let row = row.relative().children(self.gutter(col, ix, cx));
+        let asked = col.clone();
+        let row = row
+            .relative()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let target = Target::Message(asked.clone(), ix);
+                    this.open_menu(target, event.position, window, cx);
+                }),
+            )
+            .children(self.gutter(col, ix, cx));
         let Some(text) = self.text(col, ix, cx) else {
             return row.into_any_element();
         };
@@ -524,7 +534,7 @@ impl App {
             .font_family(self.read_font())
             .child(
                 TextView::new(&text)
-                    .markdown_extensions(mermaid::extensions(self.dark))
+                    .markdown_extensions(self.extensions(id, cx))
                     .selectable(false),
             );
         if role == Role::User {

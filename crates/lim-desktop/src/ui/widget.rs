@@ -8,7 +8,6 @@ use lim_proto::{NodeId, NodeKind, Widget, WidgetBlock};
 
 use super::column::button;
 use super::{App, hint, icon, kind_icon, replica};
-use crate::mermaid;
 use crate::view_state::{Col, ViewState};
 
 impl App {
@@ -29,7 +28,7 @@ impl App {
                 Some(match block {
                     WidgetBlock::Markdown { text } => div().child(
                         TextView::markdown(SharedString::from(format!("{node}-{i}")), text.clone())
-                            .markdown_extensions(mermaid::extensions(self.dark)),
+                            .markdown_extensions(self.extensions(node, cx)),
                     ),
                     WidgetBlock::Metric { label, value } => div()
                         .child(

@@ -8,7 +8,9 @@ use gpui_kit::*;
 
 use lim_proto::{AgentStatus, AskKind, MarkColor, NodeId, NodeKind, TerminalStatus};
 
+use super::chat::items_of;
 use super::{App, icon, replica};
+use crate::clipboard;
 use crate::keys::Act;
 use crate::margin::Margin;
 use crate::view_state::{Col, ColumnKind, EMOJI, Effect, View, column_kind};
@@ -28,6 +30,8 @@ pub(super) enum Target {
     Head(Col),
     /// A column's "more" button: everything the column can do.
     More(Col),
+    /// A message of a chat.
+    Message(Col, usize),
     /// A paragraph of a note.
     Block(Col, usize),
     /// A line of a diff.
@@ -45,6 +49,8 @@ enum Run {
     Act(Act),
     Open,
     Copy(String),
+    /// Markdown to be pasted formatted.
+    Formatted(String),
     Emoji(&'static str),
 }
 
@@ -61,6 +67,22 @@ fn entry(act: Act, label: &'static str, icon: IconName) -> Entry {
         label,
         icon,
     }
+}
+
+/// The two ways to copy markdown.
+fn copies(text: String, label: &'static str) -> Vec<Entry> {
+    vec![
+        Entry {
+            run: Run::Copy(text.clone()),
+            label,
+            icon: IconName::Copy,
+        },
+        Entry {
+            run: Run::Formatted(text),
+            label: "Copy formatted",
+            icon: IconName::ClipboardType,
+        },
+    ]
 }
 
 fn new_entries() -> Vec<Entry> {
@@ -262,6 +284,26 @@ impl App {
                 };
                 vec![place, content, manage]
             }
+            Target::Message(col, ix) => {
+                let selected = self.selection.as_ref().filter(|s| s.chat == *col);
+                let selected = selected.and_then(|_| self.selected_text());
+                let whole = selected.is_none();
+                let text = selected.or_else(|| {
+                    let item = items_of(replica, col).get(*ix)?;
+                    Some(item.body.text().to_owned())
+                });
+                let Some(text) = text else {
+                    return Vec::new();
+                };
+                vec![copies(
+                    text,
+                    if whole {
+                        "Copy message"
+                    } else {
+                        "Copy selection"
+                    },
+                )]
+            }
             Target::Block(col, block) => {
                 let margin = Margin::new(replica, &col.node);
                 let commented = margin.is_some_and(|m| !m.comments(*block).is_empty());
@@ -276,13 +318,8 @@ impl App {
                 let Some(source) = self.block_source(col, *block) else {
                     return vec![thread];
                 };
-                let copy = Entry {
-                    run: Run::Copy(source),
-                    label: "Copy paragraph",
-                    icon: IconName::Copy,
-                };
                 vec![
-                    vec![copy],
+                    copies(source, "Copy paragraph"),
                     vec![
                         entry(Act::Comment, "Comment", IconName::MessageSquare),
                         entry(Act::EditNote, "Write here", IconName::SquarePen),
@@ -318,6 +355,10 @@ impl App {
         self.menu = None;
         let act = match run {
             Run::Copy(text) => return self.run(vec![Effect::Copy(text)], window, cx),
+            Run::Formatted(text) => {
+                clipboard::write_formatted(&text, cx);
+                return self.show_toast("Copied with formatting", false, cx);
+            }
             Run::Open => {
                 if let Target::Ask(id) = target {
                     let before = self.position();
@@ -338,7 +379,7 @@ impl App {
         };
         let on = match target {
             Target::Row(id) | Target::Add(id) | Target::Ask(id) => Some(id),
-            Target::Tree => None,
+            Target::Tree | Target::Message(..) => None,
             Target::Head(col) | Target::More(col) => {
                 use Act::*;
                 // Marking is of the node, whatever its column shows.
@@ -473,6 +514,7 @@ impl App {
                     Run::Act(act) => (act.name(), self.keymap.shortest(*act)),
                     Run::Open => ("open", "Enter".to_owned()),
                     Run::Copy(_) => ("copy", String::new()),
+                    Run::Formatted(_) => ("copy-formatted", String::new()),
                     // Drawn by `marks`, never as a row.
                     Run::Emoji(_) => ("emoji", String::new()),
                 };

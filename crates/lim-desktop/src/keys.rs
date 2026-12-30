@@ -114,6 +114,8 @@ actions! {
     Reload "reload" ["r"] [Page, Terminal] "Reload, or restart";
     Browser "browser" ["b"] [Page] "Open in the browser";
 
+    CopyDraft "copy_draft" ["Y"] [Chat, Note, Widget] "Copy the draft";
+
     EditNote "edit" ["e", "i"] [Note] "Write";
     Tick "tick" ["t"] [Note] "Tick or untick";
     Comment "comment" ["c"] [Note, Review] "Comment";
