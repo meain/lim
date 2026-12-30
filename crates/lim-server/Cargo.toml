@@ -4,6 +4,7 @@ description = "Lim server: storage, socket, scheduler."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 lim-proto.workspace = true

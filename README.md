@@ -155,3 +155,7 @@ make lint
 ```
 
 Tests against real agents are ignored by default because they use your model accounts. See `docs/ARCHITECTURE.md` for how the pieces fit.
+
+## License
+
+[Apache 2.0](LICENSE).

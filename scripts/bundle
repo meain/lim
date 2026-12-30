@@ -24,7 +24,7 @@ cargo build --release --locked -p lim-server -p lim-desktop ${LIM_FEATURES:+--fe
 app=$CARGO_TARGET_DIR/Lim.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp packaging/Lim.icns "$app/Contents/Resources/"
+cp packaging/Lim.icns LICENSE "$app/Contents/Resources/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist >"$app/Contents/Info.plist"
 
 for name in lim lim-server; do

@@ -4,6 +4,7 @@ description = "The pure apply(event) reducer shared by the Lim server and client
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 lim-proto.workspace = true
