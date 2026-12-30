@@ -2,6 +2,15 @@
 
 An agent development environment: a server that owns your tree and runs coding agents, a desktop app, and an Android app.
 
+<img src="https://github.com/user-attachments/assets/875a51ac-d15a-4ae6-9d8d-88b6c98fd20a" alt="The tree of notes and agents with two waiting questions above it, next to a note with a margin comment and an agent chat asking which fix to use" />
+
+Review an agent's work by what changes in behaviour, or read the diff, grouped with the riskiest part first:
+
+<p>
+  <img src="https://github.com/user-attachments/assets/3c732a25-540c-4256-a3b1-151e926a05a7" width="49%" alt="A review listing before and after behaviour for three cases, what is unchanged, and what the reviewer is unsure about" />
+  <img src="https://github.com/user-attachments/assets/2d726992-610e-40f9-b044-0dd586856de6" width="49%" alt="The same review as a diff, with each change under a heading that says why it matters" />
+</p>
+
 ## Install on a Mac
 
 For Apple Silicon and macOS 14 or later. Build the disk image with `make app` (it lands in `target/bundle/Lim.dmg`), or take it from a GitHub release (pushing a `v*` tag makes one), then drag Lim into Applications.
