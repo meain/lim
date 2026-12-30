@@ -888,3 +888,33 @@ fn marking_keeps_colour_and_emoji_apart_until_cleared() {
     sim.press("space k x");
     assert!(mark(&sim).is_empty());
 }
+
+#[test]
+fn the_tree_follows_the_focused_column() {
+    let mut s = Sim::new();
+    let marked = |s: &Sim| s.view.items(&s.replica)[s.view.cur].to_string();
+    for (i, node) in [(0, "a1"), (1, "plan"), (2, "a7")] {
+        s.view.act = Some(i);
+        s.view.follow(&s.replica);
+        assert_eq!(marked(&s), node);
+    }
+    // A column inside a folded node is unfolded to.
+    s.view.closed = s.replica.path(&"a1".into())[..1]
+        .iter()
+        .map(|n| n.id.clone())
+        .collect();
+    s.view.act = Some(0);
+    assert!(s.view.follow(&s.replica));
+    assert_eq!(marked(&s), "a1");
+    // Folding it again leaves it folded, with the parent marked.
+    let parent = s
+        .replica
+        .node(&"a1".into())
+        .unwrap()
+        .parent
+        .clone()
+        .unwrap();
+    s.view.closed.insert(parent.clone());
+    assert!(!s.view.follow(&s.replica));
+    assert_eq!(marked(&s), parent.to_string());
+}

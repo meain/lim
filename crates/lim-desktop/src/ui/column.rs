@@ -182,6 +182,7 @@ impl App {
             // Named by node and view, so that element state moves with the column.
             .id(name)
             .test_support()
+            .debug_selector(move || format!("column-{i}"))
             .group("column")
             .drag_over::<DragColumn>(move |style, _, _, _| style.bg(p.raised))
             .on_drop(cx.listener(move |this, drag: &DragColumn, _, cx| {

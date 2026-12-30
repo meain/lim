@@ -229,6 +229,8 @@ pub struct ViewState {
     pub dashboard: bool,
     /// Widget under the cursor on the dashboard.
     pub dash: usize,
+    /// The node of the column the tree last followed.
+    followed: Option<NodeId>,
     /// Agents visited, most recent last.
     pub recent: Vec<NodeId>,
     /// What the server can start.
@@ -1144,6 +1146,40 @@ impl ViewState {
         {
             self.cur = inbox + i;
         }
+    }
+
+    /// Marks the node of the focused column in the tree, or the nearest of its
+    /// parents that shows. A newly focused one is unfolded to. True if it is
+    /// new, and so worth scrolling to.
+    pub fn follow(&mut self, replica: &Replica) -> bool {
+        let Some(id) = self.active().map(|c| c.node.clone()) else {
+            self.followed = None;
+            return false;
+        };
+        if replica.node(&id).is_none() {
+            return false;
+        }
+        let path: Vec<NodeId> = replica.path(&id).iter().map(|n| n.id.clone()).collect();
+        let new = self.followed.as_ref() != Some(&id);
+        if new {
+            for parent in &path[..path.len() - 1] {
+                self.closed.remove(parent);
+            }
+            self.followed = Some(id);
+        }
+        // The inbox entry of the same agent will do.
+        let items = self.items(replica);
+        if items.get(self.cur) != path.last() {
+            let rows = self.visible(replica);
+            let shown = path
+                .iter()
+                .rev()
+                .find(|id| rows.iter().any(|(_, n)| n.id == **id));
+            if let Some(shown) = shown {
+                self.put_cursor(shown, replica);
+            }
+        }
+        new
     }
 
     pub fn run(&mut self, act: Act, replica: &Replica, keymap: &Keymap) -> Vec<Effect> {

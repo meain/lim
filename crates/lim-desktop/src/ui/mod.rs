@@ -1076,6 +1076,14 @@ impl App {
         )
     }
 
+    /// Scrolls the tree to the row under its cursor.
+    fn reveal_row(&self) {
+        let inbox = ViewState::inbox_len(replica!(self));
+        // Child 0 of the tree is the inbox, the rows follow.
+        self.tree_scroll
+            .scroll_to_item(self.view.cur.checked_sub(inbox).map_or(0, |r| r + 1));
+    }
+
     /// Keeps whatever the keyboard just moved to on screen.
     fn reveal(&mut self, before: (Option<usize>, usize, usize, Option<usize>)) {
         let now = self.position();
@@ -1085,20 +1093,8 @@ impl App {
         {
             self.strip.scroll_to_item(a);
         }
-        // The tree marks the node of the column you are in.
-        if (opened || before.0 != now.0)
-            && now.0.is_some()
-            && let Some(id) = self.view.focused_id(replica!(self))
-            && self.view.items(replica!(self)).get(self.view.cur) != Some(&id)
-        {
-            self.view.put_cursor(&id, replica!(self));
-        }
-        let now = self.position();
         if before.1 != now.1 || opened {
-            let inbox = ViewState::inbox_len(replica!(self));
-            // Child 0 of the tree is the inbox, the rows follow.
-            self.tree_scroll
-                .scroll_to_item(now.1.checked_sub(inbox).map_or(0, |r| r + 1));
+            self.reveal_row();
         }
         if before.2 != now.2 {
             self.dash_scroll.scroll_to_item(now.2);
@@ -1472,6 +1468,10 @@ pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>, p: Pal
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // However the focus moved, the tree marks the column you are in.
+        if self.view.follow(replica!(self)) {
+            self.reveal_row();
+        }
         self.keep_view();
         let strip = f32::from(window.viewport_size().width) - sidebar::WIDTH;
         let wanted: Vec<f32> = self

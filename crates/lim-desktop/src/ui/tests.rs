@@ -469,6 +469,19 @@ fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui_kit::test]
+fn clicking_a_column_marks_its_node_in_the_tree(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    keys(cx, "l");
+    for (column, node) in [("column-1", "plan"), ("column-0", "a1")] {
+        click(cx, column);
+        view.read_with(cx, |app, _| {
+            let items = app.view.items(app.backend.replica().unwrap());
+            assert_eq!(items[app.view.cur], node.into());
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_row_is_managed_from_its_menu_without_opening_it(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     keys(cx, "l");
