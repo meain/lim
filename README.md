@@ -36,6 +36,7 @@ pkill lim-server
 | drag the tree's right edge | widen or narrow it; a double click puts it back |
 | right click, or `+` `⋯` on a tree row | menu for a row, the tree, an inbox entry, a column header, a paragraph or a diff line |
 | `<` `>` `=` `q` | move, widen, close a column |
+| `Space b` | the agent's subagents and background commands: `j` `k` move, `Enter` opens one read only, `x` stops it and what is under it, `h` `l` fold |
 | `A` / `Space Z` | archive (stops its agents), list and restore |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
