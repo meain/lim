@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lim_proto::{
     AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HarnessRef, Item, ItemBody, ItemId,
@@ -34,6 +35,14 @@ pub struct Content {
     /// `files`, not described by the log.
     grid: Option<Grid>,
     scrollback: Option<Arc<Vec<Line>>>,
+    version: u64,
+}
+
+/// Never the same twice, so that not even content that was dropped and loaded
+/// again passes for what it was.
+fn next_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl PartialEq for Content {
@@ -53,6 +62,12 @@ impl PartialEq for Content {
 }
 
 impl Content {
+    /// Differs whenever anything but the transcript or a terminal's screen
+    /// does, for what is worked out from the rest to be kept.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -265,6 +280,7 @@ impl Replica {
                 .into_iter()
                 .map(|v| (v.path, v.hash))
                 .collect(),
+            version: next_version(),
             ..Content::default()
         };
         content.replace(&detail.items);
@@ -287,6 +303,7 @@ impl Replica {
             && content.changes.as_ref().is_some_and(|c| c.end == end)
         {
             content.files.insert(path, Arc::new(lines));
+            content.version = next_version();
         }
     }
 
@@ -415,10 +432,10 @@ impl Replica {
             }
             Event::ScheduleRemoved { schedule } => self.schedules.retain(|s| s.id != *schedule),
             Event::ItemAdded { node, item } | Event::ItemUpdated { node, item } => {
-                self.content_mut(node).put(item);
+                self.transcript_mut(node).put(item);
             }
             Event::TextAppended { node, item, text } => {
-                if let Some(item) = self.content_mut(node).item_mut(item) {
+                if let Some(item) = self.transcript_mut(node).item_mut(item) {
                     match &mut item.body {
                         ItemBody::Message { text: t, .. } | ItemBody::Thought { text: t } => {
                             t.push_str(text)
@@ -635,8 +652,16 @@ impl Replica {
             .count()
     }
 
-    fn content_mut(&mut self, node: &NodeId) -> &mut Content {
+    /// To change the items of, which [`Content::version`] leaves out.
+    fn transcript_mut(&mut self, node: &NodeId) -> &mut Content {
         self.content.entry(node.clone()).or_default()
+    }
+
+    /// To change anything else of.
+    fn content_mut(&mut self, node: &NodeId) -> &mut Content {
+        let content = self.transcript_mut(node);
+        content.version = next_version();
+        content
     }
 
     fn agent_mut(&mut self, node: &NodeId) -> Option<&mut lim_proto::AgentInfo> {

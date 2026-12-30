@@ -298,3 +298,30 @@ fn stored_events_apply_once_and_unknown_ones_are_ignored() {
     let newer: Event = serde_json::from_str(r#"{"type":"invented_later","x":1}"#).unwrap();
     assert_eq!(newer, Event::Unknown);
 }
+
+/// What is kept from content is thrown away by its version alone.
+#[test]
+fn the_version_tells_when_anything_but_the_transcript_changed() {
+    let mut kept = 0;
+    for seed in 1..40 {
+        let mut replica = Replica::new();
+        let mut rest = std::collections::HashMap::new();
+        for envelope in log(seed, 300) {
+            replica.apply(&envelope);
+            let nodes: Vec<NodeId> = replica.walk().map(|(_, n)| n.id.clone()).collect();
+            for id in nodes {
+                let Some(content) = replica.content(&id) else {
+                    continue;
+                };
+                let mut detail = replica.detail(&id).unwrap();
+                detail.items.clear();
+                let now = (content.version(), detail);
+                if let Some(before) = rest.insert(id, now.clone()) {
+                    assert!(before.0 != now.0 || before.1 == now.1, "{envelope:?}");
+                    kept += usize::from(before.0 == now.0);
+                }
+            }
+        }
+    }
+    assert!(kept > 0);
+}
