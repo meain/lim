@@ -30,6 +30,8 @@ pub enum Step {
         contents: String,
     },
     Usage(Usage),
+    /// Names the session.
+    Title(String),
     /// Stays running until cancelled.
     Hang,
     /// The process dies.
@@ -162,6 +164,7 @@ impl FakeSession {
                         .map_err(|e| Error::Other(e.to_string()))?;
                 }
                 Step::Usage(usage) => (self.sink)(HarnessEvent::Usage(usage)),
+                Step::Title(title) => (self.sink)(HarnessEvent::Title(title)),
                 Step::Hang => {
                     self.state = State::Hanging;
                     return Ok(());

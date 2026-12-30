@@ -1,6 +1,7 @@
 //! One agent process and the connection to it.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -42,6 +43,8 @@ pub(super) struct State {
     /// Input and output tokens of the turn that is ending.
     turn_tokens: Option<(u64, u64)>,
     session: String,
+    /// Where to list sessions for their titles, if that is how they are read.
+    list_titles: Option<PathBuf>,
     capabilities: Capabilities,
     model: Option<Selector>,
     mode: Option<Selector>,
@@ -73,6 +76,7 @@ impl Shared {
                 next_ask: 0,
                 turn_tokens: None,
                 session: String::new(),
+                list_titles: None,
                 capabilities: Capabilities::default(),
                 model: None,
                 mode: None,
@@ -153,6 +157,11 @@ impl Shared {
                 {
                     selector.current = mode;
                     self.ready(&state);
+                }
+            }
+            acp::SessionUpdate::SessionInfoUpdate(update) => {
+                if let Some(title) = update.title.value() {
+                    self.emit([HarnessEvent::Title(title.clone())]);
                 }
             }
             _ if state.replaying => {}
@@ -575,6 +584,9 @@ async fn open(
         let mut state = shared.lock();
         state.capabilities = config.capabilities();
         state.capabilities.resume = can_resume || agent.load_session;
+        if config.title_from_list && agent.session_capabilities.list.is_some() {
+            state.list_titles = Some(spec.cwd.clone());
+        }
     }
 
     let mcp: Vec<acp::McpServer> = spec
@@ -739,6 +751,7 @@ fn prompt(
     let label = config.label.clone();
     let hint = config.login_hint.clone();
     let fatal = config.login_is_fatal;
+    let (connection, session) = (cx.clone(), id.clone());
     cx.send_request(acp::PromptRequest::new(
         id.clone(),
         vec![acp::ContentBlock::Text(acp::TextContent::new(text))],
@@ -774,8 +787,44 @@ fn prompt(
             }
         };
         shared.end_turn(&mut state, reason);
+        if let Some(cwd) = state.list_titles.clone() {
+            drop(state);
+            read_title(&connection, &shared, session, cwd)?;
+        }
         Ok(())
     })
+}
+
+/// Looks the session up in `session/list` and reports its title.
+fn read_title(
+    cx: &ConnectionTo<Agent>,
+    shared: &Arc<Shared>,
+    id: acp::SessionId,
+    cwd: PathBuf,
+) -> Result<(), agent_client_protocol::Error> {
+    let shared = shared.clone();
+    cx.send_request(acp::ListSessionsRequest::new().cwd(cwd))
+        // A title is not worth ending the session over.
+        .on_receiving_result(async move |result| {
+            let found = result
+                .ok()
+                .and_then(|list| list.sessions.into_iter().find(|s| s.session_id == id));
+            if let Some(title) = found.and_then(|s| s.title)
+                && !is_placeholder(&title)
+            {
+                let _state = shared.lock();
+                shared.emit([HarnessEvent::Title(title)]);
+            }
+            Ok(())
+        })
+}
+
+/// OpenCode's name for a session it has not titled yet.
+fn is_placeholder(title: &str) -> bool {
+    ["New session - ", "Child session - "]
+        .iter()
+        .filter_map(|prefix| title.strip_prefix(prefix))
+        .any(|at| at.starts_with(|c: char| c.is_ascii_digit()) && at.ends_with('Z'))
 }
 
 fn permission(
@@ -1165,5 +1214,23 @@ mod tests {
         assert!(withdrawn);
         commands.send(Command::Shutdown).unwrap();
         task.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn titles_come_from_updates_but_not_placeholders() {
+        let (send, mut events) = mpsc::unbounded_channel();
+        let shared = Shared::new(Arc::new(move |e| {
+            let _ = send.send(e);
+        }));
+        for update in [
+            json!({ "sessionUpdate": "session_info_update", "_meta": {} }),
+            json!({ "sessionUpdate": "session_info_update", "title": "Fix it" }),
+        ] {
+            shared.update(serde_json::from_value(update).unwrap());
+        }
+        assert!(matches!(events.try_recv(), Ok(HarnessEvent::Title(t)) if t == "Fix it"));
+        assert!(events.try_recv().is_err());
+        assert!(is_placeholder("New session - 2026-12-30T04:11:22.496Z"));
+        assert!(!is_placeholder("New session - naming"));
     }
 }

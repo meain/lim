@@ -349,6 +349,7 @@ impl Actor_ {
                 let side = vec![set_agent(&self.node, "session", session)];
                 self.commit(&mut state, events, side);
             }
+            HarnessEvent::Title(title) => self.retitle(&title),
             HarnessEvent::ItemStarted(item) => self.item(item, true),
             HarnessEvent::ItemUpdated(item) => self.item(item, false),
             HarnessEvent::TextDelta { item, text } => {
@@ -452,6 +453,30 @@ impl Actor_ {
                 }
             }
         }
+    }
+
+    /// Takes the agent's title, unless someone has named the node since.
+    fn retitle(&mut self, title: &str) {
+        if title.trim().is_empty() {
+            return;
+        }
+        let title = commands::headline(title);
+        let mut state = self.inner.state();
+        let Ok(row) = state.store.agent(&self.node) else {
+            return;
+        };
+        let Some(node) = state.replica.node(&self.node) else {
+            return;
+        };
+        if row.auto_title.as_ref() != Some(&node.title) || node.title == title {
+            return;
+        }
+        let side = vec![set_agent(&self.node, "auto_title", title.clone())];
+        let event = Event::NodeRenamed {
+            node: self.node.clone(),
+            title,
+        };
+        self.commit(&mut state, vec![event], side);
     }
 
     fn item(&mut self, mut item: Item, started: bool) {

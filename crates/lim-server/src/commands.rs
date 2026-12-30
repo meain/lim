@@ -416,10 +416,9 @@ fn run(
                 .node(&node)
                 .is_some_and(|n| n.title == UNTITLED)
             {
-                out.events.push(Event::NodeRenamed {
-                    node,
-                    title: title_from(&text),
-                });
+                let title = title_from(&text);
+                out.side.push(set_agent(&node, "auto_title", title.clone()));
+                out.events.push(Event::NodeRenamed { node, title });
             }
         }
         Command::Interrupt { node } => {
@@ -695,6 +694,7 @@ pub(crate) fn add_node(
                 title = first_prompt
                     .as_deref()
                     .map_or_else(|| UNTITLED.to_owned(), title_from);
+                out.side.push(set_agent(&id, "auto_title", title.clone()));
             }
             start = true;
             out.events

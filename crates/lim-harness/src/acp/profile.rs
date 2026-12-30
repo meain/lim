@@ -38,6 +38,9 @@ pub struct AcpConfig {
     /// Not being logged in ends the session. Off where each model has its own
     /// login, so that another one can be picked.
     pub login_is_fatal: bool,
+    /// Ask for the session's title with `session/list` after each turn, for an
+    /// agent that does not send it as an update.
+    pub title_from_list: bool,
     pub tap: Option<FrameTap>,
 }
 
@@ -76,6 +79,7 @@ impl AcpConfig {
             install_hint: "install @agentclientprotocol/claude-agent-acp or set LIM_CLAUDE_ACP"
                 .into(),
             login_is_fatal: true,
+            title_from_list: false,
             tap: None,
         }
     }
@@ -97,6 +101,7 @@ impl AcpConfig {
                     .into(),
             install_hint: "install opencode or set LIM_OPENCODE".into(),
             login_is_fatal: false,
+            title_from_list: true,
             tap: None,
         }
     }

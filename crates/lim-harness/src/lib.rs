@@ -93,6 +93,8 @@ pub enum HarnessEvent {
         id: AskId,
     },
     Usage(Usage),
+    /// The agent's own name for the session. It may change.
+    Title(String),
     TurnEnded {
         reason: StopReason,
     },

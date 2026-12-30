@@ -382,8 +382,8 @@ private fun StartAgent(store: Store, close: () -> Unit) {
         OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
         Button(
             onClick = {
-                // Left blank, the server titles the agent from its prompt.
-                val name = title.trim().ifEmpty { if (prompt.isBlank()) harness?.label ?: "Agent" else "" }
+                // Left blank, the server names the agent.
+                val name = title.trim()
                 store.send(
                     Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.ifBlank { null }, model, mode),
                     openCreated = true,

@@ -90,6 +90,14 @@ impl Store {
              UPDATE comments SET json = json_set(json, '$.sent', json('true'))
                  WHERE delivered = 1 AND json_extract(json, '$.sent') IS NOT 1;",
         )?;
+        let titled: bool = db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('agents') WHERE name = 'auto_title'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !titled {
+            db.execute_batch("ALTER TABLE agents ADD COLUMN auto_title TEXT")?;
+        }
         Ok(Self { db })
     }
 
@@ -407,13 +415,15 @@ impl Store {
         let row = self
             .db
             .query_row(
-                "SELECT session, review_base, decided FROM agents WHERE node = ?",
+                "SELECT session, review_base, decided, auto_title
+                 FROM agents WHERE node = ?",
                 [node.as_str()],
                 |r| {
                     Ok(AgentRow {
                         session: r.get(0)?,
                         review_base: r.get(1)?,
                         decided: r.get(2)?,
+                        auto_title: r.get(3)?,
                     })
                 },
             )
@@ -434,6 +444,9 @@ pub(crate) struct AgentRow {
     pub(crate) review_base: Option<String>,
     /// The end tree of the last accept or send back.
     pub(crate) decided: Option<String>,
+    /// The name Lim gave the node. The agent's title replaces it only while the
+    /// node still has it.
+    pub(crate) auto_title: Option<String>,
 }
 
 /// Sets one column of an agent's private row.
