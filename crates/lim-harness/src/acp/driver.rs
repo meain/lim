@@ -2214,6 +2214,33 @@ mod job_tests {
         assert_eq!(mapper.running().count(), 0);
     }
 
+    /// For its own commands the result comes first and the note after it.
+    #[test]
+    fn a_note_after_the_result_is_not_the_output() {
+        let mut mapper = Mapper::for_job("s1".into());
+        let update =
+            |value: Value| -> acp::SessionUpdate { serde_json::from_value(value).unwrap() };
+        let mut events = mapper.apply(update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "sleep 9",
+            "kind": "execute", "status": "pending",
+            "rawInput": {"command": "sleep 9", "run_in_background": true},
+        })));
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": {"claudeCode": {"toolResponse": {"backgroundTaskId": "b3",
+                "backgroundOutputPath": "/tmp/b3.output"}}},
+        }))));
+        events.extend(mapper.apply(update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": {"terminal_output": {"data": "Command running in background with ID: b3."}},
+        }))));
+        assert!(matches!(events.iter().rev().find_map(|e| match e {
+            HarnessEvent::ItemUpdated(item) => Some(&item.body),
+            _ => None,
+        }), Some(ItemBody::Tool(call)) if matches!(&call.content[..],
+            [lim_proto::ToolContent::Command { output, .. }] if output.is_empty())));
+    }
+
     /// Claude Code sends no structured result for a subagent's commands.
     #[test]
     fn a_background_command_is_also_known_by_its_result_text() {

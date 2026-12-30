@@ -617,14 +617,18 @@ fn body(stream: Stream, text: String) -> ItemBody {
 /// Command output sent beside the tool call, in `_meta`.
 fn terminal(tool: &mut Tool, meta: Option<&acp::Meta>) {
     let Some(meta) = meta else { return };
-    if let Some(data) = meta.get("terminal_output").and_then(|o| o["data"].as_str()) {
-        tool.output = data.to_owned();
-    }
-    if let Some(data) = meta
-        .get("terminal_output_delta")
-        .and_then(|o| o["data"].as_str())
-    {
-        tool.output.push_str(data);
+    // A background command's output is read from its file. What the call
+    // still says is the note to the model, which can follow the result.
+    if !tool.background {
+        if let Some(data) = meta.get("terminal_output").and_then(|o| o["data"].as_str()) {
+            tool.output = data.to_owned();
+        }
+        if let Some(data) = meta
+            .get("terminal_output_delta")
+            .and_then(|o| o["data"].as_str())
+        {
+            tool.output.push_str(data);
+        }
     }
     if let Some(code) = meta
         .get("terminal_exit")
