@@ -240,7 +240,7 @@ The tree reads as on the computer: project colours, the state on each row's icon
 
 A terminal shows its screen with a command line and the keys a phone lacks, scrolled sideways for more. **Paste** types the clipboard, and **Copy…** shows the screen as text to select from.
 
-Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one).
+Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one). An HTML page can be reloaded, read as **Source** or handed to the browser.
 
 In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. Under the field are undo, redo, indent and outdent for a list item, and joining with the paragraph above.
 

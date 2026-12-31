@@ -39,7 +39,7 @@ fun ColumnScope.NodeScreen(store: Store, id: String) = Tinted(store.tint(id)) {
         "terminal" -> Terminal(store, node, detail)
         // A page scrolls itself. Until its text is here, it is shown like the rest.
         else -> if (node.isPage && detail.json.optJSONObject("note") != null) {
-            PageView(detail.json.getJSONObject("note").getString("markdown"), Modifier.weight(1f).fillMaxWidth())
+            Page(node.title, detail.json.getJSONObject("note").getString("markdown"))
         } else {
             Plain(store, node, detail)
         }
