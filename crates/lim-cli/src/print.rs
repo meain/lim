@@ -33,6 +33,33 @@ fn status(status: &AgentStatus) -> &'static str {
     }
 }
 
+pub fn schedule_line(s: &Schedule) -> String {
+    let on = if s.enabled { "on" } else { "off" };
+    let skips = if s.catch_up { "" } else { "  skips missed" };
+    format!(
+        "{}  {on:<3}  {:<14}  {}{skips}",
+        short(s.id.as_str()),
+        s.cron,
+        s.title
+    )
+}
+
+pub fn schedule(s: &Schedule) -> String {
+    let agent = &s.agent;
+    let own = |v: &Option<String>| v.clone().unwrap_or_else(|| "the agent's own".into());
+    let lines = [
+        schedule_line(s),
+        format!("harness: {}", agent.harness),
+        format!("folder: {}", agent.cwd),
+        format!("model: {}", own(&agent.model)),
+        format!("mode: {}", own(&agent.mode)),
+        format!("effort: {}", own(&agent.effort)),
+        String::new(),
+        agent.prompt.clone().unwrap_or_default(),
+    ];
+    lines.join("\n")
+}
+
 pub fn tree(replica: &Replica, root: Option<&NodeId>, archived: bool, json: bool) -> String {
     let base = root.map_or(0, |id| replica.path(id).len().saturating_sub(1));
     let rows = replica.walk().filter(|(_, node)| {

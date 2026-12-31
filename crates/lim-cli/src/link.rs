@@ -165,6 +165,35 @@ impl Link {
         Err(format!("there is no node {name}"))
     }
 
+    /// The schedule `name` means, as [`Link::node`] reads a name.
+    pub fn schedule(&self, name: &str) -> Result<Schedule, String> {
+        let all = self.replica().schedules();
+        if let Some(found) = all.iter().find(|s| s.id.as_str() == name) {
+            return Ok(found.clone());
+        }
+        let lower = name.to_lowercase();
+        let matches: [&dyn Fn(&Schedule) -> bool; 3] = [
+            &|s| s.id.as_str().starts_with(name),
+            &|s| s.title == name,
+            &|s| s.title.to_lowercase() == lower,
+        ];
+        for is in matches {
+            let found: Vec<_> = all.iter().filter(|s| !name.is_empty() && is(s)).collect();
+            match found.as_slice() {
+                [] => {}
+                [schedule] => return Ok((*schedule).clone()),
+                many => {
+                    let list: Vec<_> = many
+                        .iter()
+                        .map(|s| format!("  {}  {}", s.id, s.title))
+                        .collect();
+                    return Err(format!("{name} matches several:\n{}", list.join("\n")));
+                }
+            }
+        }
+        Err(format!("there is no schedule {name}"))
+    }
+
     pub fn agent(&self, name: &str) -> Result<NodeId, String> {
         let id = self.node(name)?;
         match self.replica().node(&id).and_then(Node::agent) {

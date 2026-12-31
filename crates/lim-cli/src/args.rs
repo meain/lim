@@ -11,8 +11,12 @@ pub const USAGE: &str = "usage: lim-cli COMMAND [options]
   note TEXT                 add a note
   inbox                     what is waiting for you
   answer ASK [OPTION]       answer a permission or a question
+  archive NODE              hide it and all under it, stopping its agents
+  restore NODE              bring an archived node back
+  schedules                 the schedules
+  schedule SCHEDULE         one schedule; with the options below, change it
 
-NODE, AGENT: an id, the start of one, or a title. ASK: an id from `inbox`, or
+NODE, AGENT, SCHEDULE: an id, the start of one, or a title. ASK: an id from `inbox`, or
 the agent asking. OPTION: its number, id or label. PROMPT or TEXT `-` reads
 standard input.
 
@@ -26,6 +30,14 @@ standard input.
   --archived           tree: show archived nodes too
   --text TEXT          answer: a typed reply
   --cancel             answer: dismiss it
+  --title TEXT         schedule
+  --cron \"M H D M W\"   schedule: when it runs, in the server's time zone
+  --prompt TEXT        schedule: what its agent is told
+  --cwd DIR, --harness ID, --model ID, --mode ID, --effort ID
+                       schedule: \"\" leaves the model, mode or effort to the agent
+  --on, --off          schedule
+  --catch-up           schedule: run once for runs missed while the server was off
+  --skip-missed        schedule: do not
   --data-dir DIR       default $XDG_DATA_HOME/lim
   --port PORT          default 7340
   --server-bin PATH    default lim-server beside this program, else in PATH
@@ -48,6 +60,12 @@ pub struct Args {
     pub model: Option<String>,
     pub mode: Option<String>,
     pub text: Option<String>,
+    pub title: Option<String>,
+    pub cron: Option<String>,
+    pub prompt: Option<String>,
+    pub effort: Option<String>,
+    pub enabled: Option<bool>,
+    pub catch_up: Option<bool>,
     pub data_dir: Option<PathBuf>,
     pub port: Option<u16>,
     pub server_bin: Option<PathBuf>,
@@ -68,6 +86,14 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--model" => parsed.model = Some(value()?),
             "--mode" => parsed.mode = Some(value()?),
             "--text" => parsed.text = Some(value()?),
+            "--title" => parsed.title = Some(value()?),
+            "--cron" => parsed.cron = Some(value()?),
+            "--prompt" => parsed.prompt = Some(value()?),
+            "--effort" => parsed.effort = Some(value()?),
+            "--on" => parsed.enabled = Some(true),
+            "--off" => parsed.enabled = Some(false),
+            "--catch-up" => parsed.catch_up = Some(true),
+            "--skip-missed" => parsed.catch_up = Some(false),
             "--data-dir" => parsed.data_dir = Some(value()?.into()),
             "--port" => {
                 parsed.port = Some(value()?.parse().map_err(|e| format!("--port: {e}"))?);

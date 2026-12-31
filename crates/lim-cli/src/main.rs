@@ -55,6 +55,10 @@ fn run(args: Args) -> Result<u8, String> {
         ("stop", [name]) => return stop(&args, name),
         ("note", [text]) => return note(&args, text),
         ("inbox", []) => return inbox(&args),
+        ("archive", [name]) => return set_archived(&args, name, true),
+        ("restore", [name]) => return set_archived(&args, name, false),
+        ("schedules", []) => return schedules(&args),
+        ("schedule", [name]) => return schedule(&args, name),
         ("answer", [ask]) => return answer(&args, ask, None),
         ("answer", [ask, option]) => return answer(&args, ask, Some(option)),
         _ => return Err(format!("wrong arguments for {command}\n\n{USAGE}")),
@@ -225,6 +229,83 @@ fn note(args: &Args, text: &str) -> Result<u8, String> {
     };
     if let Some(node) = node {
         created(args, &node);
+    }
+    Ok(0)
+}
+
+fn set_archived(args: &Args, name: &str, archived: bool) -> Result<u8, String> {
+    let mut link = Link::open(args)?;
+    let node = link.node(name)?;
+    link.run(Command::SetArchived {
+        node: node.clone(),
+        archived,
+    })?;
+    done(args, &node);
+    Ok(0)
+}
+
+fn schedules(args: &Args) -> Result<u8, String> {
+    let link = Link::open(args)?;
+    let all = link.replica().schedules();
+    if args.json {
+        out(json!(all));
+    } else {
+        for schedule in all {
+            out(print::schedule_line(schedule));
+        }
+    }
+    Ok(0)
+}
+
+/// Shows a schedule, after changing what the options say to.
+fn schedule(args: &Args, name: &str) -> Result<u8, String> {
+    let mut link = Link::open(args)?;
+    let mut wanted = link.schedule(name)?;
+    let before = wanted.clone();
+    if let Some(title) = &args.title {
+        wanted.title = text_of(title)?;
+    }
+    if let Some(cron) = &args.cron {
+        wanted.cron.clone_from(cron);
+    }
+    if let Some(prompt) = &args.prompt {
+        wanted.agent.prompt = Some(text_of(prompt)?);
+    }
+    if let Some(harness) = &args.harness {
+        wanted.agent.harness.clone_from(harness);
+    }
+    if let Some(cwd) = &args.cwd {
+        let cwd = cwd
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", cwd.display()))?;
+        wanted.agent.cwd = cwd.to_string_lossy().into_owned();
+    }
+    let chosen = |given: &str| Some(given.to_owned()).filter(|g| !g.is_empty());
+    if let Some(model) = &args.model {
+        wanted.agent.model = chosen(model);
+    }
+    if let Some(mode) = &args.mode {
+        wanted.agent.mode = chosen(mode);
+    }
+    if let Some(effort) = &args.effort {
+        wanted.agent.effort = chosen(effort);
+    }
+    wanted.enabled = args.enabled.unwrap_or(wanted.enabled);
+    wanted.catch_up = args.catch_up.unwrap_or(wanted.catch_up);
+    if wanted != before {
+        link.run(Command::SaveSchedule {
+            schedule: wanted.clone(),
+        })?;
+    }
+    let now = link.schedule(wanted.id.as_str())?;
+    // A server from before the setting takes the rest and drops it.
+    if args.catch_up.is_some_and(|c| c != now.catch_up) {
+        return Err("the running server cannot skip missed runs; restart it".into());
+    }
+    if args.json {
+        out(json!(now));
+    } else {
+        out(print::schedule(&now));
     }
     Ok(0)
 }

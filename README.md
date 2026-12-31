@@ -42,6 +42,10 @@ lim-cli send <agent> "and add a test" --wait
 git diff | lim-cli send reviewer -    # `-` reads stdin
 lim-cli inbox                         # permissions and questions
 lim-cli answer <ask> 1
+lim-cli archive <node>                # `restore` brings it back
+lim-cli schedules
+lim-cli schedule "day-plan" --cron "0 8 * * 1-5" --skip-missed
+lim-cli schedule "day-plan" --prompt - < prompt.md
 ```
 
 A node is named by its id, the start of it, or its title. `--json` is there for scripts and agents, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer.

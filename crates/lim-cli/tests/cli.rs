@@ -194,3 +194,64 @@ fn mistakes_are_reported() {
         assert!(stderr(&output).contains(expected), "{}", stderr(&output));
     }
 }
+
+#[test]
+fn nodes_are_archived_and_restored() {
+    let w = world(Vec::new());
+    w.ok(&["note", "keep this"]);
+    w.ok(&["note", "--under", "Quick notes", "old plan"]);
+    let listed = w.ok(&["tree"]);
+    let id = listed.lines().last().unwrap().split_whitespace().next();
+    let id = id.unwrap();
+    w.ok(&["archive", id]);
+    assert!(!w.ok(&["tree"]).contains(id));
+    w.ok(&["restore", id]);
+    assert!(w.ok(&["tree"]).contains(id));
+}
+
+#[test]
+fn a_schedule_is_listed_and_changed() {
+    let w = world(Vec::new());
+    let cwd = w.dir.path().to_string_lossy().into_owned();
+    let agent = lim_proto::StartAgent {
+        harness: "fake".into(),
+        cwd,
+        prompt: Some("look".into()),
+        model: None,
+        mode: None,
+        effort: None,
+    };
+    let schedule = lim_proto::Schedule {
+        id: lim_proto::ScheduleId::new("sched-1"),
+        parent: None,
+        title: "Watch CI".into(),
+        cron: "0 8 * * *".into(),
+        agent,
+        enabled: true,
+        catch_up: true,
+        last_run: None,
+        next_run: None,
+        runs: Vec::new(),
+    };
+    let save = lim_proto::Command::SaveSchedule { schedule };
+    let id = lim_proto::CommandId::new("save-1");
+    w._server.execute(id, save, lim_proto::Actor::User).unwrap();
+    assert!(w.ok(&["schedules"]).contains("Watch CI"));
+    let changed = w.json(&[
+        "schedule",
+        "watch ci",
+        "--cron",
+        "30 9 * * 1",
+        "--prompt",
+        "look harder",
+        "--off",
+        "--skip-missed",
+    ]);
+    assert_eq!(changed["cron"], "30 9 * * 1");
+    assert_eq!(changed["agent"]["prompt"], "look harder");
+    assert_eq!(changed["enabled"], false);
+    assert_eq!(changed["catch_up"], false);
+    let bad = w.run(&["schedule", "sched", "--cron", "often"]);
+    assert!(!bad.status.success());
+    assert!(w.ok(&["schedule", "sched-1"]).contains("30 9 * * 1"));
+}
