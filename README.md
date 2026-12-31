@@ -251,16 +251,13 @@ nix develop path:android -c android/build.sh
 adb install android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The server only listens on this machine by default. To let the phone in, stop it and start it on your Tailscale address:
+Then press `Space l` in Lim on the computer and scan the code with the phone's camera. The phone now reaches the computer from any network, end-to-end encrypted, with no VPN or account. `lim-server pair` prints the same link, to paste into the app (from source, `target/release/lim-server --data-dir ~/.local/share/lim-dev pair`).
 
-```sh
-pkill -x lim-server
-server=/Applications/Lim.app/Contents/MacOS/lim-server
-$server --listen <tailscale-ip> &
-$server pair
-```
+A link pairs one phone and works for 10 minutes. The phone is then known by its own key; `lim-server devices` lists the paired ones and `lim-server unpair <id>` shuts one out. Anyone who pairs can run code on your machine, so show the code only to your own phone.
 
-From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim-dev --port 7341`.
+The connection is made with [iroh](https://iroh.computer): direct where the networks allow, else through n0's free public relays. A relay cannot read the traffic; it sees both addresses, when you connect and how much is sent. The server's key and relay are published to n0's address lookup. While no device is paired, nothing listens for one. A VPN or firewall that blocks WebSockets or the relays stops it.
+
+On the same network, or over a VPN that joins both, the app also takes the `ws://` URL and token, with the server started with `--listen <address>`. That connection is not encrypted.
 
 The tree reads as on the computer: project colours, the state on each row's icon, what a working agent is doing and its last hour. **N need you** shows from inside a node too; tap it to go to the next one.
 
@@ -285,8 +282,6 @@ Typing `/` in a message lists the agent's commands on the phone too.
 `⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **Note**, at the top, saves a quick note, and can start an agent under it.
 
 A review has the same three tabs: **Behaviour**, **Changes** and **Turns**. A test that backs an example opens the command that ran. In the diff, each file is marked **viewed** to fold it and go on to the next, the list button jumps to a file, and unchanged lines open where they were left out. Tap a line to comment on it or ask about it, and hold another to take in the lines between. **Accept** and **Send back** let you choose which waiting comments go along.
-
-Enter the printed URL and token in the app. The connection is plain `ws`, so use Tailscale, not an open network: anyone who can read the token can run code on your machine.
 
 ## Development
 
