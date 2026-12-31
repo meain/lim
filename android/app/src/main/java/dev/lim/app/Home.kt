@@ -20,14 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,9 +58,9 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
                 for (option in ask.options) {
                     val press = { store.send(Commands.choose(ask.id, option.id)) }
                     if (option.kind == "allow_once") {
-                        Button(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
+                        FlatButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
                     } else {
-                        OutlinedButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
+                        SecondaryButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
                     }
                 }
         }
@@ -102,11 +98,11 @@ fun Home(store: Store) {
     }
     TopBar("Lim", null) {
         if (!store.connected) Dim("Connecting…")
-        TextButton({ noting = true }) { Text("+ Note") }
-        TextButton({ store.starting = Starting(null, "") }) { Text("+ Agent") }
+        LinkButton({ noting = true }) { Text("+ Note") }
+        LinkButton({ store.starting = Starting(null, "") }) { Text("+ Agent") }
         Box {
-            TextButton({ menu = true }) { Text("⋮") }
-            DropdownMenu(menu, { menu = false }) {
+            LinkButton({ menu = true }) { Text("⋮") }
+            Menu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("New terminal") }, { menu = false; opening = true })
                 DropdownMenuItem({ Text("Settings for new agents") }, { menu = false; setting = true })
                 DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })

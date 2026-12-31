@@ -18,13 +18,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +49,8 @@ fun CopyMenu(markdown: String) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton({ open = true }) { Text("Copy…") }
-        DropdownMenu(open, { open = false }) {
+        LinkButton({ open = true }) { Text("Copy…") }
+        Menu(open, { open = false }) {
             DropdownMenuItem({ Text("Copy") }, { copyMarkdown(context, markdown); open = false })
             DropdownMenuItem({ Text("Copy formatted") }, { copyFormatted(context, markdown); open = false })
         }
@@ -91,7 +87,7 @@ fun LetterView(block: Block, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Dim("Draft", Modifier.weight(1f))
             if (link != null) {
-                TextButton({
+                LinkButton({
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
                     } catch (_: android.content.ActivityNotFoundException) {
@@ -106,9 +102,9 @@ fun LetterView(block: Block, modifier: Modifier = Modifier) {
             remember(text) { blocks(text) }.forEach { BlockView(it) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ copyFormatted(context, text) }) { Text("Copy") }
-            OutlinedButton({ copyMarkdown(context, text) }) { Text("Copy markdown") }
-            OutlinedButton({ editing = !editing }) { Text(if (editing) "Done" else "Edit") }
+            FlatButton({ copyFormatted(context, text) }) { Text("Copy") }
+            SecondaryButton({ copyMarkdown(context, text) }) { Text("Copy markdown") }
+            SecondaryButton({ editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
         if (text != block.text) Dim("Edited by you. The agent has not seen it.")
     }

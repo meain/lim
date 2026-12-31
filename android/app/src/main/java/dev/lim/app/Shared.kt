@@ -20,7 +20,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +63,7 @@ fun Composer(hint: String, label: String = "Send", modifier: Modifier = Modifier
             placeholder = { Text(hint) }, maxLines = 6,
             textStyle = MaterialTheme.typography.bodyLarge,
         )
-        TextButton(
+        LinkButton(
             onClick = { send(text.trim()); text = "" },
             enabled = text.isNotBlank(),
         ) { Text(label) }
@@ -78,8 +77,8 @@ fun TopBar(title: String, back: (() -> Unit)?, trailing: @Composable () -> Unit 
         Modifier.fillMaxWidth().background(p.chrome).padding(start = 4.dp, end = 4.dp).height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (back != null) TextButton(back) { Text("‹", fontSize = 20.sp) } else Spacer(Modifier.width(12.dp))
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (back != null) LinkButton(back) { Text("‹", fontSize = 20.sp) } else Spacer(Modifier.width(12.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
     HorizontalDivider(color = p.edge)

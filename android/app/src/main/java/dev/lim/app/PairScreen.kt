@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -43,7 +42,7 @@ fun Pair(store: Store) {
         )
         pairing?.let { Dim("Will connect to ${it.url}") }
         store.refusal?.let { Text(it, color = LocalPalette.current.bad) }
-        Button({ store.pair(pairing!!) }, enabled = pairing != null, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
+        FlatButton({ store.pair(pairing!!) }, enabled = pairing != null, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
         Dim(
             "Only plain ws:// works: nothing here encrypts, so anyone on the network can read the token. " +
                 "Use Tailscale, which encrypts for you, or a LAN you trust.",

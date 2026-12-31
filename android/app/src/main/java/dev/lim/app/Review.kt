@@ -14,14 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -149,15 +146,15 @@ fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
             if (waiting.isNotEmpty()) Dim("${waiting.size} comments not yet sent")
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), placeholder = { Text("Note for the agent") }, maxLines = 4)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ if (waiting.isEmpty()) decide(true) else accepting = true }) { Text("Accept") }
-                OutlinedButton({ decide(false) }) { Text("Send back") }
+                FlatButton({ if (waiting.isEmpty()) decide(true) else accepting = true }) { Text("Accept") }
+                SecondaryButton({ decide(false) }) { Text("Send back") }
             }
         }
         if (accepting) AlertDialog(
             onDismissRequest = { accepting = false },
             text = { Text("Accept with ${waiting.size} unsent comments?") },
-            confirmButton = { TextButton({ decide(true, waiting); accepting = false }) { Text("Send them") } },
-            dismissButton = { TextButton({ decide(true, emptyList()); accepting = false }) { Text("Drop them") } },
+            confirmButton = { LinkButton({ decide(true, waiting); accepting = false }) { Text("Send them") } },
+            dismissButton = { LinkButton({ decide(true, emptyList()); accepting = false }) { Text("Drop them") } },
         )
     }
 }
@@ -244,7 +241,7 @@ private fun FileLines(
         }
     }
     val more = hunks.sumOf { it.size } - shown
-    if (more > 0) TextButton({ shown += LINES }) { Text("$more more lines") }
+    if (more > 0) LinkButton({ shown += LINES }) { Text("$more more lines") }
 }
 
 @Composable
@@ -253,8 +250,8 @@ private fun LineComposer(send: (String, Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Comment on this line") }, maxLines = 6)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ send(text.trim(), false) }, enabled = text.isNotBlank()) { Text("Add to review") }
-            Button({ send(text.trim(), true) }, enabled = text.isNotBlank()) { Text("Ask now") }
+            SecondaryButton({ send(text.trim(), false) }, enabled = text.isNotBlank()) { Text("Add to review") }
+            FlatButton({ send(text.trim(), true) }, enabled = text.isNotBlank()) { Text("Ask now") }
         }
     }
 }

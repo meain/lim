@@ -17,15 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -109,11 +105,11 @@ private fun ColumnScope.Card(store: Store, node: Node) {
         return
     }
     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ store.archive(node) }, Modifier.weight(1f)) { Text("Archive") }
-        OutlinedButton({ replying = true }, Modifier.weight(1f)) { Text("Reply") }
-        OutlinedButton({ store.later(node) }, Modifier.weight(1f)) { Text("Later") }
+        FlatButton({ store.archive(node) }, Modifier.weight(1f)) { Text("Archive") }
+        SecondaryButton({ replying = true }, Modifier.weight(1f)) { Text("Reply") }
+        SecondaryButton({ store.later(node) }, Modifier.weight(1f)) { Text("Later") }
     }
-    TextButton({ store.seen(node) }, Modifier.fillMaxWidth()) { Text("Mark as read and go on") }
+    LinkButton({ store.seen(node) }, Modifier.fillMaxWidth()) { Text("Mark as read and go on") }
 }
 
 /** The row on the home screen that leads there. */
@@ -144,7 +140,7 @@ fun RowMenu(store: Store, node: Node) {
             Modifier.size(44.dp, 40.dp).clickable(onClickLabel = "Menu for ${node.title}") { open = true },
             contentAlignment = Alignment.Center,
         ) { Text("⋮", color = MaterialTheme.colorScheme.primary) }
-        DropdownMenu(open, { open = false }) {
+        Menu(open, { open = false }) {
             DropdownMenuItem({ Text("Archive") }, { open = false; store.archive(node) })
             DropdownMenuItem({ Text("Rename") }, { open = false; naming = true })
             if (models.isNotEmpty()) {
@@ -159,12 +155,12 @@ fun RowMenu(store: Store, node: Node) {
             title = { Text("Rename") },
             text = { OutlinedTextField(name, { name = it }, focused(), singleLine = true) },
             confirmButton = {
-                TextButton(
+                LinkButton(
                     { naming = false; store.send(Commands.rename(node.id, name.text.trim())) },
                     enabled = name.text.isNotBlank(),
                 ) { Text("Save") }
             },
-            dismissButton = { TextButton({ naming = false }) { Text("Cancel") } },
+            dismissButton = { LinkButton({ naming = false }) { Text("Cancel") } },
         )
     }
     if (choosing) {
@@ -174,14 +170,14 @@ fun RowMenu(store: Store, node: Node) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     models.forEach {
-                        TextButton({ choosing = false; store.send(Commands.setModel(node.id, it.id)) }) {
+                        LinkButton({ choosing = false; store.send(Commands.setModel(node.id, it.id)) }) {
                             Text(it.label + if (it.id == node.model) "  ✓" else "")
                         }
                     }
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton({ choosing = false }) { Text("Cancel") } },
+            dismissButton = { LinkButton({ choosing = false }) { Text("Cancel") } },
         )
     }
 }
@@ -203,7 +199,7 @@ fun UndoBar(store: Store) {
             "Archived “${gone.title}”", Modifier.weight(1f), color = p.surface,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        TextButton({ store.restore(gone) }) { Text("Undo", color = p.surface) }
+        LinkButton({ store.restore(gone) }) { Text("Undo", color = p.surface) }
     }
 }
 
@@ -215,8 +211,8 @@ fun QuickNote(store: Store, close: () -> Unit) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(text, { text = it }, focused().fillMaxWidth(), minLines = 6, maxLines = 14)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ store.send(Commands.quickNote(text.trim())); close() }, enabled = text.isNotBlank()) { Text("Save") }
-            OutlinedButton(
+            FlatButton({ store.send(Commands.quickNote(text.trim())); close() }, enabled = text.isNotBlank()) { Text("Save") }
+            SecondaryButton(
                 {
                     val note = text.trim()
                     store.send(Commands.quickNote(note)) { store.starting = Starting(it, note) }

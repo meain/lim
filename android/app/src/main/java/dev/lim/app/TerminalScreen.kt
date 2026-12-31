@@ -23,13 +23,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,20 +92,20 @@ fun ColumnScope.Terminal(store: Store, node: Node, detail: Detail) {
                 }
                 if (frozen == null && screen.history > 0) {
                     item {
-                        TextButton({ store.older(node.id) }, enabled = store.connected) { Text("Older lines") }
+                        LinkButton({ store.older(node.id) }, enabled = store.connected) { Text("Older lines") }
                     }
                 }
             }
         }
         if (frozen != null) {
-            FilledTonalButton(::newest, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Newest") }
+            SecondaryButton(::newest, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Newest") }
         }
     }
     HorizontalDivider(color = LocalPalette.current.line)
     if (ended != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Dim(ended, Modifier.weight(1f))
-            OutlinedButton(
+            SecondaryButton(
                 { newest(); store.send(Commands.restartTerminal(node.id)) },
                 enabled = store.connected,
             ) { Text("Start again") }
@@ -129,7 +126,7 @@ private fun TerminalInput(connected: Boolean, appCursor: Boolean, send: (String)
 
     @Composable
     fun Press(label: String, data: () -> String) {
-        TextButton(
+        LinkButton(
             { send(data()); ctrl = false },
             enabled = connected, contentPadding = PaddingValues(horizontal = 12.dp),
         ) { Text(label) }
@@ -174,7 +171,7 @@ private fun TerminalInput(connected: Boolean, appCursor: Boolean, send: (String)
             ),
             keyboardActions = KeyboardActions(onSend = { submit() }),
         )
-        TextButton(::submit, enabled = connected) { Text("Send") }
+        LinkButton(::submit, enabled = connected) { Text("Send") }
     }
 }
 

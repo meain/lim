@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
@@ -30,7 +29,7 @@ fun App(store: Store, modifier: Modifier) {
     store.failure?.let {
         AlertDialog(
             onDismissRequest = { store.failure = null },
-            confirmButton = { TextButton({ store.failure = null }) { Text("OK") } },
+            confirmButton = { LinkButton({ store.failure = null }) { Text("OK") } },
             text = { Text(it) },
         )
     }

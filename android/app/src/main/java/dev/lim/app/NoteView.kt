@@ -15,13 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -115,7 +113,7 @@ fun Note(store: Store, node: Node, detail: Detail) {
         store.catchUp(node.id)
     }
     BackHandler(at >= 0) { stop() }
-    if (view.units.isEmpty() && editable) TextButton({ write(0) }) { Text("Write") }
+    if (view.units.isEmpty() && editable) LinkButton({ write(0) }) { Text("Write") }
     view.units.forEachIndexed { i, unit ->
         if (i == at) {
             UnitField(writing, unit, { typed++ }) { stop() }
@@ -136,8 +134,8 @@ fun Note(store: Store, node: Node, detail: Detail) {
                     Dim(if (clash.theirs.isBlank()) "Someone else deleted this meanwhile" else "Meanwhile changed to")
                     if (clash.theirs.isNotBlank()) Text(clash.theirs)
                     Row {
-                        TextButton({ change { writing.draft.resolve(n.toUInt(), true) } }) { Text("Use theirs") }
-                        TextButton({ change { writing.draft.resolve(n.toUInt(), false) } }) { Text("Keep mine") }
+                        LinkButton({ change { writing.draft.resolve(n.toUInt(), true) } }) { Text("Use theirs") }
+                        LinkButton({ change { writing.draft.resolve(n.toUInt(), false) } }) { Text("Keep mine") }
                     }
                 }
             }
@@ -145,7 +143,7 @@ fun Note(store: Store, node: Node, detail: Detail) {
         placed[i]?.forEach { Comment(store, node.id, it) }
         if (picked == i && at < 0) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (editable) Button({ write(i) }) { Text("Edit") }
+                if (editable) FlatButton({ write(i) }) { Text("Edit") }
                 CopyMenu(unit.source)
             }
             NewComment(store, node, note.getLong("revision"), unit) { picked = -1 }
@@ -171,7 +169,8 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
     val style = when {
         raw -> Code
         level == 1 -> type.titleLarge
-        level != null -> type.titleMedium
+        level == 2 -> type.titleMedium
+        level != null -> type.titleSmall
         else -> type.bodyLarge
     }
     Column(Modifier.fillMaxWidth()) {
@@ -198,7 +197,7 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
             Modifier.fillMaxWidth().focusRequester(focus),
             textStyle = style,
         )
-        Button(done) { Text("Done") }
+        FlatButton(done) { Text("Done") }
     }
 }
 
@@ -259,8 +258,8 @@ fun Comment(store: Store, node: String, comment: JSONObject) {
             Text(entry.getString("text"))
         }
         Row {
-            TextButton({ replying = !replying }) { Text("Reply") }
-            TextButton({ store.send(Commands.resolveComment(node, id)) }) { Text("Resolve") }
+            LinkButton({ replying = !replying }) { Text("Reply") }
+            LinkButton({ store.send(Commands.resolveComment(node, id)) }) { Text("Resolve") }
         }
         if (replying) Composer("Reply") { store.send(Commands.replyComment(node, id, it)); replying = false }
     }

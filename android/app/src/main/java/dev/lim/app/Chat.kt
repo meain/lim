@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,8 +56,8 @@ fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
             usage?.str("cost_usd")?.toDoubleOrNull()?.let { "$" + "%.2f".format(it) },
         ).joinToString(" · ")
         Dim(meter, Modifier.weight(1f).padding(start = 8.dp))
-        if (status == "running") TextButton({ store.send(Commands.interrupt(node.id)) }) { Text("Stop") }
-        if (status == "interrupted") TextButton({ store.send(Commands.resume(node.id)) }) { Text("Resume") }
+        if (status == "running") LinkButton({ store.send(Commands.interrupt(node.id)) }) { Text("Stop") }
+        if (status == "interrupted") LinkButton({ store.send(Commands.resume(node.id)) }) { Text("Resume") }
     }
     HorizontalDivider(color = LocalPalette.current.line)
     node.kind.optJSONObject("status")?.str("error")?.let {
@@ -87,7 +86,7 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
         item(key = "older") {
-            if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
+            if (detail.json.optBoolean("more_before")) LinkButton({ store.page(node.id) }) { Text("Older messages") }
             else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
         }
         items(entries, key = { it.key }) { Entry(it, jobs, view) }
@@ -153,7 +152,7 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
                     }
                 }
             }
-            if (job != null) TextButton({ view(job.id) }) { Text("View " + job.kind) }
+            if (job != null) LinkButton({ view(job.id) }) { Text("View " + job.kind) }
         }
     }
 }
@@ -208,7 +207,7 @@ fun MessageBox(store: Store, slash: Slash, modifier: Modifier = Modifier, send: 
                 placeholder = { Text("Message, or / for commands") }, maxLines = 6,
                 textStyle = MaterialTheme.typography.bodyLarge,
             )
-            TextButton(
+            LinkButton(
                 onClick = { send(field.text.trim()); field = TextFieldValue() },
                 enabled = field.text.isNotBlank(),
             ) { Text("Send") }

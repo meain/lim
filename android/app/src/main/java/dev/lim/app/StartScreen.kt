@@ -12,11 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,7 +86,7 @@ fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
         val folder by produceState(typed, typed) { delay(500); value = typed }
         SlashList(store, Slash(harness?.id.orEmpty(), folder.ifEmpty { fallback.orEmpty() }), prompt) { prompt = it }
         OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
-        Button(
+        FlatButton(
             onClick = {
                 // Left blank, the server names the agent.
                 val name = title.trim()
@@ -110,8 +107,8 @@ fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
 fun Under(store: Store, parent: String?, holds: (String) -> Boolean, pick: (String?) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ picking = true }) { Text("Under: " + (parent?.let { store.node(it)?.title } ?: "top level")) }
-        DropdownMenu(picking, { picking = false }) {
+        SecondaryButton({ picking = true }) { Text("Under: " + (parent?.let { store.node(it)?.title } ?: "top level")) }
+        Menu(picking, { picking = false }) {
             DropdownMenuItem({ Text("top level") }, { pick(null); picking = false })
             for ((depth, node) in store.rows.filter { holds(it.node.type) }) {
                 DropdownMenuItem({ Text("  ".repeat(depth) + node.title) }, { pick(node.id); picking = false })
@@ -132,7 +129,7 @@ fun NewTerminal(store: Store, close: () -> Unit) {
             label = { Text("Command (optional)") },
             supportingText = { if (command.isBlank()) Text("Empty: a shell") },
         )
-        Button(
+        FlatButton(
             onClick = {
                 store.send(Commands.newTerminal(parent, command.trim().ifEmpty { null }), store::open)
                 close()

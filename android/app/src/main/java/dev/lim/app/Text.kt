@@ -54,7 +54,11 @@ fun BlockView(block: Block, modifier: Modifier = Modifier) {
         )
         BlockKind.Heading -> Markup(
             block.text, modifier.padding(top = 6.dp),
-            if (block.level == 1) type.titleLarge else type.titleMedium,
+            when (block.level) {
+                1 -> type.titleLarge
+                2 -> type.titleMedium
+                else -> type.titleSmall
+            },
         )
         BlockKind.Bullet -> Markup(block.text, modifier.padding(start = (block.level * 16).dp))
         BlockKind.Paragraph -> Markup(block.text, modifier)

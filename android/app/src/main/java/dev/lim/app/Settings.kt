@@ -12,7 +12,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +42,7 @@ fun Settings(store: Store, close: () -> Unit) {
             label = { Text("Folder on the computer") },
         )
         if (cwd.trim() != defaults.cwd.orEmpty()) {
-            TextButton({ save(defaults.copy(cwd = cwd.trim().ifEmpty { null })) }) { Text("Save folder") }
+            LinkButton({ save(defaults.copy(cwd = cwd.trim().ifEmpty { null })) }) { Text("Save folder") }
         }
         for (harness in harnesses) {
             val own = defaults.of(harness.id)

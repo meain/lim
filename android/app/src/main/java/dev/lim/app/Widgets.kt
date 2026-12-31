@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -49,7 +48,7 @@ fun Widget(store: Store, node: Node) {
             }
             "buttons" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 for (button in block.getJSONArray("buttons").objects()) {
-                    OutlinedButton(
+                    SecondaryButton(
                         { store.send(Commands.prompt(owner!!.id, button.getString("prompt"))) },
                         enabled = owner != null,
                     ) { Text(button.getString("label")) }
