@@ -186,6 +186,13 @@ pub enum Writing {
         anchor: Anchor,
         to: comments::Picker,
     },
+    /// A note to send with output selected in a terminal.
+    Output {
+        node: NodeId,
+        /// What was selected when the box was opened.
+        quote: String,
+        to: comments::Picker,
+    },
     Line {
         node: NodeId,
         /// The line the field is shown under.
@@ -209,6 +216,8 @@ pub enum Effect {
     ScrollEnd(bool),
     FocusInput,
     FocusComment,
+    /// Ask for a note to send with what is selected in a terminal.
+    QuoteTerminal(NodeId),
     /// The comment field again, with what was in it.
     RestoreComment(String),
     /// A new agent, which is given `then` once it is there.
@@ -2330,6 +2339,7 @@ impl ViewState {
                 return self.start_line_comment(&col, replica, false);
             }
             ColumnKind::Page => return self.start_page_comment(replica, &col),
+            ColumnKind::Terminal => return vec![Effect::QuoteTerminal(col.node)],
             _ => return Vec::new(),
         }
         vec![Effect::FocusComment]
@@ -2419,6 +2429,15 @@ impl ViewState {
                 let hand = comments::Hand::Comment {
                     node,
                     anchor,
+                    text: text.into(),
+                };
+                self.say(hand, to.to, replica)
+            }
+            Writing::Output { node, quote, to } => {
+                let hand = comments::Hand::Output {
+                    title: Self::title_of(replica, Some(&node)),
+                    node,
+                    quote,
                     text: text.into(),
                 };
                 self.say(hand, to.to, replica)

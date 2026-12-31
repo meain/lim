@@ -1564,3 +1564,61 @@ fn words_selected_in_a_page_are_commented_on_beside_it(cx: &mut TestAppContext) 
     keys(cx, "z");
     assert!(cx.debug_bounds("thread-0").is_some());
 }
+
+#[gpui_kit::test]
+fn selected_terminal_output_is_sent_with_a_note(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let node = cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let command = lim_proto::Command::AddNode {
+                parent: Some("ship".into()),
+                index: None,
+                title: "Shell".into(),
+                node: lim_proto::NewNode::Terminal {
+                    cwd: String::new(),
+                    command: None,
+                },
+            };
+            let effects = vec![crate::view_state::Effect::Send {
+                command: Box::new(command),
+                open: true,
+            }];
+            app.run(effects, window, cx);
+            app.poll(window, cx);
+            app.view.active().unwrap().node.clone()
+        })
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("quote-output").is_none());
+    // A double click selects the word under it.
+    let at = cx.debug_bounds("terminal-0").unwrap().origin + point(px(20.), px(12.));
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+        });
+    }
+    frame(cx);
+    click(cx, "quote-output");
+    cx.simulate_input("what is this?");
+    keys(cx, "enter");
+    view.read_with(cx, |app, _| {
+        assert!(app.view.writing.is_none());
+        let replica = app.backend.replica().unwrap();
+        let said = replica.items(&"a1".into()).iter().any(|i| {
+            let text = i.body.text();
+            text.starts_with("From the terminal \"") && text.ends_with("what is this?")
+        });
+        assert!(said, "{node} {:?}", replica.items(&"a1".into()).last());
+    });
+    assert!(cx.debug_bounds("quote-output").is_none());
+}

@@ -125,7 +125,7 @@ actions! {
 
     EditNote "edit" ["e", "i"] [Note] "Write";
     Tick "tick" ["t"] [Note] "Tick or untick";
-    Comment "comment" ["c"] [Note, Review, Page] "Comment";
+    Comment "comment" ["c"] [Note, Review, Page, Terminal] "Comment";
     Reply "reply" ["r"] [Note, Review] "Reply to comment";
     Resolve "resolve" ["v"] [Note, Review, Page] "Resolve or reopen comment";
     NextComment "next_comment" ["}"] [Note, Review, Page] "Next comment";

@@ -1456,3 +1456,27 @@ fn a_snoozed_row_leaves_the_tree_and_comes_back_as_new() {
     s.view.notice(&s.replica);
     assert!(s.view.unseen.contains(&id));
 }
+
+#[test]
+fn a_note_on_terminal_output_goes_to_the_picked_agent_as_a_message() {
+    let mut s = Sim::new();
+    let node = NodeId::new("plan");
+    let out = "$ go test\n```\nFAIL".to_string();
+    let effects = s.view.quote_output(&s.replica, node, out);
+    assert_eq!(effects, [Effect::FocusComment]);
+    let choices = s.view.box_choices(&s.replica);
+    assert!(choices.iter().all(|c| c.to != Recipient::Nobody));
+    assert_eq!(s.view.picker().unwrap().to, choices[0].to);
+    let effects = s.view.add_comment("why?", false, &s.replica);
+    let Some(Effect::Send { command, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    let Command::Prompt { node, text } = &**command else {
+        panic!("{command:?}");
+    };
+    assert_eq!(Recipient::Agent(node.clone()), choices[0].to);
+    assert!(
+        text.ends_with("\n````\n$ go test\n```\nFAIL\n````\n\nwhy?"),
+        "{text}"
+    );
+}

@@ -155,6 +155,13 @@ pub enum Hand {
         comment: CommentId,
         text: String,
     },
+    /// A note on the output of a terminal, sent as an ordinary message.
+    Output {
+        node: NodeId,
+        title: String,
+        quote: String,
+        text: String,
+    },
     /// Drafts to be sent.
     Send {
         node: NodeId,
@@ -183,8 +190,30 @@ impl Hand {
                 to: Some(to),
             },
             Self::Send { node, comments } => Command::SendComments { node, comments, to },
+            Self::Output {
+                title, quote, text, ..
+            } => Command::Prompt {
+                node: to,
+                text: with_output(&title, &quote, &text),
+            },
         }
     }
+}
+
+/// The most of a terminal's output sent with a note, in characters.
+const MOST_OUTPUT: usize = 16_000;
+
+/// A note about lines of a terminal, as the agent is given it.
+fn with_output(title: &str, quote: &str, text: &str) -> String {
+    // The end is what is kept: that is where a command says how it went.
+    let over = quote.chars().count().saturating_sub(MOST_OUTPUT);
+    let cut: String = quote.chars().skip(over).collect();
+    let more = if over > 0 { "[...]\n" } else { "" };
+    let mut fence = "```".to_string();
+    while cut.contains(&fence) {
+        fence.push('`');
+    }
+    format!("From the terminal \"{title}\":\n{fence}\n{more}{cut}\n{fence}\n\n{text}")
 }
 
 /// The threads on a page, in the order they are listed: the open ones, then
@@ -233,7 +262,9 @@ fn thread<'a>(replica: &'a Replica, node: &NodeId, id: &CommentId) -> Option<&'a
 impl ViewState {
     pub fn shown_picker(&self) -> Option<&Picker> {
         match &self.writing {
-            Some(Writing::Block { to, .. } | Writing::Reply { to, .. }) => Some(to),
+            Some(
+                Writing::Block { to, .. } | Writing::Reply { to, .. } | Writing::Output { to, .. },
+            ) => Some(to),
             _ => None,
         }
     }
@@ -241,7 +272,9 @@ impl ViewState {
     /// The picker of the box being typed in.
     pub fn picker(&mut self) -> Option<&mut Picker> {
         match &mut self.writing {
-            Some(Writing::Block { to, .. } | Writing::Reply { to, .. }) => Some(to),
+            Some(
+                Writing::Block { to, .. } | Writing::Reply { to, .. } | Writing::Output { to, .. },
+            ) => Some(to),
             _ => None,
         }
     }
@@ -259,6 +292,10 @@ impl ViewState {
                 let first = with.clone().or_else(|| replica.default_recipient(node));
                 choices(replica, node, first.as_ref(), with.is_none())
             }
+            Some(Writing::Output { node, .. }) => {
+                let first = replica.default_recipient(node);
+                choices(replica, node, first.as_ref(), false)
+            }
             _ => Vec::new(),
         }
     }
@@ -274,7 +311,8 @@ impl ViewState {
             Recipient::Nobody => {
                 let command = match hand {
                     // Drafts are saved as they are.
-                    Hand::Send { .. } => return Vec::new(),
+                    // Neither can be saved for nobody.
+                    Hand::Send { .. } | Hand::Output { .. } => return Vec::new(),
                     Hand::Comment { node, anchor, text } => Command::AddComment {
                         node,
                         anchor,
@@ -301,11 +339,13 @@ impl ViewState {
     fn start_for(&mut self, hand: Hand, replica: &Replica) -> Vec<Effect> {
         let parent = match &hand {
             Hand::Comment { node, .. } | Hand::Reply { node, .. } | Hand::Send { node, .. } => {
-                node.clone()
+                Some(node.clone())
             }
+            // An agent goes beside a terminal, not in it.
+            Hand::Output { node, .. } => replica.node(node).and_then(|n| n.parent.clone()),
         };
         let flow = AgentFlow {
-            parent: Some(parent),
+            parent,
             hand: Some(Box::new(hand)),
             ..AgentFlow::default()
         };
@@ -345,6 +385,19 @@ impl ViewState {
                 self.writing = Some(Writing::Reply {
                     node,
                     comment,
+                    to: Picker {
+                        to: Recipient::New,
+                        open: false,
+                    },
+                });
+                vec![Effect::RestoreComment(text)]
+            }
+            Hand::Output {
+                node, quote, text, ..
+            } => {
+                self.writing = Some(Writing::Output {
+                    node,
+                    quote,
                     to: Picker {
                         to: Recipient::New,
                         open: false,
@@ -461,6 +514,18 @@ impl ViewState {
             anchor,
             to,
         });
+        vec![Effect::FocusComment]
+    }
+
+    /// Opens the box for a note on `quote`, selected in a terminal.
+    pub fn quote_output(&mut self, replica: &Replica, node: NodeId, quote: String) -> Vec<Effect> {
+        let near = || nearby(replica, &node).into_iter().next();
+        let to = replica.default_recipient(&node).or_else(near);
+        let to = Picker {
+            to: to.map_or(Recipient::New, Recipient::Agent),
+            open: false,
+        };
+        self.writing = Some(Writing::Output { node, quote, to });
         vec![Effect::FocusComment]
     }
 

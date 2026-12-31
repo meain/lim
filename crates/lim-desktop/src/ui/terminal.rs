@@ -22,7 +22,7 @@ use super::{App, hint, replica};
 use crate::keys::Act;
 use crate::terminal::{self, Cell, Mods, Mouse};
 use crate::theme::{self, Palette};
-use crate::view_state::Col;
+use crate::view_state::{Col, Writing};
 
 const FONT_SIZE: f32 = 12.5;
 const LINE_HEIGHT: f32 = 15.;
@@ -49,7 +49,7 @@ pub(super) struct TermView {
     /// The size last asked of the server.
     asked: Option<(u16, u16)>,
     /// Anchor and head, within what is shown from.
-    selection: Option<(Cell, Cell)>,
+    pub selection: Option<(Cell, Cell)>,
     selecting: bool,
     /// The button a program was told is down.
     held: Option<u8>,
@@ -171,6 +171,7 @@ impl App {
                 "escape" => window.focus(&self.focus, cx),
                 "c" => self.copy_terminal(node, cx),
                 "v" => self.paste_terminal(node, cx),
+                "enter" => return self.quote_terminal(node, window, cx),
                 _ => return false,
             }
             cx.notify();
@@ -196,6 +197,113 @@ impl App {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.show_toast("Copied", false, cx);
         }
+    }
+
+    /// Asks for a note to send with the selected output to an agent. Whether
+    /// anything was selected.
+    pub(super) fn quote_terminal(
+        &mut self,
+        node: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((a, b)) = self.terms.get(node).and_then(|t| t.selection) else {
+            return false;
+        };
+        let text = terminal::selected(self.lines(node), a, b);
+        if text.trim().is_empty() {
+            return false;
+        }
+        let effects = self.view.quote_output(replica!(self), node.clone(), text);
+        self.run(effects, window, cx);
+        cx.notify();
+        true
+    }
+
+    /// Over the bottom of a terminal: the offer to send what is selected, or
+    /// the box it is sent with.
+    fn selection_bar(&self, node: &NodeId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        let panel = || {
+            div()
+                .absolute()
+                .right(px(12.))
+                .bottom(px(8.))
+                .p(px(8.))
+                .rounded(px(6.))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.edge)
+                .shadow_md()
+                .font_family(SharedString::from(self.config.ui_font.clone()))
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(p.ink2)
+                // The cells under it are not selected or clicked through it.
+                .occlude()
+        };
+        if let Some(Writing::Output {
+            node: of, quote, ..
+        }) = &self.view.writing
+            && of == node
+        {
+            return Some(
+                panel()
+                    .left(px(12.))
+                    // All of what goes, so that nothing is sent unseen.
+                    .child(
+                        div()
+                            .id("quoted-output")
+                            .mb(px(4.))
+                            .max_h(px(105.))
+                            .overflow_y_scroll()
+                            .pl(px(6.))
+                            .border_l_2()
+                            .border_color(p.needdot)
+                            .font_family(self.mono())
+                            .line_height(px(LINE_HEIGHT))
+                            .children(quote.lines().take(200).map(|line| {
+                                let line = if line.is_empty() { " " } else { line };
+                                div().whitespace_nowrap().child(line.to_string())
+                            }))
+                            // A wheel over it does not scroll the terminal.
+                            .on_scroll(|_, _, cx| cx.stop_propagation()),
+                    )
+                    .child(self.comment_field(true, cx))
+                    .into_any_element(),
+            );
+        }
+        let term = self.terms.get(node)?;
+        if term.selection.is_none() || term.selecting {
+            return None;
+        }
+        let key = if cfg!(target_os = "macos") {
+            "\u{2318}\u{21a9}"
+        } else {
+            "Ctrl Shift Enter"
+        };
+        let id = node.clone();
+        let button = div()
+            .id("quote-output")
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.here)
+            .child("Send to an agent")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.quote_terminal(&id, window, cx);
+            }))
+            .test_support()
+            .debug_selector(|| "quote-output".into());
+        Some(
+            panel()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(button)
+                .child(div().text_color(p.ink3).child(key))
+                .into_any_element(),
+        )
     }
 
     /// Copies what is selected in the terminal of the active column, if any.
@@ -648,6 +756,7 @@ impl App {
                 .child(format!("{back} lines up"))
                 .child(hint("G", "newest", p))
         });
+        let selection = self.selection_bar(&node, cx);
         div()
             .flex_1()
             .min_h_0()
@@ -657,6 +766,7 @@ impl App {
             .child(body)
             .children(footer)
             .children(scrolled)
+            .children(selection)
             .into_any_element()
     }
 }

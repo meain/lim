@@ -362,6 +362,13 @@ impl App {
     fn submit_comment(&mut self, now: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.comment.read(cx).value();
         self.comment.update(cx, |i, cx| i.set_value("", window, cx));
+        // What was sent from a terminal is not offered again.
+        if let Some(Writing::Output { node, .. }) = &self.view.writing
+            && !text.trim().is_empty()
+            && let Some(term) = self.terms.get_mut(node)
+        {
+            term.selection = None;
+        }
         let effects = self.view.add_comment(&text, now, replica!(self));
         window.focus(&self.focus, cx);
         self.run(effects, window, cx);
@@ -370,6 +377,7 @@ impl App {
     fn focus_comment(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let kind = match self.view.writing {
             Some(Writing::Reply { .. }) => "Reply",
+            Some(Writing::Output { .. }) => "Note",
             _ => "Comment",
         };
         let hint = format!("{kind}, then Enter. Esc drops it");
@@ -999,6 +1007,11 @@ impl App {
                     }
                 }
                 Effect::FocusComment => self.focus_comment("", window, cx),
+                Effect::QuoteTerminal(node) => {
+                    if !self.quote_terminal(&node, window, cx) {
+                        self.show_toast("Select some output first", false, cx);
+                    }
+                }
                 Effect::RestoreComment(text) => self.focus_comment(&text, window, cx),
                 Effect::Start { command, then } => self.start_for(*command, *then, window, cx),
                 Effect::Overlay => self.show_overlay(window, cx),
