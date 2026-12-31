@@ -150,7 +150,7 @@ fun StatusDot(status: String?, needed: Boolean, unread: Boolean = false, fg: Col
             status == "running" || status == "starting" ->
                 Box(Modifier.size(9.dp).border(2.dp, fg ?: p.accent, CircleShape))
             status == "failed" || status == "interrupted" ->
-                Text("×", color = fg ?: p.bad, fontSize = 15.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
+                Glyph(R.drawable.ic_x, fg ?: p.bad, 14.dp)
             status == null -> {}
             unread -> Box(dot(8, fg ?: p.here))
             else -> Box(dot(5, (fg ?: p.ink3).copy(alpha = 0.5f)))
