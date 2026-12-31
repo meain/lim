@@ -29,6 +29,39 @@ pub struct Comment {
     pub sent: bool,
     #[serde(default)]
     pub delivery: Delivery,
+    /// The agent the thread is with; `None` is nobody.
+    #[serde(default)]
+    pub to: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<Actor>,
+}
+
+impl Comment {
+    pub fn state(&self) -> ThreadState {
+        let last = self.replies.last().map_or(&self.author, |r| &r.author);
+        match self.delivery {
+            _ if self.resolved => ThreadState::Resolved,
+            Delivery::Draft => ThreadState::Draft,
+            Delivery::Queued => ThreadState::Queued,
+            Delivery::Delivered if matches!(last, Actor::Agent { .. }) => ThreadState::Answered,
+            Delivery::Delivered => ThreadState::Waiting,
+        }
+    }
+}
+
+/// What a thread is waiting for, worked out from the comment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadState {
+    /// To be sent.
+    Draft,
+    /// For its agent to get to it.
+    Queued,
+    /// For the agent to answer.
+    Waiting,
+    /// For the user: an agent spoke last.
+    Answered,
+    Resolved,
 }
 
 /// How far a thread has got towards its agent.
@@ -77,6 +110,14 @@ pub enum Anchor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         end: Option<u32>,
     },
+    /// Text of a rendered HTML page, found again by what is around it.
+    Page {
+        revision: u64,
+        quote: String,
+        /// The text just before the quote, and just after.
+        prefix: String,
+        suffix: String,
+    },
 }
 
 /// Which file a line number of a diff counts in.
@@ -91,7 +132,7 @@ pub enum DiffSide {
 impl Anchor {
     pub fn quote(&self) -> &str {
         match self {
-            Self::Text { quote, .. } | Self::Line { quote, .. } => quote,
+            Self::Text { quote, .. } | Self::Line { quote, .. } | Self::Page { quote, .. } => quote,
         }
     }
 }

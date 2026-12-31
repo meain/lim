@@ -376,6 +376,7 @@ pub fn reply(args: &Args, name: &str, comment: &str, text: &str) -> Result<u8, S
         node: node.clone(),
         comment,
         text,
+        to: None,
     })?;
     done(args, &node);
     Ok(0)

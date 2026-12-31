@@ -49,6 +49,7 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
         title: "node".into(),
         kind,
         created_at: Timestamp(0),
+        author: None,
         pinned: false,
         archived: false,
         mark: Default::default(),
@@ -76,7 +77,7 @@ fn event(rng: &mut Rng) -> Event {
         },
         job: None,
     };
-    match rng.below(30) {
+    match rng.below(31) {
         0..=3 => Event::NodeAdded {
             node: node(n, other, rng.below(6)),
             index,
@@ -176,6 +177,8 @@ fn event(rng: &mut Rng) -> Event {
                 resolved: false,
                 sent: false,
                 delivery: Delivery::Draft,
+                to: None,
+                resolved_by: None,
             },
         },
         17 => Event::CommentReplied {
@@ -187,7 +190,12 @@ fn event(rng: &mut Rng) -> Event {
                 at: Timestamp(2),
             },
         },
-        18 => Event::CommentResolved { node: n, comment },
+        18 => Event::CommentResolved {
+            node: n,
+            comment,
+            by: Actor::User,
+        },
+        30 => Event::CommentReopened { node: n, comment },
         19 => Event::TurnStarted {
             node: n,
             turn: Turn {
@@ -396,4 +404,54 @@ fn the_version_tells_when_anything_but_the_transcript_changed() {
         }
     }
     assert!(kept > 0);
+}
+
+#[test]
+fn a_comment_goes_to_whoever_the_last_one_did() {
+    let id = |id: &str| NodeId::new(id);
+    let mut replica = Replica::default();
+    let mut seq = 0;
+    let mut apply = |replica: &mut Replica, event| {
+        seq += 1;
+        replica.apply(&Envelope::new(Some(Seq(seq)), Timestamp(0), event));
+    };
+    // 0 is a note and 3 an agent, going by `node`.
+    let add = |name: &str, parent: Option<&str>, kind, author: Option<&str>| {
+        let mut node = node(id(name), parent.map(id), kind);
+        node.author = author.map(id);
+        Event::NodeAdded { node, index: None }
+    };
+    apply(&mut replica, add("top", None, 0, None));
+    apply(&mut replica, add("plan", Some("top"), 0, None));
+    assert_eq!(replica.default_recipient(&id("plan")), None);
+    apply(&mut replica, add("beside", Some("top"), 3, None));
+    assert_eq!(replica.default_recipient(&id("plan")), Some(id("beside")));
+    apply(&mut replica, add("under", Some("plan"), 3, None));
+    assert_eq!(replica.default_recipient(&id("plan")), Some(id("under")));
+    apply(&mut replica, add("writer", None, 3, None));
+    apply(&mut replica, add("made", Some("plan"), 0, Some("writer")));
+    assert_eq!(replica.default_recipient(&id("made")), Some(id("writer")));
+    for (to, expected) in [(Some("beside"), Some("beside")), (None, None)] {
+        let comment = Comment {
+            id: CommentId::new(format!("{to:?}")),
+            node: id("made"),
+            anchor: Anchor::Text {
+                revision: 1,
+                start: 0,
+                end: 1,
+                quote: "a".into(),
+            },
+            author: Actor::User,
+            text: "?".into(),
+            at: Timestamp(1),
+            replies: vec![],
+            resolved: false,
+            sent: false,
+            delivery: Delivery::Draft,
+            to: to.map(id),
+            resolved_by: None,
+        };
+        apply(&mut replica, Event::CommentAdded { comment });
+        assert_eq!(replica.default_recipient(&id("made")), expected.map(id));
+    }
 }

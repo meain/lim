@@ -510,9 +510,16 @@ impl Replica {
                     c.replies.push(reply.clone());
                 }
             }
-            Event::CommentResolved { node, comment } => {
+            Event::CommentResolved { node, comment, by } => {
                 if let Some(c) = self.content_mut(node).comment(comment) {
                     c.resolved = true;
+                    c.resolved_by = Some(by.clone());
+                }
+            }
+            Event::CommentReopened { node, comment } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.resolved = false;
+                    c.resolved_by = None;
                 }
             }
             Event::TurnStarted { node, turn } => {
@@ -578,8 +585,9 @@ impl Replica {
                     c.delivery = Delivery::Delivered;
                 }
             }
-            Event::CommentQueued { node, comment, .. } => {
+            Event::CommentQueued { node, comment, to } => {
                 if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.to = Some(to.clone());
                     c.sent = true;
                     c.delivery = Delivery::Queued;
                 }
@@ -643,6 +651,33 @@ impl Replica {
     /// Whether `id` or anything above it is archived.
     pub fn is_archived(&self, id: &NodeId) -> bool {
         self.path(id).iter().any(|n| n.archived)
+    }
+
+    /// Who a new comment on `node` is for unless another is picked: whoever the
+    /// newest one there was for, nobody included; then the agent that made the
+    /// node; then the first agent under it, else the one it is in, else the
+    /// first beside it. Its comments must be loaded for the first to count.
+    pub fn default_recipient(&self, node: &NodeId) -> Option<NodeId> {
+        let is_agent = |id: &NodeId| self.node(id).is_some_and(|n| n.agent().is_some());
+        let reachable = |id: &&NodeId| is_agent(id) && !self.is_archived(id);
+        if let Some(newest) = self.content(node).and_then(|c| c.comments().last()) {
+            match &newest.to {
+                None => return None,
+                Some(to) if reachable(&to) => return Some(to.clone()),
+                Some(_) => {}
+            }
+        }
+        let found = self.node(node)?;
+        let first = |parent| self.children(parent).iter().find(reachable);
+        let parent = found.parent.as_ref();
+        found
+            .author
+            .as_ref()
+            .filter(reachable)
+            .or_else(|| first(Some(node)))
+            .or_else(|| parent.filter(reachable))
+            .or_else(|| first(parent))
+            .cloned()
     }
 
     /// From the root down to `id`.

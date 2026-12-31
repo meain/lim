@@ -124,6 +124,7 @@ pub(crate) fn content_node(event: &Event) -> Option<&NodeId> {
         | Event::NoteRevised { node, .. }
         | Event::CommentReplied { node, .. }
         | Event::CommentResolved { node, .. }
+        | Event::CommentReopened { node, .. }
         | Event::TurnStarted { node, .. }
         | Event::TurnFinished { node, .. }
         | Event::ReviewChanged { node, .. }

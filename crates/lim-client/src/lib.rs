@@ -543,6 +543,7 @@ fn content_of(event: &Event) -> Option<&NodeId> {
         | Event::NoteRevised { node, .. }
         | Event::CommentReplied { node, .. }
         | Event::CommentResolved { node, .. }
+        | Event::CommentReopened { node, .. }
         | Event::TurnStarted { node, .. }
         | Event::TurnFinished { node, .. }
         | Event::ReviewChanged { node, .. }

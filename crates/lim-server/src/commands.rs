@@ -199,7 +199,7 @@ fn place(anchor: &Anchor) -> String {
             ..
         } if end != line => format!("{path}:{line}-{end}"),
         Anchor::Line { path, line, .. } => format!("{path}:{line}"),
-        Anchor::Text { .. } => String::new(),
+        Anchor::Text { .. } | Anchor::Page { .. } => String::new(),
     }
 }
 
@@ -212,6 +212,45 @@ pub(crate) fn tag(comment: &CommentId) -> String {
 const HOW_TO_REPLY: &str = "Answer each comment with the `reply_comment` tool of the `lim` \
      MCP server, giving the id after \"comment\". What you write in chat does not reach \
      the comment thread.";
+
+/// A thread in full, as an agent is first told it.
+fn thread_text(state: &State, comment: &Comment, to: &NodeId) -> Result<String, Error> {
+    let title = &node(state, &comment.node)?.title;
+    let speaker = |by: &Actor| match by {
+        Actor::Agent { node } if node == to => "You".to_owned(),
+        Actor::Agent { node } => {
+            let title = state.replica.node(node).map_or("", |n| n.title.as_str());
+            format!("The agent \"{title}\"")
+        }
+        _ => "The user".to_owned(),
+    };
+    let mut text = format!(
+        "{}:\n> {}\n\n",
+        heading(&comment.id, title, &comment.anchor),
+        quoted(comment.anchor.quote())
+    );
+    if comment.author != Actor::User {
+        text.push_str(&format!("{} wrote: ", speaker(&comment.author)));
+    }
+    text.push_str(&comment.text);
+    for reply in &comment.replies {
+        text.push_str(&format!(
+            "\n\n{} replied: {}",
+            speaker(&reply.author),
+            reply.text
+        ));
+    }
+    Ok(text)
+}
+
+/// The line that names a comment and where it is.
+fn heading(comment: &CommentId, title: &str, anchor: &Anchor) -> String {
+    let tag = tag(comment);
+    match anchor {
+        Anchor::Line { .. } => format!("{tag} on {}", place(anchor)),
+        Anchor::Text { .. } | Anchor::Page { .. } => format!("{tag} on \"{title}\""),
+    }
+}
 
 /// A prompt for an agent: it shows in the transcript at once and is run when
 /// the agent is free.
@@ -530,27 +569,16 @@ fn run(
             }
             let comment = CommentId::new(new_id());
             let question = matches!(anchor, Anchor::Line { .. }) && to.as_ref() == Some(&id);
-            let tag = tag(&comment);
-            let message = match &anchor {
-                Anchor::Text { quote, .. } => {
-                    format!(
-                        "{tag} on \"{title}\":\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
-                        quoted(quote)
-                    )
-                }
-                Anchor::Line { quote, .. } => {
-                    let at = place(&anchor);
-                    let ask = if question {
-                        "A question about your change. Answer it; do not edit any files.\n\n"
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "{ask}{tag} on {at}:\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
-                        quoted(quote)
-                    )
-                }
+            let ask = if question {
+                "A question about your change. Answer it; do not edit any files.\n\n"
+            } else {
+                ""
             };
+            let message = format!(
+                "{ask}{}:\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
+                heading(&comment, &title, &anchor),
+                quoted(anchor.quote())
+            );
             out.events.push(Event::CommentAdded {
                 comment: Comment {
                     id: comment.clone(),
@@ -563,6 +591,8 @@ fn run(
                     resolved: false,
                     sent: false,
                     delivery: Delivery::Draft,
+                    to: to.clone(),
+                    resolved_by: None,
                 },
             });
             if let Some(to) = to {
@@ -573,40 +603,21 @@ fn run(
             node: id,
             comment,
             text,
-        } => {
-            let found = find_comment(state, &id, &comment)?;
-            out.events.push(Event::CommentReplied {
-                node: id.clone(),
-                comment: comment.clone(),
-                reply: Reply {
-                    author: by.clone(),
-                    text: text.clone(),
-                    at: now(),
-                },
-            });
-            let to = state.store.comment_target(&comment).map_err(internal)?;
-            if let Some(to) = to.filter(|to| state.replica.node(to).is_some()) {
-                // One that was dropped before it arrived is told from the start.
-                let known = state.store.has_received(&comment, &to).map_err(internal)?;
-                let mut message = format!(
-                    "Reply on {} about \"{}\":\n> {}",
-                    tag(&comment),
-                    quoted(found.anchor.quote()),
-                    quoted(&found.text)
-                );
-                if !known {
-                    for earlier in &found.replies {
-                        message.push_str(&format!("\n\n{}", earlier.text));
-                    }
-                }
-                message.push_str(&format!("\n\n{text}\n\n{HOW_TO_REPLY}"));
-                prompt_with(state, out, &to, message, vec![(id, comment)])?;
-            }
-        }
+            to,
+        } => reply_comment(state, out, id, comment, text, to, by)?,
+        Command::SendComments {
+            node: id,
+            comments,
+            to,
+        } => send_comments(state, out, id, comments, to)?,
         Command::ResolveComment { node: id, comment } => {
-            find_comment(state, &id, &comment)?;
-            out.events
-                .push(Event::CommentResolved { node: id, comment });
+            resolve_comment(state, out, id, comment, by)?
+        }
+        Command::ReopenComment { node: id, comment } => {
+            if find_comment(state, &id, &comment)?.resolved {
+                out.events
+                    .push(Event::CommentReopened { node: id, comment });
+            }
         }
         Command::OpenReview { node } => review::open(state, out, &node)?,
         Command::DecideReview {
@@ -661,6 +672,94 @@ fn find_comment(state: &State, node: &NodeId, id: &CommentId) -> Result<Comment,
         .into_iter()
         .find(|c| c.id == *id)
         .ok_or_else(|| not_found("comment"))
+}
+
+fn reply_comment(
+    state: &State,
+    out: &mut Outcome,
+    id: NodeId,
+    comment: CommentId,
+    text: String,
+    to: Option<NodeId>,
+    by: &Actor,
+) -> Result<(), Error> {
+    let mut found = find_comment(state, &id, &comment)?;
+    if let Some(to) = &to {
+        agent_info(state, to)?;
+    }
+    let reply = Reply {
+        author: by.clone(),
+        text: text.clone(),
+        at: now(),
+    };
+    out.events.push(Event::CommentReplied {
+        node: id.clone(),
+        comment: comment.clone(),
+        reply: reply.clone(),
+    });
+    let kept = found.to.clone();
+    let Some(to) = to.or_else(|| kept.filter(|to| state.replica.node(to).is_some())) else {
+        return Ok(());
+    };
+    // An agent that has not had the thread is told it from the start.
+    let message = if state.store.has_received(&comment, &to).map_err(internal)? {
+        format!(
+            "Reply on {} about \"{}\":\n> {}\n\n{text}",
+            tag(&comment),
+            quoted(found.anchor.quote()),
+            quoted(&found.text)
+        )
+    } else {
+        found.replies.push(reply);
+        thread_text(state, &found, &to)?
+    };
+    let message = format!("{message}\n\n{HOW_TO_REPLY}");
+    prompt_with(state, out, &to, message, vec![(id, comment)])
+}
+
+fn send_comments(
+    state: &State,
+    out: &mut Outcome,
+    id: NodeId,
+    chosen: Vec<CommentId>,
+    to: NodeId,
+) -> Result<(), Error> {
+    agent_info(state, &to)?;
+    let title = node(state, &id)?.title.clone();
+    let mut threads = state.store.comments(&id).map_err(internal)?;
+    threads.retain(|c| chosen.contains(&c.id));
+    if threads.is_empty() || chosen.iter().any(|w| threads.iter().all(|c| c.id != *w)) {
+        return Err(not_found("comment"));
+    }
+    if threads.iter().any(|c| c.resolved) {
+        return Err(invalid("a resolved comment has to be reopened first"));
+    }
+    let mut message = format!("Comments on \"{title}\":");
+    for thread in &threads {
+        message.push_str("\n\n");
+        message.push_str(&thread_text(state, thread, &to)?);
+    }
+    message.push_str("\n\n");
+    message.push_str(HOW_TO_REPLY);
+    let carried = threads.into_iter().map(|c| (id.clone(), c.id)).collect();
+    prompt_with(state, out, &to, message, carried)
+}
+
+pub(crate) fn resolve_comment(
+    state: &State,
+    out: &mut Outcome,
+    id: NodeId,
+    comment: CommentId,
+    by: &Actor,
+) -> Result<(), Error> {
+    if !find_comment(state, &id, &comment)?.resolved {
+        out.events.push(Event::CommentResolved {
+            node: id,
+            comment,
+            by: by.clone(),
+        });
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -766,6 +865,7 @@ pub(crate) fn add_node(
             title,
             kind,
             created_at: now(),
+            author: agent_of(by),
             pinned: false,
             archived: false,
             mark: Default::default(),
@@ -874,6 +974,13 @@ pub(crate) fn working_directory(
     Ok(path.to_string_lossy().into_owned())
 }
 
+fn agent_of(by: &Actor) -> Option<NodeId> {
+    match by {
+        Actor::Agent { node } => Some(node.clone()),
+        _ => None,
+    }
+}
+
 const QUICK_NOTES: &str = "Quick notes";
 
 fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Result<(), Error> {
@@ -897,6 +1004,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
                     title: QUICK_NOTES.into(),
                     kind: NodeKind::Note,
                     created_at: now(),
+                    author: agent_of(by),
                     pinned: false,
                     archived: false,
                     mark: Default::default(),
@@ -914,6 +1022,7 @@ fn quick_note(state: &State, out: &mut Outcome, text: String, by: &Actor) -> Res
             title: headline(&text),
             kind: NodeKind::Note,
             created_at: now(),
+            author: agent_of(by),
             pinned: false,
             archived: false,
             mark: Default::default(),
@@ -1094,6 +1203,7 @@ fn decide(
                 out.events.push(Event::CommentResolved {
                     node: node.clone(),
                     comment: comment.id,
+                    by: Actor::User,
                 });
             }
             if !listed.is_empty() {

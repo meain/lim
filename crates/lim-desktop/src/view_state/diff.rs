@@ -317,7 +317,7 @@ pub fn unsent<'a>(replica: &'a Replica, node: &NodeId) -> Vec<&'a Comment> {
 fn path_of(anchor: &Anchor) -> &str {
     match anchor {
         Anchor::Line { path, .. } => path,
-        Anchor::Text { .. } => "",
+        Anchor::Text { .. } | Anchor::Page { .. } => "",
     }
 }
 

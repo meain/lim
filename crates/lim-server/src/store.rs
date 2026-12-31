@@ -91,7 +91,9 @@ impl Store {
                  json TEXT NOT NULL, PRIMARY KEY(harness, cwd));
              UPDATE comments SET json =
                      json_set(json, '$.sent', json('true'), '$.delivery', 'delivered')
-                 WHERE delivered = 1 AND json_extract(json, '$.delivery') IS NULL;",
+                 WHERE delivered = 1 AND json_extract(json, '$.delivery') IS NULL;
+             UPDATE comments SET json = json_set(json, '$.to', to_agent)
+                 WHERE to_agent IS NOT NULL AND json_extract(json, '$.to') IS NULL;",
         )?;
         // Tasks are notes now; a ticked one keeps that as its mark. Events are
         // rewritten too, since a client catching up is sent them again.
@@ -683,10 +685,17 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
             )?;
         }
         Event::CommentAdded { comment } => {
+            // A thread an agent starts is one it already has.
             db.execute(
-                "INSERT INTO comments(node, id, json) VALUES(?1, ?2, ?3)
-                 ON CONFLICT(id) DO UPDATE SET json = ?3",
-                params![comment.node.as_str(), comment.id.as_str(), json(comment)?],
+                "INSERT INTO comments(node, id, json, to_agent, delivered)
+                 VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(id) DO UPDATE SET json = ?3",
+                params![
+                    comment.node.as_str(),
+                    comment.id.as_str(),
+                    json(comment)?,
+                    comment.to.as_ref().map(NodeId::as_str),
+                    comment.delivery == Delivery::Delivered
+                ],
             )?;
         }
         Event::CommentReplied {
@@ -694,9 +703,14 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
             comment,
             reply,
         } => save_comment(db, node, comment, |c| c.replies.push(reply.clone()))?,
-        Event::CommentResolved { node, comment } => {
-            save_comment(db, node, comment, |c| c.resolved = true)?
-        }
+        Event::CommentResolved { node, comment, by } => save_comment(db, node, comment, |c| {
+            c.resolved = true;
+            c.resolved_by = Some(by.clone());
+        })?,
+        Event::CommentReopened { node, comment } => save_comment(db, node, comment, |c| {
+            c.resolved = false;
+            c.resolved_by = None;
+        })?,
         Event::TurnStarted { node, turn } => {
             db.execute(
                 "INSERT INTO turns(node, id, json) VALUES(?1, ?2, ?3)
@@ -811,6 +825,7 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
                 [to.as_str(), comment.as_str(), node.as_str()],
             )?;
             save_comment(db, node, comment, |c| {
+                c.to = Some(to.clone());
                 c.sent = true;
                 c.delivery = Delivery::Queued;
             })?

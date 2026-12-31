@@ -452,7 +452,7 @@ impl App {
                 ..
             } => format!("lines {line}\u{2013}{end}, {state}"),
             Anchor::Line { line, .. } => format!("line {line}, {state}"),
-            Anchor::Text { .. } => state.to_owned(),
+            Anchor::Text { .. } | Anchor::Page { .. } => state.to_owned(),
         }
     }
 
@@ -689,7 +689,7 @@ impl App {
                 .children(self.find_comment(col, id).map(|c| {
                     let path = match &c.anchor {
                         Anchor::Line { path, .. } => path.clone(),
-                        Anchor::Text { .. } => String::new(),
+                        Anchor::Text { .. } | Anchor::Page { .. } => String::new(),
                     };
                     div()
                         .child(

@@ -2636,6 +2636,7 @@ impl ViewState {
                 node,
                 comment,
                 text,
+                to: None,
             })],
             Kind::SendBack(node, end) => {
                 let ticked = o.items.iter().filter(|c| !o.off.contains(&c.value));

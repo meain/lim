@@ -255,6 +255,7 @@ fn failed(
             history: Vec::new(),
         })),
         created_at: crate::now(),
+        author: None,
         pinned: false,
         archived: false,
         mark: Mark::default(),

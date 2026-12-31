@@ -530,6 +530,7 @@ fn a_review_is_generated_cached_and_decided() {
             node: node.clone(),
             comment,
             text: "and name it".into(),
+            to: None,
         },
     );
     let send_back = Command::DecideReview {
@@ -691,6 +692,7 @@ fn comments_reach_the_agent_and_get_its_answer() {
             node: plan.clone(),
             comment: comment.id.clone(),
             text: "ok".into(),
+            to: None,
         },
     );
     turns(&server, &node, 2);
@@ -1503,6 +1505,7 @@ fn a_comment_dropped_with_the_queue_is_a_draft_again() {
             node: node.clone(),
             comment: id.clone(),
             text: "well?".into(),
+            to: None,
         },
     );
     let done = turns(&server, &node, 2);
@@ -1553,6 +1556,7 @@ fn a_restart_or_removal_gives_queued_comments_back() {
             node: note.clone(),
             comment: id,
             text: "?".into(),
+            to: None,
         },
     );
     run(&server, comment(&second));
@@ -1561,6 +1565,107 @@ fn a_restart_or_removal_gives_queued_comments_back() {
         let comments = detail(&server, &note).comments;
         (comments[1].delivery == Delivery::Draft).then_some(())
     });
+}
+
+/// A plan note, and a comment on it for `to`.
+fn plan(server: &Server) -> NodeId {
+    add(
+        server,
+        None,
+        "Plan",
+        NewNode::Note {
+            markdown: "per workspace".into(),
+        },
+    )
+}
+
+fn on_plan(plan: &NodeId, text: &str, to: Option<&NodeId>) -> Command {
+    Command::AddComment {
+        node: plan.clone(),
+        anchor: Anchor::Text {
+            revision: 1,
+            start: 0,
+            end: 3,
+            quote: "per".into(),
+        },
+        text: text.into(),
+        to: to.cloned(),
+    }
+}
+
+#[test]
+fn drafts_go_in_one_prompt_and_can_be_handed_over() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let plan = plan(&server);
+    let first = agent(&server, &w.work, None);
+    wait_status(&server, &first, AgentStatus::Idle);
+    let second = agent(&server, &w.work, None);
+    wait_status(&server, &second, AgentStatus::Idle);
+    run(&server, on_plan(&plan, "why?", None));
+    run(&server, on_plan(&plan, "how?", None));
+    let threads = detail(&server, &plan).comments;
+    let ids: Vec<_> = threads.iter().map(|c| c.id.clone()).collect();
+    assert!(threads.iter().all(|c| c.state() == ThreadState::Draft));
+    let send = |comments: Vec<CommentId>, to: &NodeId| Command::SendComments {
+        node: plan.clone(),
+        comments,
+        to: to.clone(),
+    };
+    assert_eq!(fail(&server, send(Vec::new(), &first)), ErrorCode::NotFound);
+
+    run(&server, send(ids.clone(), &first));
+    turns(&server, &first, 1);
+    let asked = messages(&server, &first)[0].1.clone();
+    assert!(asked.contains("why?") && asked.contains("how?"), "{asked}");
+    let threads = detail(&server, &plan).comments;
+    assert!(threads.iter().all(|c| c.state() == ThreadState::Waiting));
+    assert!(threads.iter().all(|c| c.to.as_ref() == Some(&first)));
+
+    let specs = harness.specs.lock().unwrap().clone();
+    let [one, two] = &specs[..] else {
+        panic!("two sessions");
+    };
+    reply(one, &ids[0], "because").unwrap();
+    let state = || detail(&server, &plan).comments[0].state();
+    assert_eq!(state(), ThreadState::Answered);
+
+    run(
+        &server,
+        Command::ReplyComment {
+            node: plan.clone(),
+            comment: ids[0].clone(),
+            text: "you try".into(),
+            to: Some(second.clone()),
+        },
+    );
+    turns(&server, &second, 1);
+    let told = messages(&server, &second)[0].1.clone();
+    for part in ["why?", "because", "you try", "replied"] {
+        assert!(told.contains(part), "{told}");
+    }
+    assert!(reply(one, &ids[0], "still me").is_err(), "handed over");
+    reply(two, &ids[0], "mine now").unwrap();
+    reply(one, &ids[1], "this one stayed").unwrap();
+
+    let resolve = Command::ResolveComment {
+        node: plan.clone(),
+        comment: ids[0].clone(),
+    };
+    run(&server, resolve);
+    let thread = detail(&server, &plan).comments.remove(0);
+    assert_eq!(thread.state(), ThreadState::Resolved);
+    assert_eq!(thread.resolved_by, Some(Actor::User));
+    assert_eq!(fail(&server, send(ids.clone(), &first)), ErrorCode::Invalid);
+    run(
+        &server,
+        Command::ReopenComment {
+            node: plan.clone(),
+            comment: ids[0].clone(),
+        },
+    );
+    let thread = detail(&server, &plan).comments.remove(0);
+    assert!(!thread.resolved && thread.resolved_by.is_none());
 }
 
 fn job(id: &str, parent: Option<&str>, kind: JobKind) -> Job {

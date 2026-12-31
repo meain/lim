@@ -249,7 +249,11 @@ impl Fixture {
                     if chosen && (verdict == Verdict::SentBack || comments.is_some()) {
                         events.push(Event::CommentDelivered { node, comment });
                     } else if verdict == Verdict::Accepted && comments.is_some() {
-                        events.push(Event::CommentResolved { node, comment });
+                        events.push(Event::CommentResolved {
+                            node,
+                            comment,
+                            by: Actor::User,
+                        });
                     }
                 }
                 events.push(Event::AgentStatusChanged { node, status });
@@ -276,6 +280,8 @@ impl Fixture {
                         Some(_) => Delivery::Delivered,
                         None => Delivery::Draft,
                     },
+                    to: to.clone(),
+                    resolved_by: None,
                 };
                 let mut events = vec![Event::CommentAdded { comment }];
                 events.extend(to.map(|agent| {
@@ -357,12 +363,17 @@ impl Fixture {
                 vec![Event::FileViewed { node, path, hash }]
             }
             Command::ResolveComment { node, comment } => {
-                vec![Event::CommentResolved { node, comment }]
+                vec![Event::CommentResolved {
+                    node,
+                    comment,
+                    by: Actor::User,
+                }]
             }
             Command::ReplyComment {
                 node,
                 comment,
                 text,
+                ..
             } => vec![Event::CommentReplied {
                 node,
                 comment,
@@ -533,6 +544,7 @@ impl Fixture {
                 title,
                 kind,
                 created_at: now(),
+                author: None,
                 pinned: false,
                 archived: false,
                 mark: Default::default(),
@@ -847,6 +859,7 @@ fn tree(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
                     title: title.into(),
                     kind,
                     created_at: ago(age),
+                    author: None,
                     pinned: false,
                     archived: false,
                     mark: Default::default(),
@@ -1082,6 +1095,7 @@ fn widget(at: Timestamp) -> Event {
             title: "Load test".into(),
             kind: NodeKind::Widget(Widget { blocks }),
             created_at: at,
+            author: None,
             pinned: true,
             archived: false,
             mark: Default::default(),
@@ -1102,6 +1116,7 @@ fn page(at: Timestamp) -> [Event; 2] {
                 mime: "text/html".into(),
             },
             created_at: at,
+            author: None,
             pinned: false,
             archived: false,
             mark: Default::default(),
@@ -1188,6 +1203,8 @@ fn plan(at: Timestamp) -> Vec<Event> {
         resolved: false,
         sent: true,
         delivery: Delivery::Delivered,
+        to: Some("a1".into()),
+        resolved_by: None,
     };
     vec![
         Event::NoteRevised {

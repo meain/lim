@@ -39,7 +39,7 @@ pub use transcript::*;
 pub use widget::*;
 
 /// Sent in [`Hello`]; bumped when a frame changes incompatibly.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Stored with every event payload; bumped when an event changes incompatibly.
 pub const EVENT_VERSION: u16 = 1;
 /// Which packaged build this is; `scripts/bundle` sets it. The server records

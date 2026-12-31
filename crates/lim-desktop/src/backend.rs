@@ -228,6 +228,7 @@ impl Demo {
             Event::NoteRevised { node, .. }
             | Event::CommentReplied { node, .. }
             | Event::CommentResolved { node, .. }
+            | Event::CommentReopened { node, .. }
             | Event::ReviewDecided { node, .. }
             | Event::ChangesChanged { node, .. }
             | Event::FileViewed { node, .. }

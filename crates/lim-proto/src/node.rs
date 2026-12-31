@@ -12,6 +12,9 @@ pub struct Node {
     pub title: String,
     pub kind: NodeKind,
     pub created_at: Timestamp,
+    /// The agent that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<NodeId>,
     /// Shown on the dashboard.
     #[serde(default)]
     pub pinned: bool,

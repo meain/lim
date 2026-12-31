@@ -9,6 +9,11 @@ use crate::{
     Verdict, Widget,
 };
 
+/// Who resolved a comment, before that was recorded.
+fn user() -> Actor {
+    Actor::User
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Envelope {
     pub v: u16,
@@ -161,6 +166,12 @@ pub enum Event {
         reply: Reply,
     },
     CommentResolved {
+        node: NodeId,
+        comment: CommentId,
+        #[serde(default = "user")]
+        by: Actor,
+    },
+    CommentReopened {
         node: NodeId,
         comment: CommentId,
     },

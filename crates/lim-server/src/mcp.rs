@@ -505,6 +505,7 @@ fn call(
                     title,
                     kind: NodeKind::Artifact { blob, mime },
                     created_at: now(),
+                    author: Some(own.clone()),
                     pinned: false,
                     archived: false,
                     mark: Default::default(),

@@ -72,6 +72,6 @@ impl<'a> Margin<'a> {
 pub fn unit_of(markdown: &str, units: &[Unit], anchor: &Anchor) -> Option<usize> {
     match anchor {
         Anchor::Text { start, quote, .. } => units::place(markdown, units, quote, *start),
-        Anchor::Line { .. } => None,
+        Anchor::Line { .. } | Anchor::Page { .. } => None,
     }
 }

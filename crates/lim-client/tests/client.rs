@@ -121,6 +121,7 @@ fn node(id: &str) -> Node {
         title: id.into(),
         kind: NodeKind::Note,
         created_at: Timestamp(0),
+        author: None,
         pinned: false,
         archived: false,
         mark: Default::default(),

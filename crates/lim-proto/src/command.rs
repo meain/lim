@@ -113,8 +113,22 @@ pub enum Command {
         node: NodeId,
         comment: CommentId,
         text: String,
+        /// Hands the thread to this agent; `None` leaves it where it is.
+        #[serde(default)]
+        to: Option<NodeId>,
+    },
+    /// Sends threads of one node, with their replies, in one prompt, and moves
+    /// them to `to`.
+    SendComments {
+        node: NodeId,
+        comments: Vec<CommentId>,
+        to: NodeId,
     },
     ResolveComment {
+        node: NodeId,
+        comment: CommentId,
+    },
+    ReopenComment {
         node: NodeId,
         comment: CommentId,
     },
