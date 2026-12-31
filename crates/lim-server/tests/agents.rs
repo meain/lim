@@ -670,6 +670,11 @@ fn comments_reach_the_agent_and_get_its_answer() {
         asked.contains("why?") && asked.contains("reply_comment"),
         "{asked}"
     );
+    // The parameters are named: an agent guesses `id` otherwise.
+    assert!(
+        asked.contains("`comment`") && asked.contains("`text`"),
+        "{asked}"
+    );
     assert!(
         asked.contains(&format!("[comment {}]", comment.id)),
         "{asked}"

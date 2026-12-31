@@ -210,8 +210,8 @@ pub(crate) fn tag(comment: &CommentId) -> String {
 
 /// Ends every prompt that carries comments.
 const HOW_TO_REPLY: &str = "Answer each comment with the `reply_comment` tool of the `lim` \
-     MCP server, giving the id after \"comment\". What you write in chat does not reach \
-     the comment thread.";
+     MCP server: `comment` is the id after \"comment\" and `text` your answer. What you write \
+     in chat does not reach the comment thread.";
 
 /// A thread in full, as an agent is first told it.
 fn thread_text(state: &State, comment: &Comment, to: &NodeId) -> Result<String, Error> {
