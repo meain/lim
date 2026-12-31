@@ -24,9 +24,25 @@ pub struct Comment {
     pub replies: Vec<Reply>,
     #[serde(default)]
     pub resolved: bool,
-    /// An agent has been given it.
+    /// Not a draft: it is on its way to an agent, or has reached one.
     #[serde(default)]
     pub sent: bool,
+    #[serde(default)]
+    pub delivery: Delivery,
+}
+
+/// How far a thread has got towards its agent.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// Nothing is on its way: never sent, or given back by an agent that was
+    /// stopped before it got to it.
+    #[default]
+    Draft,
+    /// In a prompt that waits its turn.
+    Queued,
+    /// The turn with it has started.
+    Delivered,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

@@ -89,8 +89,9 @@ impl Store {
                  hash TEXT NOT NULL, PRIMARY KEY(node, path));
              CREATE TABLE IF NOT EXISTS slash_commands(harness TEXT NOT NULL, cwd TEXT NOT NULL,
                  json TEXT NOT NULL, PRIMARY KEY(harness, cwd));
-             UPDATE comments SET json = json_set(json, '$.sent', json('true'))
-                 WHERE delivered = 1 AND json_extract(json, '$.sent') IS NOT 1;",
+             UPDATE comments SET json =
+                     json_set(json, '$.sent', json('true'), '$.delivery', 'delivered')
+                 WHERE delivered = 1 AND json_extract(json, '$.delivery') IS NULL;",
         )?;
         // Tasks are notes now; a ticked one keeps that as its mark. Events are
         // rewritten too, since a client catching up is sent them again.
@@ -334,13 +335,29 @@ impl Store {
         )
     }
 
-    /// Line comments on an agent's changes that it has not been sent.
-    pub(crate) fn undelivered(&self, node: &NodeId) -> rusqlite::Result<Vec<Comment>> {
-        all(
-            &self.db,
-            "SELECT json FROM comments WHERE node = ? AND delivered = 0 ORDER BY ord",
-            [node.as_str()],
-        )
+    /// The comments on a node that nothing is carrying to an agent.
+    pub(crate) fn drafts(&self, node: &NodeId) -> rusqlite::Result<Vec<Comment>> {
+        let mut comments = self.comments(node)?;
+        comments.retain(|c| c.delivery == Delivery::Draft);
+        Ok(comments)
+    }
+
+    /// The comments waiting in some agent's queue, with the nodes they are on.
+    pub(crate) fn queued_comments(&self) -> rusqlite::Result<Vec<(NodeId, CommentId)>> {
+        let mut statement = self.db.prepare(
+            "SELECT node, id FROM comments
+             WHERE json_extract(json, '$.delivery') = 'queued' ORDER BY ord",
+        )?;
+        let rows = statement.query_map([], |r| {
+            let (node, id) = (r.get::<_, String>(0)?, r.get::<_, String>(1)?);
+            Ok((NodeId::new(node), CommentId::new(id)))
+        })?;
+        rows.collect()
+    }
+
+    /// Whether a turn of `agent` has had the comment in its prompt.
+    pub(crate) fn has_received(&self, id: &CommentId, agent: &NodeId) -> rusqlite::Result<bool> {
+        Ok(self.delivered_to(id, agent)?.is_some())
     }
 
     pub(crate) fn comment_target(&self, id: &CommentId) -> rusqlite::Result<Option<NodeId>> {
@@ -781,8 +798,27 @@ fn project(db: &Connection, replica: &mut Replica, envelope: &Envelope) -> rusql
                 "UPDATE comments SET delivered = 1 WHERE id = ? AND node = ?",
                 [comment.as_str(), node.as_str()],
             )?;
-            save_comment(db, node, comment, |c| c.sent = true)?
+            save_comment(db, node, comment, |c| {
+                c.sent = true;
+                c.delivery = Delivery::Delivered;
+            })?
         }
+        Event::CommentQueued { node, comment, to } => {
+            // Handed over, the earlier agent can no longer reply.
+            db.execute(
+                "UPDATE comments SET delivered = delivered AND to_agent IS ?1, to_agent = ?1
+                 WHERE id = ?2 AND node = ?3",
+                [to.as_str(), comment.as_str(), node.as_str()],
+            )?;
+            save_comment(db, node, comment, |c| {
+                c.sent = true;
+                c.delivery = Delivery::Queued;
+            })?
+        }
+        Event::CommentReturned { node, comment } => save_comment(db, node, comment, |c| {
+            c.sent = false;
+            c.delivery = Delivery::Draft;
+        })?,
         Event::StartOptionsChanged { options } => {
             db.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('start_options', ?)",

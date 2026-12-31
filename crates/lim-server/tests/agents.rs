@@ -1459,7 +1459,7 @@ fn a_database_from_before_marks_sent_comments_as_sent() {
     // As an older server left it: delivered, with no `sent` in the JSON.
     let db = rusqlite::Connection::open(w.data().join("lim.db")).unwrap();
     db.execute_batch(
-        "UPDATE comments SET json = json_remove(json, '$.sent');
+        "UPDATE comments SET json = json_remove(json, '$.sent', '$.delivery');
          DROP TABLE changes; DROP TABLE viewed;",
     )
     .unwrap();
@@ -1470,6 +1470,97 @@ fn a_database_from_before_marks_sent_comments_as_sent() {
     assert!(detail(&server, &node).changes.is_none());
     run(&server, Command::OpenReview { node: node.clone() });
     assert_eq!(changes(&server, &node).files[0].path, "f");
+}
+
+/// The delivery of the only comment on `node`.
+fn delivery(server: &Server, node: &NodeId) -> (Delivery, bool) {
+    let comment = detail(server, node).comments.remove(0);
+    (comment.delivery, comment.sent)
+}
+
+#[test]
+fn a_comment_dropped_with_the_queue_is_a_draft_again() {
+    let w = world();
+    let (server, harness) = w.open(vec![vec![permission()], vec![say("done")]]);
+    let node = agent(&server, &w.work, Some("go"));
+    ask(&server, &node);
+    run(&server, comment(&node, "why?", Some(node.clone())));
+    assert_eq!(delivery(&server, &node), (Delivery::Queued, true));
+    let id = detail(&server, &node).comments[0].id.clone();
+    let spec = harness.specs.lock().unwrap()[0].clone();
+    assert!(reply(&spec, &id, "early").is_err(), "it has not arrived");
+
+    run(&server, Command::Interrupt { node: node.clone() });
+    until("the draft", || {
+        (delivery(&server, &node) == (Delivery::Draft, false)).then_some(())
+    });
+    assert_eq!(turns(&server, &node, 1).len(), 1);
+
+    // Sent again, with all of it, once there is something to add.
+    run(
+        &server,
+        Command::ReplyComment {
+            node: node.clone(),
+            comment: id.clone(),
+            text: "well?".into(),
+        },
+    );
+    let done = turns(&server, &node, 2);
+    assert!(done[1].prompt.contains("why?") && done[1].prompt.contains("well?"));
+    until("the delivery", || {
+        (delivery(&server, &node) == (Delivery::Delivered, true)).then_some(())
+    });
+    reply(&spec, &id, "because").unwrap();
+}
+
+#[test]
+fn a_restart_or_removal_gives_queued_comments_back() {
+    let w = world();
+    let (server, _) = w.open(vec![vec![permission()]]);
+    let note = add(
+        &server,
+        None,
+        "Plan",
+        NewNode::Note {
+            markdown: "per workspace".into(),
+        },
+    );
+    let comment = |to: &NodeId| Command::AddComment {
+        node: note.clone(),
+        anchor: Anchor::Text {
+            revision: 1,
+            start: 0,
+            end: 3,
+            quote: "per".into(),
+        },
+        text: "why?".into(),
+        to: Some(to.clone()),
+    };
+    let first = agent(&server, &w.work, Some("go"));
+    ask(&server, &first);
+    run(&server, comment(&first));
+    assert_eq!(delivery(&server, &note), (Delivery::Queued, true));
+    server.shutdown();
+    let (server, _) = w.open(vec![vec![permission()]]);
+    assert_eq!(delivery(&server, &note), (Delivery::Draft, false));
+
+    let second = agent(&server, &w.work, Some("go"));
+    ask(&server, &second);
+    let id = detail(&server, &note).comments[0].id.clone();
+    run(
+        &server,
+        Command::ReplyComment {
+            node: note.clone(),
+            comment: id,
+            text: "?".into(),
+        },
+    );
+    run(&server, comment(&second));
+    run(&server, Command::RemoveNode { node: second });
+    until("the draft", || {
+        let comments = detail(&server, &note).comments;
+        (comments[1].delivery == Delivery::Draft).then_some(())
+    });
 }
 
 fn job(id: &str, parent: Option<&str>, kind: JobKind) -> Job {

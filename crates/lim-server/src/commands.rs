@@ -221,6 +221,18 @@ pub(crate) fn prompt(
     node: &NodeId,
     text: String,
 ) -> Result<(), Error> {
+    prompt_with(state, out, node, text, Vec::new())
+}
+
+/// A prompt that carries comments, each with the node it is on. They are
+/// queued until its turn starts.
+fn prompt_with(
+    state: &State,
+    out: &mut Outcome,
+    node: &NodeId,
+    text: String,
+    comments: Vec<(NodeId, CommentId)>,
+) -> Result<(), Error> {
     let status = agent_info(state, node)?.status.clone();
     if state.replica.is_archived(node) {
         return Err(invalid("that agent is archived"));
@@ -248,9 +260,20 @@ pub(crate) fn prompt(
             status: AgentStatus::Running,
         });
     }
+    for (on, comment) in &comments {
+        out.events.push(Event::CommentQueued {
+            node: on.clone(),
+            comment: comment.clone(),
+            to: node.clone(),
+        });
+    }
     out.after.push(After::Actor(
         node.clone(),
-        agent::Msg::Prompt(agent::Prompt { turn, text }),
+        agent::Msg::Prompt(agent::Prompt {
+            turn,
+            text,
+            comments,
+        }),
     ));
     Ok(())
 }
@@ -538,12 +561,12 @@ fn run(
                     at: now(),
                     replies: Vec::new(),
                     resolved: false,
-                    sent: to.is_some(),
+                    sent: false,
+                    delivery: Delivery::Draft,
                 },
             });
             if let Some(to) = to {
-                out.side.push(deliver(&comment, &to));
-                prompt(state, out, &to, message)?;
+                prompt_with(state, out, &to, message, vec![(id, comment)])?;
             }
         }
         Command::ReplyComment {
@@ -563,13 +586,21 @@ fn run(
             });
             let to = state.store.comment_target(&comment).map_err(internal)?;
             if let Some(to) = to.filter(|to| state.replica.node(to).is_some()) {
-                let message = format!(
-                    "Reply on {} about \"{}\":\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
+                // One that was dropped before it arrived is told from the start.
+                let known = state.store.has_received(&comment, &to).map_err(internal)?;
+                let mut message = format!(
+                    "Reply on {} about \"{}\":\n> {}",
                     tag(&comment),
                     quoted(found.anchor.quote()),
                     quoted(&found.text)
                 );
-                prompt(state, out, &to, message)?;
+                if !known {
+                    for earlier in &found.replies {
+                        message.push_str(&format!("\n\n{}", earlier.text));
+                    }
+                }
+                message.push_str(&format!("\n\n{text}\n\n{HOW_TO_REPLY}"));
+                prompt_with(state, out, &to, message, vec![(id, comment)])?;
             }
         }
         Command::ResolveComment { node: id, comment } => {
@@ -622,17 +653,6 @@ impl CapabilitiesOf for AgentInfo {
 
 fn quoted(text: &str) -> String {
     text.replace('\n', "\n> ")
-}
-
-fn deliver(comment: &CommentId, to: &NodeId) -> Side {
-    let (comment, to) = (comment.clone(), to.clone());
-    Box::new(move |db| {
-        db.execute(
-            "UPDATE comments SET to_agent = ?, delivered = 1 WHERE id = ?",
-            params![to.as_str(), comment.as_str()],
-        )?;
-        Ok(())
-    })
 }
 
 fn find_comment(state: &State, node: &NodeId, id: &CommentId) -> Result<Comment, Error> {
@@ -783,7 +803,11 @@ pub(crate) fn add_node(
         });
         out.after.push(After::Actor(
             id.clone(),
-            agent::Msg::Prompt(agent::Prompt { turn, text }),
+            agent::Msg::Prompt(agent::Prompt {
+                turn,
+                text,
+                comments: Vec::new(),
+            }),
         ));
     }
     out.created = Some(id);
@@ -1040,12 +1064,13 @@ fn decide(
         verdict,
     });
     out.side.push(set_agent(&node, "decided", end.clone()));
-    let mut unsent = state.store.undelivered(&node).map_err(internal)?;
+    let mut unsent = state.store.drafts(&node).map_err(internal)?;
     unsent.retain(|c| matches!(c.anchor, Anchor::Line { .. }) && !c.resolved);
     let (send, keep): (Vec<_>, Vec<_>) = unsent
         .into_iter()
         .partition(|c| chosen.as_ref().is_none_or(|ids| ids.contains(&c.id)));
     let mut listed = String::new();
+    let mut carried = Vec::new();
     let sends = verdict == Verdict::SentBack || chosen.is_some();
     for comment in send.iter().filter(|_| sends) {
         listed.push_str(&format!(
@@ -1059,11 +1084,7 @@ fn decide(
         for reply in comment.replies.iter().filter(|r| r.author == Actor::User) {
             listed.push_str(&format!("\n{}", reply.text));
         }
-        out.side.push(deliver(&comment.id, &node));
-        out.events.push(Event::CommentDelivered {
-            node: node.clone(),
-            comment: comment.id.clone(),
-        });
+        carried.push((node.clone(), comment.id.clone()));
     }
     match verdict {
         Verdict::Accepted => {
@@ -1079,7 +1100,7 @@ fn decide(
                 let message = format!(
                     "I accepted your changes. Some comments to follow up:{listed}\n\n{HOW_TO_REPLY}"
                 );
-                prompt(state, out, &node, message)?;
+                prompt_with(state, out, &node, message, carried)?;
             }
         }
         Verdict::SentBack => {
@@ -1093,7 +1114,7 @@ fn decide(
                 message.push_str("\n\n");
                 message.push_str(HOW_TO_REPLY);
             }
-            prompt(state, out, &node, message)?;
+            prompt_with(state, out, &node, message, carried)?;
         }
     }
     Ok(())

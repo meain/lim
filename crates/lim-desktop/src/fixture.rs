@@ -272,6 +272,10 @@ impl Fixture {
                     replies: Vec::new(),
                     resolved: false,
                     sent: to.is_some(),
+                    delivery: match to {
+                        Some(_) => Delivery::Delivered,
+                        None => Delivery::Draft,
+                    },
                 };
                 let mut events = vec![Event::CommentAdded { comment }];
                 events.extend(to.map(|agent| {
@@ -1183,6 +1187,7 @@ fn plan(at: Timestamp) -> Vec<Event> {
         }],
         resolved: false,
         sent: true,
+        delivery: Delivery::Delivered,
     };
     vec![
         Event::NoteRevised {

@@ -232,6 +232,8 @@ impl Demo {
             | Event::ChangesChanged { node, .. }
             | Event::FileViewed { node, .. }
             | Event::CommentDelivered { node, .. }
+            | Event::CommentQueued { node, .. }
+            | Event::CommentReturned { node, .. }
             | Event::ReviewChanged { node, .. } => Update::Content { node: node.clone() },
             Event::CommentAdded { comment } => Update::Content {
                 node: comment.node.clone(),

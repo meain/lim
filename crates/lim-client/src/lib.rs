@@ -549,7 +549,9 @@ fn content_of(event: &Event) -> Option<&NodeId> {
         | Event::ReviewDecided { node, .. }
         | Event::ChangesChanged { node, .. }
         | Event::FileViewed { node, .. }
-        | Event::CommentDelivered { node, .. } => Some(node),
+        | Event::CommentDelivered { node, .. }
+        | Event::CommentQueued { node, .. }
+        | Event::CommentReturned { node, .. } => Some(node),
         Event::CommentAdded { comment } => Some(&comment.node),
         _ => None,
     }

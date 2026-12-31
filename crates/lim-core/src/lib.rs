@@ -12,10 +12,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lim_proto::{
-    AgentStatus, Ask, Changes, Comment, Envelope, Event, Grid, HISTORY, HarnessRef, Item, ItemBody,
-    ItemId, Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, Phase, ReviewProgress,
-    ReviewState, Schedule, Screen, Seq, Snapshot, StartOptions, Stint, Timestamp, Turn, Viewed,
-    put_job,
+    AgentStatus, Ask, Changes, Comment, Delivery, Envelope, Event, Grid, HISTORY, HarnessRef, Item,
+    ItemBody, ItemId, Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, Phase,
+    ReviewProgress, ReviewState, Schedule, Screen, Seq, Snapshot, StartOptions, Stint, Timestamp,
+    Turn, Viewed, put_job,
 };
 
 /// The content of a node, as far as this replica has it.
@@ -575,6 +575,19 @@ impl Replica {
             Event::CommentDelivered { node, comment } => {
                 if let Some(c) = self.content_mut(node).comment(comment) {
                     c.sent = true;
+                    c.delivery = Delivery::Delivered;
+                }
+            }
+            Event::CommentQueued { node, comment, .. } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.sent = true;
+                    c.delivery = Delivery::Queued;
+                }
+            }
+            Event::CommentReturned { node, comment } => {
+                if let Some(c) = self.content_mut(node).comment(comment) {
+                    c.sent = false;
+                    c.delivery = Delivery::Draft;
                 }
             }
             Event::StartOptionsChanged { options } => self.start_options = options.clone(),

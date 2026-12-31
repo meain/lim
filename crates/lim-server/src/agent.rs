@@ -31,6 +31,8 @@ pub(crate) enum Msg {
 pub(crate) struct Prompt {
     pub(crate) turn: TurnId,
     pub(crate) text: String,
+    /// The comments it carries, each with the node it is on.
+    pub(crate) comments: Vec<(NodeId, CommentId)>,
 }
 
 /// The queue of an agent's thread, started if needed.
@@ -147,6 +149,8 @@ impl Actor_ {
                 }
             }
         }
+        // Removed or archived: what waited is not going to run.
+        self.drop_queue();
         if let Some(mut session) = self.session.take()
             && !self.inner.stopping()
         {
@@ -257,8 +261,40 @@ impl Actor_ {
         harness.start(spec, sink).map_err(|e| e.to_string())
     }
 
+    /// Makes drafts again of comments whose prompt will not run.
+    fn give_back(&self, comments: &[(NodeId, CommentId)]) {
+        if comments.is_empty() || self.inner.stopping() {
+            return;
+        }
+        let mut state = self.inner.state();
+        // Not those handed to another agent since.
+        let events = comments
+            .iter()
+            .filter(|(_, id)| {
+                let to = state.store.comment_target(id).ok().flatten();
+                to.as_ref() == Some(&self.node)
+            })
+            .map(|(node, comment)| Event::CommentReturned {
+                node: node.clone(),
+                comment: comment.clone(),
+            })
+            .collect();
+        // Not `self.commit`: the agent may be gone, and the comments not.
+        if let Err(e) = state.commit(events, None, Vec::new()) {
+            eprintln!("lim-server: {}: {}", self.node, e.message);
+        }
+    }
+
+    fn drop_queue(&mut self) {
+        let dropped: Vec<_> = self.queue.drain(..).flat_map(|p| p.comments).collect();
+        self.give_back(&dropped);
+    }
+
     fn begin(&mut self, prompt: Prompt) {
-        let Some(info) = self.info() else { return };
+        let Some(info) = self.info() else {
+            self.give_back(&prompt.comments);
+            return;
+        };
         let cwd = PathBuf::from(&info.cwd);
         // A session changes nothing before its prompt, so neither the start of
         // one nor the snapshot has to wait for the other.
@@ -271,6 +307,13 @@ impl Actor_ {
             (self.ensure_session(), snapshot.join())
         });
         if !up {
+            // Comments do not wait for an agent that may never start.
+            let mut lost = prompt.comments;
+            self.queue.retain(|p| {
+                lost.extend(p.comments.iter().cloned());
+                p.comments.is_empty()
+            });
+            self.give_back(&lost);
             let mut state = self.inner.state();
             let info = state.replica.node(&self.node).and_then(Node::agent);
             let error = match info.map(|a| &a.status) {
@@ -310,6 +353,29 @@ impl Actor_ {
             if info.status != AgentStatus::Running {
                 events.push(self.status(AgentStatus::Running));
             }
+            for (node, comment) in &prompt.comments {
+                let to = state.store.comment_target(comment).ok().flatten();
+                if to.as_ref() != Some(&self.node) {
+                    continue;
+                }
+                let (node, comment) = (node.clone(), comment.clone());
+                let again = self
+                    .queue
+                    .iter()
+                    .any(|p| p.comments.iter().any(|(_, c)| *c == comment));
+                events.push(Event::CommentDelivered {
+                    node: node.clone(),
+                    comment: comment.clone(),
+                });
+                // A later prompt of the thread still waits.
+                if again {
+                    events.push(Event::CommentQueued {
+                        node,
+                        comment,
+                        to: self.node.clone(),
+                    });
+                }
+            }
             let mut side: Vec<Side> = Vec::new();
             if let Some(tree) = start_tree.clone() {
                 let turn = prompt.turn.clone();
@@ -332,12 +398,13 @@ impl Actor_ {
         if let Err(e) = session.prompt_with(&text, &images) {
             self.session = None;
             self.revoke();
+            self.give_back(&prompt.comments);
             self.end(Some(e.to_string()));
         }
     }
 
     fn cancel(&mut self) {
-        self.queue.clear();
+        self.drop_queue();
         match self.session.as_mut() {
             Some(session) if self.turn.is_some() => {
                 if let Err(e) = session.cancel() {
@@ -945,6 +1012,13 @@ pub(crate) fn recover(inner: &Arc<Inner>) -> Result<(), Error> {
     }
     schedule::recover(inner)?;
     let mut state = inner.state();
+    // The queues did not outlive the server.
+    let queued = state.store.queued_comments().map_err(crate::internal)?;
+    let events = queued
+        .into_iter()
+        .map(|(node, comment)| Event::CommentReturned { node, comment })
+        .collect();
+    state.commit(events, None, Vec::new())?;
     let stale = state.store.generating().map_err(crate::internal)?;
     let events = stale
         .into_iter()

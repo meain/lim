@@ -76,7 +76,7 @@ fn event(rng: &mut Rng) -> Event {
         },
         job: None,
     };
-    match rng.below(28) {
+    match rng.below(30) {
         0..=3 => Event::NodeAdded {
             node: node(n, other, rng.below(6)),
             index,
@@ -175,6 +175,7 @@ fn event(rng: &mut Rng) -> Event {
                 replies: vec![],
                 resolved: false,
                 sent: false,
+                delivery: Delivery::Draft,
             },
         },
         17 => Event::CommentReplied {
@@ -226,6 +227,12 @@ fn event(rng: &mut Rng) -> Event {
             hash: (rng.below(2) == 0).then_some(text),
         },
         25 => Event::CommentDelivered { node: n, comment },
+        28 => Event::CommentQueued {
+            node: n,
+            comment,
+            to: NodeId::new("n1"),
+        },
+        29 => Event::CommentReturned { node: n, comment },
         _ if rng.below(2) == 0 => Event::ScheduleRemoved { schedule },
         _ => Event::ScheduleSaved {
             schedule: Schedule {

@@ -192,7 +192,19 @@ pub enum Event {
         path: String,
         hash: Option<String>,
     },
+    /// The turn with the comment in its prompt has started.
     CommentDelivered {
+        node: NodeId,
+        comment: CommentId,
+    },
+    /// The comment is in a prompt for `to`, which has not started on it.
+    CommentQueued {
+        node: NodeId,
+        comment: CommentId,
+        to: NodeId,
+    },
+    /// That prompt was dropped: the comment is a draft again.
+    CommentReturned {
         node: NodeId,
         comment: CommentId,
     },
