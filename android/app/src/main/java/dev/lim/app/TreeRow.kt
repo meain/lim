@@ -103,7 +103,7 @@ fun TreeRow(store: Store, shown: Shown, now: Long) {
                     fontWeight = if (bold) FontWeight.SemiBold else null,
                     color = if (done) p.ink3.copy(alpha = 0.6f) else color ?: p.ink,
                 )
-                if (node.status == "running") {
+                if (node.type == "agent" && node.status == "running") {
                     Text(
                         node.step ?: "Working", maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 12.sp, lineHeight = 15.sp, color = p.ink2,

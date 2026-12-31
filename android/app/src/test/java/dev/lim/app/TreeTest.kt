@@ -18,6 +18,7 @@ class TreeTest {
         val terminal = """{"type":"terminal","status":{"state":"running"}}"""
         assertEquals(0, working(listOf(row("t", 0, terminal), row("a", 0, agent("idle")))))
         assertEquals(1, working(listOf(row("t", 0, terminal), row("a", 0, agent("running")))))
+        assertNull(stateOf(row("t", 0, terminal).node, needed = false, unread = false))
     }
 
     @Test

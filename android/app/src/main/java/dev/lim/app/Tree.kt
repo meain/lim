@@ -5,13 +5,16 @@ package dev.lim.app
 /** What a row has to say for itself, the least urgent first. */
 enum class State { Unread, Working, Failed, NeedsYou }
 
-/** Null for what is at rest. */
-fun stateOf(node: Node, needed: Boolean, unread: Boolean): State? = when {
-    needed || node.status == "waiting" -> State.NeedsYou
-    node.status == "failed" || node.status == "interrupted" -> State.Failed
-    node.status == "starting" || node.status == "running" -> State.Working
-    unread -> State.Unread
-    else -> null
+/** Null for what is at rest. A terminal that runs something is at rest. */
+fun stateOf(node: Node, needed: Boolean, unread: Boolean): State? {
+    val status = if (node.type == "agent") node.status else null
+    return when {
+        needed || status == "waiting" -> State.NeedsYou
+        status == "failed" || status == "interrupted" -> State.Failed
+        status == "starting" || status == "running" -> State.Working
+        unread -> State.Unread
+        else -> null
+    }
 }
 
 private fun urgent(a: State?, b: State?) = listOfNotNull(a, b).maxOrNull()
