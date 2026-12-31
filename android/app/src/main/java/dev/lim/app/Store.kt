@@ -104,6 +104,8 @@ sealed interface Over {
     data class Move(val node: String) : Over
     data class Emoji(val node: String) : Over
     data class Model(val node: String) : Over
+    data class Mode(val node: String) : Over
+    data class Details(val node: String) : Over
     data class Delete(val node: String) : Over
     /** Asked first, as something in it is running. */
     data class Archive(val node: String) : Over

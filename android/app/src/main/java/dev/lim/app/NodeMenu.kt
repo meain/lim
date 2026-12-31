@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +62,8 @@ fun Overlays(store: Store) {
         is Over.Move -> over.node
         is Over.Emoji -> over.node
         is Over.Model -> over.node
+        is Over.Mode -> over.node
+        is Over.Details -> over.node
         is Over.Delete -> over.node
         is Over.Archive -> over.node
         is Over.NewNote -> return
@@ -76,6 +79,8 @@ fun Overlays(store: Store) {
                 store.send(Commands.setMark(id, node.markColor, it, node.done))
             }
             is Over.Model -> Choose("Model", node.models, node.model, close) { store.send(Commands.setModel(id, it)) }
+            is Over.Mode -> Choose("Mode", node.modes, node.mode, close) { store.send(Commands.setMode(id, it)) }
+            is Over.Details -> DetailsSheet(store, node, close)
             is Over.Delete -> {
                 val inside = store.allRows.any { it.node.parent == id }
                 Confirm(
@@ -215,6 +220,9 @@ private fun NodeSheet(store: Store, node: Node, close: () -> Unit) {
                 if (canStop(node.status)) Entry("Stop the agent", R.drawable.ic_square, press = then { store.send(Commands.interrupt(id)) })
                 if (canResume(node.status)) Entry("Resume the agent", R.drawable.ic_play, press = then { store.send(Commands.resume(id)) })
                 if (node.models.isNotEmpty()) Entry("Change model", R.drawable.ic_cpu, press = ask(Over.Model(id)))
+                if (node.modes.isNotEmpty()) {
+                    Entry("Change mode", R.drawable.ic_sliders_horizontal, press = ask(Over.Mode(id)))
+                }
             }
             if (ended) Entry("Start again", R.drawable.ic_refresh_cw, press = then { store.send(Commands.restartTerminal(id)) })
         }
@@ -228,6 +236,46 @@ private fun NodeSheet(store: Store, node: Node, close: () -> Unit) {
         if (node.archived) Entry("Restore", R.drawable.ic_archive_restore, press = then { store.restore(node) })
         else if (!archived) Entry("Archive", R.drawable.ic_archive, press = then { store.archive(node) })
         Entry("Delete", R.drawable.ic_trash, bad = true, press = ask(Over.Delete(id)))
+    }
+}
+
+/** What runs an agent, where, and what it has used. Model and mode change from here. */
+@Composable
+private fun DetailsSheet(store: Store, node: Node, close: () -> Unit) {
+    val p = LocalPalette.current
+    @Composable
+    fun Line(name: String, value: String, press: (() -> Unit)? = null) {
+        Row(
+            Modifier.fillMaxWidth().then(if (press != null) Modifier.clickable(onClick = press) else Modifier)
+                .heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(name, Modifier.width(72.dp), color = p.ink3, style = MaterialTheme.typography.bodySmall)
+            Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            if (press != null) Glyph(R.drawable.ic_chevron_right, p.ink3, 16.dp)
+        }
+    }
+    val spent = store.allRows.sumOf { it.node.cost ?: 0.0 }
+    Sheet(node.title, close) {
+        Line("Agent", node.harnessLabel)
+        if (node.models.isNotEmpty() || node.model != null) {
+            Line(
+                "Model", node.model?.let { labelOf(node.models, it) } ?: "Its own",
+                if (node.models.isEmpty()) null else ({ store.over = Over.Model(node.id) }),
+            )
+        }
+        if (node.modes.isNotEmpty() || node.mode != null) {
+            Line(
+                "Mode", node.mode?.let { labelOf(node.modes, it) } ?: "Its own",
+                if (node.modes.isEmpty()) null else ({ store.over = Over.Mode(node.id) }),
+            )
+        }
+        node.effort?.let { Line("Effort", labelOf(node.efforts, it)) }
+        Line("Folder", node.cwd)
+        node.contextUsed?.let { Line("Context", "$it% used") }
+        node.cost?.let { Line("Cost", dollars(it)) }
+        if (spent > 0) Line("All agents", dollars(spent))
     }
 }
 

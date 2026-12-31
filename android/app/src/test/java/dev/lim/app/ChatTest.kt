@@ -39,5 +39,17 @@ class ChatTest {
         assertEquals(listOf("failed", "interrupted"), States.filter(::canResume))
     }
 
+    @Test
+    fun theMetersOfAnAgentAreRead() {
+        fun of(usage: String) =
+            node(JSONObject("""{"id":"n","parent":null,"title":"n","kind":{"type":"agent","usage":$usage}}"""))
+        val agent = of("""{"context_used":30000,"context_window":200000,"cost_usd":1.5}""")
+        assertEquals(15L, agent.contextUsed)
+        assertEquals("$1.50", dollars(agent.cost!!))
+        assertEquals(null, of("""{"context_used":30000,"context_window":null}""").contextUsed)
+        assertEquals(null, of("{}").cost)
+        assertEquals("set_mode", JSONObject(Commands.setMode("n", "plan")).getString("type"))
+    }
+
     private val States = listOf("starting", "idle", "running", "waiting", "failed", "interrupted")
 }

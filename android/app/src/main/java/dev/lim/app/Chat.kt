@@ -58,19 +58,28 @@ fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
     var reviewing by rememberSaveable(node.id) {
         mutableStateOf(false)
     }
-    val status = node.status
-    val usage = node.kind.optJSONObject("usage")
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         FilterChip(!reviewing, { reviewing = false }, { Text("Chat") }, Modifier.padding(end = 6.dp))
         FilterChip(reviewing, { reviewing = true }, { Text("Review") })
-        val used = usage?.str("context_used")?.toLongOrNull()
-        val window = usage?.str("context_window")?.toLongOrNull()
         val meter = listOfNotNull(
-            status,
-            if (used != null && window != null && window > 0) "${used * 100 / window}% ctx" else null,
-            usage?.str("cost_usd")?.toDoubleOrNull()?.let { "$" + "%.2f".format(it) },
+            node.mode?.let { labelOf(node.modes, it) },
+            node.contextUsed?.let { "$it% ctx" },
+            node.cost?.let(::dollars),
         ).joinToString(" · ")
-        Dim(meter, Modifier.weight(1f).padding(start = 8.dp))
+        // Opens the details, where the model and the mode are changed.
+        Row(
+            Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClickLabel = "Details") {
+                store.over = Over.Details(node.id)
+            }.padding(start = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        ) {
+            Text(
+                meter, Modifier.weight(1f, fill = false), color = LocalPalette.current.ink3, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+            )
+            Glyph(R.drawable.ic_sliders_horizontal, LocalPalette.current.ink2, 16.dp, label = "Details")
+        }
     }
     HorizontalDivider(color = LocalPalette.current.line)
     val job = jobs.firstOrNull { it.id == viewing }

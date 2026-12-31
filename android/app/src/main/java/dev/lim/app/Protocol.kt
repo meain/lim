@@ -65,6 +65,22 @@ data class Node(
     val model get() = kind.str("model")
     val models get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("models"))
 
+    val mode get() = kind.str("mode")
+    val modes get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("modes"))
+    val effort get() = kind.str("effort")
+    val efforts get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("efforts"))
+    val harnessLabel get() = kind.optJSONObject("harness")?.optString("label").orEmpty()
+
+    /** How much of its context is used, in percent; null when the harness does not say. */
+    val contextUsed: Long?
+        get() {
+            val usage = kind.optJSONObject("usage") ?: return null
+            val used = usage.str("context_used")?.toLongOrNull() ?: return null
+            val window = usage.str("context_window")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+            return used * 100 / window
+        }
+    val cost get() = kind.optJSONObject("usage")?.str("cost_usd")?.toDoubleOrNull()
+
     val turnsEnded get() = kind.optLong("turns_ended")
     /** A turn has ended that was seen on no device. Without a count, all were. */
     val unread get() = type == "agent" && !kind.isNull("seen_turns") && turnsEnded > kind.optLong("seen_turns")
@@ -172,6 +188,11 @@ fun canStop(status: String?) = status == "starting" || status == "running" || st
 fun canResume(status: String?) = status == "failed" || status == "interrupted"
 
 data class Option(val id: String, val label: String, val kind: String = "")
+
+/** What a choice is called, or its id when it is not one of them. */
+fun labelOf(choices: List<Option>, id: String) = choices.firstOrNull { it.id == id }?.label ?: id
+
+fun dollars(cost: Double) = "$" + "%.2f".format(java.util.Locale.US, cost)
 
 data class Ask(
     val id: String,
@@ -423,6 +444,7 @@ object Commands {
     fun setArchived(node: String, archived: Boolean) = command("set_archived", "node" to node, "archived" to archived)
     fun rename(node: String, title: String) = command("rename_node", "node" to node, "title" to title)
     fun setModel(node: String, model: String) = command("set_model", "node" to node, "model" to model)
+    fun setMode(node: String, mode: String) = command("set_mode", "node" to node, "mode" to mode)
     fun markSeen(node: String, turns: Long) = command("mark_seen", "node" to node, "turns" to turns)
     fun move(node: String, parent: String?, index: Int?) =
         command("move_node", "node" to node, "parent" to parent, "index" to index)
