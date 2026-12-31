@@ -177,6 +177,55 @@ fn a_prompt_to_a_busy_agent_waits_for_its_own_turn() {
 }
 
 #[test]
+fn comments_are_drafted_sent_and_kept_from_agents() {
+    let w = world(Vec::new());
+    w.ok(&["note", "per workspace"]);
+    let note = id_of(&w, "per workspace");
+    w.ok(&["comment", &note, "why?", "--quote", "per"]);
+    w.ok(&["comment", &note, "how?", "--quote", "workspace"]);
+    assert!(w.ok(&["comments", &note]).contains("(draft)"));
+    let refused = w.run(&["send-comments", &note]);
+    assert!(stderr(&refused).contains("--to"), "{}", stderr(&refused));
+    let id = w.ok(&["start", "go", "--wait"]);
+    assert!(id.contains("go"), "{id}");
+    let agent = w.json(&["tree"]);
+    let agent = agent.as_array().unwrap();
+    let agent = agent.iter().find(|n| n["kind"]["type"] == "agent").unwrap();
+    let agent = agent["id"].as_str().unwrap();
+
+    let first = w.json(&["comments", &note])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for args in [
+        &["comment", &note, "me", "--quote", "per"][..],
+        &["reply", &note, &first, "me"],
+        &["resolve", &note, &first],
+        &["reopen", &note, &first],
+        &["send-comments", &note, "--to", agent],
+    ] {
+        let refused = w.command(args).env("LIM_AGENT", "1").output().unwrap();
+        assert!(stderr(&refused).contains("may not comment"), "{args:?}");
+    }
+
+    w.ok(&["send-comments", &note, "--to", agent]);
+    w.ok(&["wait", agent]);
+    let comments = w.json(&["comments", &note]);
+    assert_eq!(comments.as_array().unwrap().len(), 2);
+    for comment in comments.as_array().unwrap() {
+        assert_eq!(comment["delivery"], "delivered");
+        assert_eq!(comment["to"], agent);
+    }
+    let said = w.ok(&["show", agent]);
+    assert!(said.contains("why?") && said.contains("how?"), "{said}");
+    assert!(stderr(&w.run(&["send-comments", &note])).contains("no drafts"));
+    w.ok(&["reply", &note, &first, "again", "--to", agent]);
+    w.ok(&["resolve", &note, &first]);
+    w.ok(&["reopen", &note, &first]);
+    assert!(!w.ok(&["comments", &note]).contains("(resolved)"));
+}
+
+#[test]
 fn mistakes_are_reported() {
     let w = world(vec![]);
     w.ok(&["note", "Twin"]);

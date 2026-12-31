@@ -29,6 +29,14 @@ fn for_the_user() -> Result<(), String> {
     }
 }
 
+/// Comments made here are the user's.
+fn as_the_user() -> Result<(), String> {
+    match std::env::var_os(IN_AGENT) {
+        Some(_) => Err("an agent may not comment as the user; use the lim tools".into()),
+        None => Ok(()),
+    }
+}
+
 fn confirmed(args: &Args) -> Result<(), String> {
     match args.yes {
         true => Ok(()),
@@ -293,6 +301,7 @@ pub fn comments(args: &Args, name: &str) -> Result<u8, String> {
 
 /// Comments on a quote from a note, or on a line of an agent's change.
 pub fn comment(args: &Args, name: &str, text: &str) -> Result<u8, String> {
+    as_the_user()?;
     let text = text_of(text)?;
     let mut link = Link::open(args)?;
     let node = link.node(name)?;
@@ -367,22 +376,25 @@ fn find_comment(link: &Link, node: &NodeId, given: &str) -> Result<CommentId, St
 }
 
 pub fn reply(args: &Args, name: &str, comment: &str, text: &str) -> Result<u8, String> {
+    as_the_user()?;
     let text = text_of(text)?;
     let mut link = Link::open(args)?;
     let node = link.node(name)?;
+    let to = args.to.as_deref().map(|a| link.agent(a)).transpose()?;
     link.load(&node)?;
     let comment = find_comment(&link, &node, comment)?;
     link.run(Command::ReplyComment {
         node: node.clone(),
         comment,
         text,
-        to: None,
+        to,
     })?;
     done(args, &node);
     Ok(0)
 }
 
 pub fn resolve(args: &Args, name: &str, comment: &str) -> Result<u8, String> {
+    as_the_user()?;
     let mut link = Link::open(args)?;
     let node = link.node(name)?;
     link.load(&node)?;
@@ -390,6 +402,51 @@ pub fn resolve(args: &Args, name: &str, comment: &str) -> Result<u8, String> {
     link.run(Command::ResolveComment {
         node: node.clone(),
         comment,
+    })?;
+    done(args, &node);
+    Ok(0)
+}
+
+pub fn reopen(args: &Args, name: &str, comment: &str) -> Result<u8, String> {
+    as_the_user()?;
+    let mut link = Link::open(args)?;
+    let node = link.node(name)?;
+    link.load(&node)?;
+    let comment = find_comment(&link, &node, comment)?;
+    link.run(Command::ReopenComment {
+        node: node.clone(),
+        comment,
+    })?;
+    done(args, &node);
+    Ok(0)
+}
+
+/// Sends threads of a node in one prompt: those given, else every draft.
+pub fn send_comments(args: &Args, name: &str, given: &[&str]) -> Result<u8, String> {
+    as_the_user()?;
+    let mut link = Link::open(args)?;
+    let node = link.node(name)?;
+    let to = args.to.as_deref().map(|a| link.agent(a)).transpose()?;
+    link.load(&node)?;
+    let comments = if given.is_empty() {
+        let content = link.replica().content(&node);
+        let all = content.map_or(&[][..], |c| c.comments()).iter();
+        let drafts = all.filter(|c| c.state() == ThreadState::Draft);
+        drafts.map(|c| c.id.clone()).collect()
+    } else {
+        let found = given.iter().map(|id| find_comment(&link, &node, id));
+        found.collect::<Result<Vec<_>, _>>()?
+    };
+    if comments.is_empty() {
+        return Err("there are no drafts to send".into());
+    }
+    let to = to
+        .or_else(|| link.replica().default_recipient(&node))
+        .ok_or("there is no agent to send them to; give --to")?;
+    link.run(Command::SendComments {
+        node: node.clone(),
+        comments,
+        to,
     })?;
     done(args, &node);
     Ok(0)

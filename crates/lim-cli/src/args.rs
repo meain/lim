@@ -40,7 +40,9 @@ Reviews and comments
   comments NODE
   comment NODE TEXT         with --quote, or --path and --line
   reply NODE COMMENT TEXT
-  resolve NODE COMMENT
+  resolve NODE COMMENT, reopen NODE COMMENT
+  send-comments NODE [COMMENT...]
+                            send them in one prompt; without any, every draft
 
 Schedules and defaults
   schedules
@@ -71,7 +73,8 @@ standard input.
   --quote TEXT         comment: on this text of a note
   --path FILE, --line N
                        comment: on this line of an agent's change
-  --to AGENT           comment: send it to this agent
+  --to AGENT           comment, send-comments: send to this agent
+                       reply: hand the thread over to it
   --title TEXT         schedule
   --cron \"M H D M W\"   schedule: when it runs, in the server's time zone
   --prompt TEXT        schedule: what its agent is told

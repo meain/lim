@@ -87,6 +87,8 @@ fn run(args: Args) -> Result<u8, String> {
         ("comment", [name, text]) => return manage::comment(&args, name, text),
         ("reply", [name, id, text]) => return manage::reply(&args, name, id, text),
         ("resolve", [name, id]) => return manage::resolve(&args, name, id),
+        ("reopen", [name, id]) => return manage::reopen(&args, name, id),
+        ("send-comments", [name, ids @ ..]) => return manage::send_comments(&args, name, ids),
         ("review", [name]) => return manage::review(&args, name),
         ("accept", [name]) => return manage::decide(&args, name, None),
         ("send-back", [name, note]) => return manage::decide(&args, name, Some(note)),

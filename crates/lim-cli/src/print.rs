@@ -66,9 +66,9 @@ pub fn job(job: &Job) -> String {
 }
 
 pub fn comment(comment: &Comment) -> String {
-    let resolved = if comment.resolved { "  (resolved)" } else { "" };
+    let state = format!("{:?}", comment.state()).to_lowercase();
     let mut text = format!(
-        "{}  on \"{}\"{resolved}\n    {}",
+        "{}  on \"{}\"  ({state})\n    {}",
         short(comment.id.as_str()),
         comment.anchor.quote(),
         comment.text
