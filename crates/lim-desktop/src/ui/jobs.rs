@@ -234,9 +234,18 @@ impl App {
                                     .flex_1()
                                     .min_w_0()
                                     .gap(px(6.))
-                                    .child(div().min_w_0().truncate().child(job.title.clone()))
+                                    // The name has its width first; the step gets
+                                    // what is left.
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .max_w_full()
+                                            .truncate()
+                                            .child(job.title.clone()),
+                                    )
                                     .children(step.map(|s| {
                                         div()
+                                            .flex_1()
                                             .min_w_0()
                                             .truncate()
                                             .text_color(p.ink3)
