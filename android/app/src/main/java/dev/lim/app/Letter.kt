@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.size
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import uniffi.lim_ffi.draftLink
+import uniffi.lim_ffi.markdownBlocks
 import uniffi.lim_ffi.markdownHtml
 
 /** Android 13 and later show themselves what was copied. */
@@ -74,13 +73,13 @@ class Letters(context: Context) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LetterView(block: Block, modifier: Modifier = Modifier) {
+fun LetterView(written: String, info: String, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val letters = remember { Letters(context) }
-    var text by remember(block.text) { mutableStateOf(letters.edited(block.text) ?: block.text) }
-    var editing by rememberSaveable(block.text) { mutableStateOf(false) }
-    val link = remember(block.info) { draftLink(block.info) }
+    var text by remember(written) { mutableStateOf(letters.edited(written) ?: written) }
+    var editing by rememberSaveable(written) { mutableStateOf(false) }
+    val link = remember(info) { draftLink(info) }
     Column(
         modifier.fillMaxWidth().padding(vertical = 4.dp).background(p.surface, RoundedCornerShape(8.dp))
             .border(1.dp, p.edge, RoundedCornerShape(8.dp)).padding(12.dp),
@@ -89,25 +88,19 @@ fun LetterView(block: Block, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Dim("Draft", Modifier.weight(1f))
             if (link != null) {
-                LinkButton({
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        android.widget.Toast.makeText(context, "No app opens this link", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text("Open thread") }
+                LinkButton({ openLink(context, link) }) { Text("Open thread") }
             }
         }
         if (editing) {
-            OutlinedTextField(text, { text = it; letters.edit(block.text, it) }, Modifier.fillMaxWidth(), minLines = 3)
+            OutlinedTextField(text, { text = it; letters.edit(written, it) }, Modifier.fillMaxWidth(), minLines = 3)
         } else {
-            remember(text) { blocks(text) }.forEach { BlockView(it) }
+            Blocks(remember(text) { markdownBlocks(text) })
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FlatButton({ copyFormatted(context, text) }) { Text("Copy") }
             SecondaryButton({ copyMarkdown(context, text) }) { Text("Copy markdown") }
             SecondaryButton({ editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
-        if (text != block.text) Dim("Edited by you. The agent has not seen it.")
+        if (text != written) Dim("Edited by you. The agent has not seen it.")
     }
 }

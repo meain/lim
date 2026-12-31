@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import uniffi.lim_ffi.MdRich
 
 @Composable
 fun Widget(store: Store, node: Node) {
@@ -34,17 +35,11 @@ fun Widget(store: Store, node: Node) {
                 val value = block.getDouble("value").toFloat()
                 LinearProgressIndicator({ value }, Modifier.fillMaxWidth(), color = p.ink2)
             }
-            "table" -> Column(Modifier.horizontalScroll(rememberScrollState())) {
+            "table" -> {
                 val headers = block.getJSONArray("headers").strings()
                 val rows = block.getJSONArray("rows").let { r -> List(r.length()) { r.getJSONArray(it).strings() } }
-                val lines = listOf(headers) + rows
-                val widths = List(lines.maxOf { it.size }) { c -> lines.maxOf { it.getOrElse(c) { "" }.length } }
-                lines.forEachIndexed { i, cells ->
-                    Text(
-                        cells.mapIndexed { c, cell -> cell.padEnd(widths[c]) }.joinToString("  "),
-                        style = Code, color = if (i == 0) p.ink3 else p.ink, softWrap = false,
-                    )
-                }
+                // Cells are text as it is, not markdown.
+                TableView(emptyList(), (listOf(headers) + rows).map { row -> row.map { MdRich(it, emptyList()) } })
             }
             "buttons" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 for (button in block.getJSONArray("buttons").objects()) {

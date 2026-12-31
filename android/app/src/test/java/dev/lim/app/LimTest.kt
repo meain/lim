@@ -60,32 +60,6 @@ class LimTest {
     }
 
     @Test
-    fun blockOffsetsAreBytes() {
-        val source = "# Né\n\ntwo\nlines\n\n- [x] done\n```\ncode\n```"
-        val parsed = blocks(source)
-        assertEquals(listOf("Né", "two lines", "☑  done", "code"), parsed.map { it.text })
-        val bytes = source.toByteArray()
-        for (b in parsed) assertEquals(b.source, String(bytes.copyOfRange(b.start, b.end)))
-    }
-
-    @Test
-    fun aFenceEndsWithAsManyMarks() {
-        val parsed = blocks("````draft https://x.y\nHi\n\n```sh\nls\n```\n````\nafter\n~~~\na\n```\n~~~\n```js\nopen")
-        assertEquals(listOf("Hi\n\n```sh\nls\n```", "after", "a\n```", "open"), parsed.map { it.text })
-        assertEquals(listOf(true, false, false, false), parsed.map { it.isLetter })
-        assertEquals("draft https://x.y", parsed[0].info)
-        assertEquals(BlockKind.Paragraph, blocks("```a``` b").single().kind)
-    }
-
-    @Test
-    fun inlineMarks() {
-        assertEquals(
-            listOf(Span("a ", Style.Plain), Span("b", Style.Code), Span(" ", Style.Plain), Span("c", Style.Bold)),
-            spans("a `b` **c**"),
-        )
-    }
-
-    @Test
     fun finishedAgentsAreTheUnreadOnesThatAreDone() {
         fun of(id: String, status: String, seen: String) = Row(0, node(JSONObject(
             """{"id":"$id","parent":null,"title":"$id","kind":{"type":"agent","status":{"state":"$status"},"turns_ended":2$seen}}""",

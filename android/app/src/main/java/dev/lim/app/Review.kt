@@ -36,6 +36,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import uniffi.lim_ffi.markdownInline
 
 @Composable
 private fun Lines(lines: List<JSONObject>) {
@@ -121,7 +122,9 @@ fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
         if (changes != null) Changes(store, node, detail, changes, comments)
         // The turns are the plain diff when there is no summary.
         turns.forEachIndexed { i, turn ->
-            Fold("Turn ${i + 1}: " + (turn.str("summary") ?: turn.getString("prompt")).take(80), start = false) {
+            val said = turn.str("summary") ?: turn.getString("prompt")
+            val title = remember(said) { markdownInline(said).text.substringBefore('\n').take(80) }
+            Fold("Turn ${i + 1}: $title", start = false) {
                 if (!turn.isNull("shared_with") && turn.getJSONArray("shared_with").length() > 0) {
                     Dim("Other agents share this directory; some edits may be theirs.")
                 }

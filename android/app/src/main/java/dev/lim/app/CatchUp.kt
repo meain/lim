@@ -87,10 +87,7 @@ private fun ColumnScope.Card(store: Store, node: Node) {
             val came = outcome(detail.json, detail.items.map { it.second })
             Dim(came.about)
             came.asked?.let {
-                Text(
-                    it, Modifier.fillMaxWidth().background(p.raised, Flat).padding(10.dp),
-                    maxLines = 6, overflow = TextOverflow.Ellipsis,
-                )
+                Markup(it, Modifier.fillMaxWidth().background(p.raised, Flat).padding(10.dp), maxLines = 6)
             }
             came.said?.let { Markdown(it) }
         }

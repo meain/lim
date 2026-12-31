@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import uniffi.lim_ffi.NoteUnit
 import uniffi.lim_ffi.UnitKind
+import uniffi.lim_ffi.markdownUnit
 import uniffi.lim_ffi.placeComment
 
 /** Note text with its comments. Tap a paragraph to comment on it. */
@@ -204,23 +205,23 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
 /** One unit of a note. [tick] turns its checkbox over. */
 @Composable
 private fun UnitView(unit: NoteUnit, modifier: Modifier, tick: () -> Unit) {
-    val source = unit.source.trimIndent()
     val done = unit.done
-    Row(modifier.padding(start = (unit.depth.toInt() * 16).dp), verticalAlignment = Alignment.Top) {
+    Row(modifier.padding(start = (unit.depth.toInt() * 20).dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
         if (done != null) Checkbox(done, { tick() }, Modifier.size(32.dp))
         Column(Modifier.weight(1f).padding(top = if (done != null) 4.dp else 0.dp)) {
-            when {
-                done != null -> blocks(source.replaceFirst(BOX, "")).forEach { BlockView(it) }
-                unit.kind is UnitKind.Table -> Text(source, Modifier.horizontalScroll(rememberScrollState()), style = Code, softWrap = false)
-                unit.kind is UnitKind.Code -> BlockView(Block(BlockKind.Code, source, source, 0, 0))
-                else -> blocks(source).forEach { BlockView(it) }
+            if (unit.kind is UnitKind.Code) {
+                CodeView("", unit.source.trimIndent())
+            } else {
+                val blocks = remember(unit.source, unit.number) { markdownUnit(unit.source, unit.number) }
+                // The checkbox stands where the marker would.
+                Blocks(
+                    if (done == null) blocks
+                    else blocks.map { it.copy(marker = null, depth = if (it.depth > 0u) it.depth - 1u else 0u) },
+                )
             }
         }
     }
 }
-
-/** What a checkbox stands for: the list marker and the brackets. */
-private val BOX = Regex("""^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]]\s*""")
 
 @Composable
 private fun NewComment(store: Store, node: Node, revision: Long, block: NoteUnit, close: () -> Unit) {

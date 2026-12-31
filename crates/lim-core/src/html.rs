@@ -16,7 +16,8 @@ pub fn document(markdown: &str) -> String {
     format!("<html><head><meta charset=\"utf-8\"></head><body>{body}</body></html>")
 }
 
-pub(crate) fn parser(markdown: &str) -> Parser<'_> {
+/// The markdown Lim reads: CommonMark with tables, strikethrough and tasks.
+pub fn parser(markdown: &str) -> Parser<'_> {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     Parser::new_ext(markdown, options)

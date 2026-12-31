@@ -7,6 +7,10 @@
 //! `cargo run -p lim-ffi --features bindgen --bin uniffi-bindgen -- generate
 //! --library target/debug/liblim_ffi.so --language kotlin --out-dir <dir>`
 
+mod diagram;
+mod highlight;
+mod markdown;
+
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lim_client::{Client, Endpoint};
@@ -176,6 +180,8 @@ pub struct NoteUnit {
     pub source: String,
     /// Whether its checkbox is ticked; `None` without one.
     pub done: Option<bool>,
+    /// What a numbered item is shown with.
+    pub number: Option<u64>,
 }
 
 fn shown(markdown: &str, all: Vec<units::Unit>) -> Vec<NoteUnit> {
@@ -196,6 +202,7 @@ fn shown(markdown: &str, all: Vec<units::Unit>) -> Vec<NoteUnit> {
             end: u.range.end as u64,
             source: markdown[u.range].into(),
             done: u.task.map(|t| t.done),
+            number: u.number,
         })
         .collect()
 }

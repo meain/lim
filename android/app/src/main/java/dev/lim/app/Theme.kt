@@ -21,6 +21,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uniffi.lim_ffi.CodeClass
 
 /** [tint] is the project at hand: a mark colour, or slate. */
 class Palette(val dark: Boolean, tint: String = "slate") {
@@ -58,6 +59,16 @@ class Palette(val dark: Boolean, tint: String = "slate") {
         "pink" to pick(0xc0367c, 0xf58cc0),
     )
     fun mark(name: String?): Color? = marks[name]
+
+    /** Code, as the desktop's theme colours it. */
+    val syntax = mapOf(
+        CodeClass.COMMENT to pick(0x007fff, 0x9d9d9d),
+        CodeClass.KEYWORD to pick(0x0433ff, 0x87b1f6),
+        CodeClass.TEXT to pick(0x036a07, 0xa3e09f),
+        CodeClass.NUMBER to pick(0x0433ff, 0xcc9e00),
+        CodeClass.FUNCTION to pick(0x0000a2, 0xb3c5f3),
+        CodeClass.TYPE to pick(0x6f42c1, 0xcba6f7),
+    )
 
     /** The mark colours, dark enough to write on, and slate. */
     private val projects = mapOf(
