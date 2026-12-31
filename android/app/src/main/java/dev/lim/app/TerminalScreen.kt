@@ -5,7 +5,13 @@ package dev.lim.app
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,13 +29,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +68,12 @@ fun ColumnScope.Terminal(store: Store, node: Node, detail: Detail) {
         store.live(node.id)
         scope.launch { list.scrollToItem(0) }
     }
+    // The text as it was when selecting began, so that output does not move it.
+    var selecting by remember(node.id) { mutableStateOf<String?>(null) }
+    selecting?.let { text ->
+        Selecting(text) { selecting = null }
+        return
+    }
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         if (screen == null) {
             Dim("Loading…", Modifier.padding(12.dp))
@@ -95,41 +104,67 @@ fun ColumnScope.Terminal(store: Store, node: Node, detail: Detail) {
                 }
                 if (frozen == null && screen.history > 0) {
                     item {
-                        TextButton({ store.older(node.id) }, enabled = store.connected) { Text("Older lines") }
+                        LinkButton({ store.older(node.id) }, enabled = store.connected) { Text("Older lines") }
                     }
                 }
             }
         }
         if (frozen != null) {
-            FilledTonalButton(::newest, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Newest") }
+            SecondaryButton(::newest, Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Newest") }
         }
     }
     HorizontalDivider(color = LocalPalette.current.line)
     if (ended != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Dim(ended, Modifier.weight(1f))
-            OutlinedButton(
+            SecondaryButton(
                 { newest(); store.send(Commands.restartTerminal(node.id)) },
                 enabled = store.connected,
             ) { Text("Start again") }
         }
         return
     }
-    TerminalInput(store.connected, screen?.appCursor == true) {
+    TerminalInput(
+        store.connected, screen?.appCursor == true, screen?.bracketedPaste == true,
+        select = { screen?.let { selecting = plainText(frozen ?: used(it.lines, it.cursor)) } },
+    ) {
         newest()
         store.input(node.id, it)
     }
 }
 
+/** The screen as plain text, for the system's selection. */
+@Composable
+private fun ColumnScope.Selecting(text: String, done: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    BackHandler(onBack = done)
+    // It opens at the newest lines.
+    Box(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true)
+            .horizontalScroll(rememberScrollState()).padding(8.dp),
+    ) {
+        SelectionContainer { Text(text, style = Code, softWrap = false) }
+    }
+    HorizontalDivider(color = LocalPalette.current.line)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dim("Hold a word to select", Modifier.weight(1f))
+        LinkButton({ clipboard.setText(AnnotatedString(text)); done() }) { Labelled(R.drawable.ic_copy, "Copy all") }
+        FlatButton(done) { Text("Done") }
+    }
+}
+
 /** The key bar and the command line. */
 @Composable
-private fun TerminalInput(connected: Boolean, appCursor: Boolean, send: (String) -> Unit) {
+private fun TerminalInput(
+    connected: Boolean, appCursor: Boolean, bracketedPaste: Boolean, select: () -> Unit, send: (String) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
     var ctrl by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
 
     @Composable
     fun Press(label: String, data: () -> String) {
-        TextButton(
+        LinkButton(
             { send(data()); ctrl = false },
             enabled = connected, contentPadding = PaddingValues(horizontal = 12.dp),
         ) { Text(label) }
@@ -155,6 +190,17 @@ private fun TerminalInput(connected: Boolean, appCursor: Boolean, send: (String)
         Press("←", Key.Left)
         Press("→", Key.Right)
         Press("^C") { "\u0003" }
+        LinkButton(
+            { clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { send(pasted(it, bracketedPaste)) } },
+            enabled = connected, contentPadding = PaddingValues(horizontal = 12.dp),
+        ) { Text("Paste") }
+        LinkButton(select, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Copy…") }
+        Press("^D") { "\u0004" }
+        Press("^Z") { "\u001a" }
+        Press("Home", Key.Home)
+        Press("End", Key.End)
+        Press("PgUp", Key.PageUp)
+        Press("PgDn", Key.PageDown)
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
         OutlinedTextField(
@@ -174,7 +220,7 @@ private fun TerminalInput(connected: Boolean, appCursor: Boolean, send: (String)
             ),
             keyboardActions = KeyboardActions(onSend = { submit() }),
         )
-        TextButton(::submit, enabled = connected) { Text("Send") }
+        LinkButton(::submit, enabled = connected) { Text("Send") }
     }
 }
 

@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lim_proto::{
     AgentStatus, Ask, Changes, Comment, Delivery, Envelope, Event, Grid, HISTORY, HarnessRef, Item,
-    ItemBody, ItemId, Job, JobId, Line, Node, NodeDetail, NodeId, NodeKind, NoteDoc, Phase,
-    ReviewProgress, ReviewState, Schedule, Screen, Seq, Snapshot, StartOptions, Stint, Timestamp,
-    Turn, Viewed, put_job,
+    ItemBody, ItemId, Job, JobId, Line, MarkColor, Node, NodeDetail, NodeId, NodeKind, NoteDoc,
+    Phase, ReviewProgress, ReviewState, Schedule, Screen, Seq, Snapshot, StartOptions, Stint,
+    Timestamp, Turn, Viewed, put_job,
 };
 
 /// The content of a node, as far as this replica has it.
@@ -700,6 +700,27 @@ impl Replica {
     /// The oldest open ask of an agent.
     pub fn ask_of(&self, node: &NodeId) -> Option<&Ask> {
         self.asks.iter().find(|a| a.agent == *node)
+    }
+
+    /// The colour of every top-level item: its mark, else the next in turn by
+    /// age, so that moving rows around changes nobody's colour. Archived ones
+    /// keep their turn. `None` is slate.
+    pub fn tints(&self) -> HashMap<NodeId, Option<MarkColor>> {
+        // Red is left to those who ask for it, as it also means failed.
+        const TURNS: [Option<MarkColor>; 5] = [
+            Some(MarkColor::Green),
+            Some(MarkColor::Purple),
+            Some(MarkColor::Teal),
+            Some(MarkColor::Pink),
+            None,
+        ];
+        let mut roots: Vec<_> = self.roots.iter().filter_map(|id| self.node(id)).collect();
+        roots.sort_by_key(|n| (n.created_at.0, &n.id));
+        roots
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.clone(), n.mark.color.or(TURNS[i % TURNS.len()])))
+            .collect()
     }
 
     pub fn schedules(&self) -> &[Schedule] {

@@ -144,6 +144,56 @@ fn two_clients_race_for_a_permission() {
     assert_eq!(a.outcome(&first), Ok(None));
 }
 
+/// The fake agent, except that it cannot hear an answer.
+struct Deaf(lim_harness::fake::FakeHarness);
+
+struct DeafSession(Box<dyn Session>);
+
+impl Harness for Deaf {
+    fn info(&self) -> HarnessRef {
+        self.0.info()
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+    fn start(&self, spec: SessionSpec, sink: Sink) -> Result<Box<dyn Session>, Error> {
+        Ok(Box::new(DeafSession(self.0.start(spec, sink)?)))
+    }
+}
+
+impl Session for DeafSession {
+    fn prompt(&mut self, text: &str) -> Result<(), Error> {
+        self.0.prompt(text)
+    }
+    fn respond(&mut self, _: &AskId, _: Answer) -> Result<(), Error> {
+        Err(Error::NoSuchAsk)
+    }
+    fn cancel(&mut self) -> Result<(), Error> {
+        self.0.cancel()
+    }
+}
+
+#[test]
+fn an_answer_that_is_not_taken_fails_the_turn() {
+    let w = world();
+    let fake = lim_harness::fake::FakeHarness::new(vec![vec![permission(), say("no")]]);
+    let server = Server::open(w.config(), vec![Arc::new(Deaf(fake))]).unwrap();
+    let node = agent(&server, &w.work, Some("go"));
+    let id = ask(&server, &node).id;
+    run(
+        &server,
+        Command::Answer {
+            ask: id,
+            answer: Answer::Option { id: "allow".into() },
+        },
+    );
+    until("the failure", || {
+        matches!(status(&server, &node), AgentStatus::Failed { .. }).then_some(())
+    });
+    assert!(detail(&server, &node).turns[0].ended_at.is_some());
+    assert!(server.replica().asks().is_empty());
+}
+
 #[test]
 fn an_interrupt_withdraws_the_ask_and_drops_the_queue() {
     let w = world();

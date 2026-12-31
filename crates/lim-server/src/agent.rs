@@ -113,14 +113,7 @@ impl Actor_ {
                     }
                 }
                 Msg::Cancel => self.cancel(),
-                Msg::Respond(ask, answer) => {
-                    if let (Some(theirs), Some(session)) =
-                        (self.asks.remove(&ask), self.session.as_mut())
-                        && let Err(e) = session.respond(&theirs, answer)
-                    {
-                        eprintln!("lim-server: {}: answer not taken: {e}", self.node);
-                    }
-                }
+                Msg::Respond(ask, answer) => self.respond(&ask, answer),
                 Msg::SetModel(model) => {
                     if let Some(s) = self.session.as_mut()
                         && let Err(e) = s.set_model(&model)
@@ -400,6 +393,29 @@ impl Actor_ {
             self.revoke();
             self.give_back(&prompt.comments);
             self.end(Some(e.to_string()));
+        }
+    }
+
+    fn respond(&mut self, ask: &AskId, answer: Answer) {
+        let (Some(theirs), Some(session)) = (self.asks.remove(ask), self.session.as_mut()) else {
+            return;
+        };
+        let Err(e) = session.respond(&theirs, answer) else {
+            return;
+        };
+        eprintln!("lim-server: {}: answer not taken: {e}", self.node);
+        // It would wait for ever for what it will not hear: end it, to be resumed.
+        self.session = None;
+        self.asks.clear();
+        self.revoke();
+        let error = format!("The answer did not reach the agent: {e}");
+        if self.turn.is_some() {
+            self.end(Some(error));
+        } else {
+            let mut state = self.inner.state();
+            let mut events = vec![self.status(AgentStatus::Failed { error })];
+            withdraw(&state, &self.node, &mut events);
+            self.commit(&mut state, events, Vec::new());
         }
     }
 

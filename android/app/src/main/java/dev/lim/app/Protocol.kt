@@ -32,9 +32,29 @@ data class Node(
             else -> false
         }
 
+    /** For what is read on demand, parsed once. */
+    private val json by lazy { JSONObject(raw) }
+
     /** The mark that makes the row stand out: a colour, an emoji or both. */
-    val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
-    val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
+    val markColor get() = json.optJSONObject("mark")?.str("color")
+    val markEmoji get() = json.optJSONObject("mark")?.str("emoji")
+    /** Finished with: it stays in the tree, faded, with everything under it. */
+    val done get() = json.optJSONObject("mark")?.optBoolean("done") == true
+    /** Set on the computer; a new mark has to carry it on. */
+    val snoozed get() = json.optJSONObject("mark")?.optJSONObject("snoozed")
+    val createdAt get() = json.optLong("created_at")
+    /** On the dashboard. */
+    val pinned get() = json.optBoolean("pinned")
+    /** Itself; what is under it goes with it. */
+    val archived get() = json.optBoolean("archived")
+
+    /** What a working agent is doing now. */
+    val step get() = kind.str("step")
+    val history get() = kind.optJSONArray("history").objects().map {
+        Stint(it.getLong("from"), Phase.valueOf(it.getString("phase").replaceFirstChar(Char::uppercase)))
+    }
+    /** When an agent at rest last did something. */
+    val restedAt get() = history.lastOrNull()?.from ?: createdAt
 
     /** Where an agent works, and what runs it. */
     val cwd get() = kind.optString("cwd")
@@ -47,6 +67,22 @@ data class Node(
     val model get() = kind.str("model")
     val models get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("models"))
 
+    val mode get() = kind.str("mode")
+    val modes get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("modes"))
+    val effort get() = kind.str("effort")
+    val efforts get() = choices(kind.optJSONObject("capabilities")?.optJSONArray("efforts"))
+    val harnessLabel get() = kind.optJSONObject("harness")?.optString("label").orEmpty()
+
+    /** How much of its context is used, in percent; null when the harness does not say. */
+    val contextUsed: Long?
+        get() {
+            val usage = kind.optJSONObject("usage") ?: return null
+            val used = usage.str("context_used")?.toLongOrNull() ?: return null
+            val window = usage.str("context_window")?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+            return used * 100 / window
+        }
+    val cost get() = kind.optJSONObject("usage")?.str("cost_usd")?.toDoubleOrNull()
+
     val turnsEnded get() = kind.optLong("turns_ended")
     /** A turn has ended that was seen on no device. Without a count, all were. */
     val unread get() = type == "agent" && !kind.isNull("seen_turns") && turnsEnded > kind.optLong("seen_turns")
@@ -56,7 +92,8 @@ data class Node(
     override fun hashCode() = raw.hashCode()
 }
 
-data class Row(val depth: Int, val node: Node)
+/** [tint] is the colour of the project it is in: a mark colour, or slate. */
+data class Row(val depth: Int, val node: Node, val tint: String = "slate")
 
 fun node(o: JSONObject): Node {
     val kind = o.getJSONObject("kind")
@@ -64,7 +101,9 @@ fun node(o: JSONObject): Node {
 }
 
 fun rows(json: String): List<Row> =
-    JSONArray(json).objects().map { Row(it.getInt("depth"), node(it.getJSONObject("node"))) }
+    JSONArray(json).objects().map {
+        Row(it.getInt("depth"), node(it.getJSONObject("node")), it.str("tint") ?: "slate")
+    }
 
 /** The rows to show: everything under a collapsed node is left out. */
 fun visible(rows: List<Row>, collapsed: Set<String>): List<Row> {
@@ -80,6 +119,9 @@ fun visible(rows: List<Row>, collapsed: Set<String>): List<Row> {
 fun finished(rows: List<Row>, needed: Set<String>, later: List<String>): List<Node> = rows.map { it.node }
     .filter { it.unread && it.id !in needed && it.status !in setOf("running", "starting", "waiting") }
     .sortedBy { later.indexOf(it.id) }
+
+/** The agents at work; a terminal that runs something is not one. */
+fun working(rows: List<Row>) = rows.count { it.node.type == "agent" && it.node.status == "running" }
 
 /** What came of an agent's last turn. */
 data class Outcome(val asked: String?, val said: String?, val about: String)
@@ -114,7 +156,48 @@ fun lasted(ms: Long): String {
     }
 }
 
+/** What a turn changed and how long it took. */
+data class TurnFoot(val files: Int, val added: Int, val removed: Int, val took: Long)
+
+/**
+ * The footers of a transcript, by the item each goes under: the last one of its
+ * turn. Only turns that have ended and changed something have one.
+ */
+fun turnFoots(turns: List<JSONObject>, items: List<JSONObject>): Map<String, TurnFoot> {
+    val last = mutableMapOf<String, String>()
+    for (item in items) item.str("turn")?.let { last[it] = item.getString("id") }
+    return turns.mapNotNull { turn ->
+        val under = last[turn.getString("id")] ?: return@mapNotNull null
+        val files = turn.optJSONArray("files").objects()
+        if (turn.isNull("ended_at") || files.isEmpty()) return@mapNotNull null
+        val lines = files.flatMap { it.optJSONArray("hunks").objects() }.flatMap { it.optJSONArray("lines").objects() }
+        fun count(kind: String) = lines.count { it.getString("kind") == kind }
+        under to TurnFoot(files.size, count("add"), count("remove"), turn.getLong("ended_at") - turn.getLong("started_at"))
+    }.toMap()
+}
+
+/** As the desktop writes how long a turn took. */
+fun took(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return when {
+        s < 60 -> "${s}s"
+        s < 3600 && s % 60 == 0L -> "${s / 60}m"
+        s < 3600 -> "${s / 60}m ${s % 60}s"
+        else -> "${s / 3600}h ${s / 60 % 60}m"
+    }
+}
+
+/** Whether an agent in this state is at something that can be stopped. */
+fun canStop(status: String?) = status == "starting" || status == "running" || status == "waiting"
+
+fun canResume(status: String?) = status == "failed" || status == "interrupted"
+
 data class Option(val id: String, val label: String, val kind: String = "")
+
+/** What a choice is called, or its id when it is not one of them. */
+fun labelOf(choices: List<Option>, id: String) = choices.firstOrNull { it.id == id }?.label ?: id
+
+fun dollars(cost: Double) = "$" + "%.2f".format(java.util.Locale.US, cost)
 
 data class Ask(
     val id: String,
@@ -125,6 +208,7 @@ data class Ask(
     val detail: String?,
     val options: List<Option>,
     val freeText: Boolean,
+    val at: Long = 0,
 )
 
 fun asks(json: String): List<Ask> = JSONArray(json).objects().map { o ->
@@ -139,6 +223,7 @@ fun asks(json: String): List<Ask> = JSONArray(json).objects().map { o ->
         options = kind.optJSONArray("options").objects()
             .map { Option(it.getString("id"), it.getString("label"), it.optString("kind")) },
         freeText = kind.optBoolean("free_text"),
+        at = o.optLong("at"),
     )
 }
 
@@ -256,12 +341,16 @@ fun placeOf(anchor: JSONObject, lines: List<CodeLine>): Int? {
     val line = anchor.getInt("line")
     val side = anchor.str("side")
     val quote = anchor.getString("quote").split("\n")
-    for (i in lines.indices) {
-        val first = lines[i]
+    fun starts(first: CodeLine) =
         // Comments from before there were sides match either number.
-        val here = if (side == null) first.new == line || first.old == line
+        if (side == null) first.new == line || first.old == line
         else (if (side == "old") first.old else first.new) == line
-        if (!here) continue
+    // A range is usually the lines as they stand, both sides of them.
+    for (i in 0..lines.size - quote.size) {
+        if (starts(lines[i]) && quote.indices.all { lines[i + it].text == quote[it] }) return i + quote.size - 1
+    }
+    for (i in lines.indices) {
+        if (!starts(lines[i])) continue
         // A range from one side skips the other side's lines.
         val rest = (i until lines.size).filter { side == null || lines[it].kind == "context" || lines[it].side == side || it == i }
         if (rest.size >= quote.size && quote.indices.all { lines[rest[it]].text == quote[it] }) return rest[quote.size - 1]
@@ -271,7 +360,11 @@ fun placeOf(anchor: JSONObject, lines: List<CodeLine>): Int? {
 
 /** Line comments the agent has not been given. */
 fun unsent(comments: List<JSONObject>): List<String> = comments
-    .filter { it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") }
+    .filter {
+        it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") &&
+            // An agent's own are not sent back to it.
+            it.optJSONObject("author")?.optString("type") != "agent"
+    }
     .map { it.getString("id") }
 
 /** A subagent or a background command of an agent. */
@@ -352,6 +445,8 @@ object Commands {
     }
 
     fun prompt(node: String, text: String) = command("prompt", "node" to node, "text" to text)
+    /** Uploads an image, which a later message links to by [name]. [data] is base64. */
+    fun attach(name: String, data: String) = command("attach", "name" to name, "data" to data)
     fun interrupt(node: String) = command("interrupt", "node" to node)
     fun resume(node: String) = command("resume", "node" to node)
     fun stopJob(node: String, job: String) = command("stop_job", "node" to node, "job" to job)
@@ -362,7 +457,25 @@ object Commands {
     fun setArchived(node: String, archived: Boolean) = command("set_archived", "node" to node, "archived" to archived)
     fun rename(node: String, title: String) = command("rename_node", "node" to node, "title" to title)
     fun setModel(node: String, model: String) = command("set_model", "node" to node, "model" to model)
+    fun setMode(node: String, mode: String) = command("set_mode", "node" to node, "mode" to mode)
     fun markSeen(node: String, turns: Long) = command("mark_seen", "node" to node, "turns" to turns)
+    fun move(node: String, parent: String?, index: Int?) =
+        command("move_node", "node" to node, "parent" to parent, "index" to index)
+    fun remove(node: String) = command("remove_node", "node" to node)
+    fun setPinned(node: String, pinned: Boolean) = command("set_pinned", "node" to node, "pinned" to pinned)
+    /** A mark with nothing in it takes it off. */
+    fun setMark(node: Node, color: String?, emoji: String?, done: Boolean) = command(
+        "set_mark", "node" to node.id,
+        "mark" to JSONObject().put("color", color ?: JSONObject.NULL).put("emoji", emoji ?: JSONObject.NULL)
+            .put("done", done).putOpt("snoozed", node.snoozed),
+    )
+    fun newNote(parent: String?, title: String) = command(
+        "add_node", "parent" to parent, "index" to null, "title" to title,
+        "node" to JSONObject().put("type", "note").put("markdown", ""),
+    )
+    fun saveSchedule(schedule: JSONObject) = command("save_schedule", "schedule" to schedule)
+    fun removeSchedule(schedule: String) = command("remove_schedule", "schedule" to schedule)
+    fun runSchedule(schedule: String) = command("run_schedule", "schedule" to schedule)
     fun quickNote(text: String) = command("quick_note", "text" to text)
     fun openReview(node: String) = command("open_review", "node" to node)
     /** [end] is the snapshot the reader saw; [comments] the unsent ones to send. */
@@ -373,13 +486,14 @@ object Commands {
     )
     fun setViewed(node: String, path: String, hash: String?) =
         command("set_viewed", "node" to node, "path" to path, "hash" to hash)
-    /** A comment on a line of the changes; [ask] sends it to the agent at once. */
-    fun lineComment(node: String, path: String, line: CodeLine, text: String, ask: Boolean) = command(
-        "add_comment", "node" to node,
-        "anchor" to JSONObject().put("type", "line").put("path", path).put("line", line.number)
-            .put("side", line.side).put("quote", line.text),
-        "text" to text, "to" to if (ask) node else null,
-    )
+    /** A comment on lines of the changes; [ask] sends it to the agent at once. */
+    fun lineComment(node: String, path: String, lines: List<CodeLine>, text: String, ask: Boolean): String {
+        val first = lines.first()
+        val anchor = JSONObject().put("type", "line").put("path", path).put("line", first.number)
+            .put("side", first.side).put("quote", lines.joinToString("\n") { it.text })
+        if (lines.size > 1) anchor.put("end", lines.last().number)
+        return command("add_comment", "node" to node, "anchor" to anchor, "text" to text, "to" to if (ask) node else null)
+    }
     fun restartTerminal(node: String) = command("restart_terminal", "node" to node)
 
     fun comment(node: String, revision: Long, block: NoteUnit, text: String, to: String?) = command(

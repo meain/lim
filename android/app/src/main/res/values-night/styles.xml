@@ -1,0 +1,5 @@
+<resources>
+    <style name="Lim" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#17181b</item>
+    </style>
+</resources>

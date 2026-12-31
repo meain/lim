@@ -38,6 +38,7 @@ data class Screen(
     val appCursor: Boolean,
     /** Lines of scrollback above the screen. */
     val history: Int,
+    val bracketedPaste: Boolean = false,
 )
 
 private fun color(value: Any?): TermColor? = when (value) {
@@ -62,6 +63,7 @@ fun screen(json: String): Screen {
         o.optJSONObject("cursor")?.let { Cursor(it.getInt("row"), it.getInt("col"), it.getString("shape")) },
         o.optJSONObject("modes")?.optBoolean("app_cursor") == true,
         o.optInt("history"),
+        o.optJSONObject("modes")?.optBoolean("bracketed_paste") == true,
     )
 }
 
@@ -106,10 +108,12 @@ private val DARK = intArrayOf(
     0xffa59d, 0x9ff0bf, 0xffdc9a, 0xa8c0ff, 0xe8c3fc, 0xa3e6f5, 0xffffff,
 )
 
-enum class Key { Esc, Tab, Up, Down, Left, Right }
+enum class Key { Esc, Tab, Up, Down, Left, Right, Home, End, PageUp, PageDown }
 
 /** The bytes of a key of the key bar, as xterm sends them. */
 fun keyData(key: Key, ctrl: Boolean, appCursor: Boolean): String {
+    fun page(code: Int) = if (ctrl) "\u001b[$code;5~" else "\u001b[$code~"
+    // Arrows, Home and End share one shape.
     fun arrow(letter: Char) = when {
         ctrl -> "\u001b[1;5$letter"
         appCursor -> "\u001bO$letter"
@@ -122,7 +126,33 @@ fun keyData(key: Key, ctrl: Boolean, appCursor: Boolean): String {
         Key.Down -> arrow('B')
         Key.Right -> arrow('C')
         Key.Left -> arrow('D')
+        Key.Home -> arrow('H')
+        Key.End -> arrow('F')
+        Key.PageUp -> page(5)
+        Key.PageDown -> page(6)
     }
+}
+
+/** Pasted text, with its newlines as the Enter key, as lim-desktop sends it. */
+fun pasted(text: String, bracketed: Boolean): String {
+    val lines = text.replace("\r\n", "\r").replace('\n', '\r')
+    // Or the text could end the paste early and be run as typed.
+    return if (bracketed) "\u001b[200~" + lines.replace("\u001b", "") + "\u001b[201~" else lines
+}
+
+/** The rows as text, to select and copy. */
+fun plainText(lines: List<Line>): String = lines.joinToString("\n") { line ->
+    buildString {
+        var col = 0
+        for (run in line.runs.sortedBy { it.col }) {
+            while (col < run.col) {
+                append(' ')
+                col++
+            }
+            append(run.text)
+            col += if (run.flags and Flags.WIDE != 0) 2 else run.text.codePointCount(0, run.text.length)
+        }
+    }.trimEnd()
 }
 
 /** What Control and a typed character send, or null when there is no such key. */

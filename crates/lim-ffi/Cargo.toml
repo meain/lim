@@ -19,9 +19,22 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+base64 = "0.22"
 lim-client = { path = "../lim-client" }
 lim-core.workspace = true
 lim-proto.workspace = true
+merman = { version = "0.14", features = ["parity-svg"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+resvg = { version = "0.49", default-features = false, features = [
+    "text",
+    "system-fonts",
+    "memmap-fonts",
+] }
 serde.workspace = true
 serde_json.workspace = true
+syntect = { version = "5", default-features = false, features = [
+    "parsing",
+    "regex-fancy",
+] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 uniffi = "0.30"

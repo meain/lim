@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,16 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,8 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -50,16 +41,17 @@ import kotlinx.coroutines.delay
 fun ColumnScope.CatchUp(store: Store) {
     val left = store.finished()
     BackHandler { store.catchUp(false) }
-    TopBar("Finished", { store.catchUp(false) }) {
+    TopBar("Finished", { store.catchUp(false) }, trailing = {
+        NeedsPill(store) { nextNeeding(store.asks, null)?.let(store::open) }
         if (!store.connected) Dim("Connecting…") else Dim("${left.size} left", Modifier.padding(end = 12.dp))
-    }
+    })
     // This one and the next, so that going on does not wait.
     val near = left.take(2).map { it.id }
     LaunchedEffect(near) { store.peek(near) }
     DisposableEffect(Unit) { onDispose { store.peek(emptyList()) } }
     val node = left.firstOrNull()
     if (node == null) {
-        val busy = store.rows.count { it.node.status == "running" }
+        val busy = working(store.rows)
         val working = when (busy) {
             0 -> ""
             1 -> " One agent is still working."
@@ -90,10 +82,7 @@ private fun ColumnScope.Card(store: Store, node: Node) {
             val came = outcome(detail.json, detail.items.map { it.second })
             Dim(came.about)
             came.asked?.let {
-                Text(
-                    it, Modifier.fillMaxWidth().background(p.raised).padding(10.dp),
-                    maxLines = 6, overflow = TextOverflow.Ellipsis,
-                )
+                Markup(it, Modifier.fillMaxWidth().background(p.raised, Flat).padding(10.dp), maxLines = 6)
             }
             came.said?.let { Markdown(it) }
         }
@@ -102,18 +91,18 @@ private fun ColumnScope.Card(store: Store, node: Node) {
     HorizontalDivider(color = p.edge)
     if (replying) {
         BackHandler { replying = false }
-        MessageBox(store, Slash(node.harness, node.cwd), Modifier.padding(8.dp)) {
-            store.send(Commands.prompt(node.id, it))
+        MessageBox(store, node.id, Slash(node.harness, node.cwd)) {
+            store.prompt(node.id, it)
             store.seen(node)
         }
         return
     }
     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ store.archive(node) }, Modifier.weight(1f)) { Text("Archive") }
-        OutlinedButton({ replying = true }, Modifier.weight(1f)) { Text("Reply") }
-        OutlinedButton({ store.later(node) }, Modifier.weight(1f)) { Text("Later") }
+        FlatButton({ store.archive(node) }, Modifier.weight(1f)) { Text("Archive") }
+        SecondaryButton({ replying = true }, Modifier.weight(1f)) { Text("Reply") }
+        SecondaryButton({ store.later(node) }, Modifier.weight(1f)) { Text("Later") }
     }
-    TextButton({ store.seen(node) }, Modifier.fillMaxWidth()) { Text("Mark as read and go on") }
+    LinkButton({ store.seen(node) }, Modifier.fillMaxWidth()) { Text("Mark as read and go on") }
 }
 
 /** The row on the home screen that leads there. */
@@ -130,60 +119,6 @@ fun FinishedRow(store: Store, count: Int) {
         Dim("Go through them ›")
     }
     HorizontalDivider(color = p.edge)
-}
-
-/** ⋮ at the end of a row. */
-@Composable
-fun RowMenu(store: Store, node: Node) {
-    var open by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf(false) }
-    val models = node.models
-    Box {
-        Box(
-            Modifier.size(44.dp, 40.dp).clickable(onClickLabel = "Menu for ${node.title}") { open = true },
-            contentAlignment = Alignment.Center,
-        ) { Text("⋮", color = MaterialTheme.colorScheme.primary) }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text("Archive") }, { open = false; store.archive(node) })
-            DropdownMenuItem({ Text("Rename") }, { open = false; naming = true })
-            if (models.isNotEmpty()) {
-                DropdownMenuItem({ Text("Change model") }, { open = false; choosing = true })
-            }
-        }
-    }
-    if (naming) {
-        var name by remember { mutableStateOf(TextFieldValue(node.title, TextRange(node.title.length))) }
-        AlertDialog(
-            onDismissRequest = { naming = false },
-            title = { Text("Rename") },
-            text = { OutlinedTextField(name, { name = it }, focused(), singleLine = true) },
-            confirmButton = {
-                TextButton(
-                    { naming = false; store.send(Commands.rename(node.id, name.text.trim())) },
-                    enabled = name.text.isNotBlank(),
-                ) { Text("Save") }
-            },
-            dismissButton = { TextButton({ naming = false }) { Text("Cancel") } },
-        )
-    }
-    if (choosing) {
-        AlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Model") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    models.forEach {
-                        TextButton({ choosing = false; store.send(Commands.setModel(node.id, it.id)) }) {
-                            Text(it.label + if (it.id == node.model) "  ✓" else "")
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton({ choosing = false }) { Text("Cancel") } },
-        )
-    }
 }
 
 /** At the bottom for a few seconds after archiving. */
@@ -203,7 +138,7 @@ fun UndoBar(store: Store) {
             "Archived “${gone.title}”", Modifier.weight(1f), color = p.surface,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        TextButton({ store.restore(gone) }) { Text("Undo", color = p.surface) }
+        LinkButton({ store.restore(gone) }) { Text("Undo", color = p.surface) }
     }
 }
 
@@ -215,8 +150,8 @@ fun QuickNote(store: Store, close: () -> Unit) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(text, { text = it }, focused().fillMaxWidth(), minLines = 6, maxLines = 14)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ store.send(Commands.quickNote(text.trim())); close() }, enabled = text.isNotBlank()) { Text("Save") }
-            OutlinedButton(
+            FlatButton({ store.send(Commands.quickNote(text.trim())); close() }, enabled = text.isNotBlank()) { Text("Save") }
+            SecondaryButton(
                 {
                     val note = text.trim()
                     store.send(Commands.quickNote(note)) { store.starting = Starting(it, note) }
@@ -230,7 +165,7 @@ fun QuickNote(store: Store, close: () -> Unit) {
 
 /** For a field that is written in as soon as it shows. */
 @Composable
-private fun focused(): Modifier {
+fun focused(): Modifier {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     return Modifier.focusRequester(focus)

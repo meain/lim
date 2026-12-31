@@ -28,7 +28,7 @@ Naming: "Lim" wherever a person reads it (window title, app name, notifications,
 | `lim-server` | storage, socket, scheduler, turn snapshots, MCP |
 | `lim-harness` | `Harness` driver trait, ACP driver, per-harness profiles, scripted fake agent |
 | `lim-client` | connection, replica, reconnect |
-| `lim-ffi` | UniFFI wrapper over `lim-client` for Android |
+| `lim-ffi` | UniFFI wrapper over `lim-client` for Android; parses markdown, colours code and draws diagrams for it |
 | `lim-desktop` | GPUI app |
 | `lim-cli` | command line client |
 | `android/` | Kotlin + Compose app |

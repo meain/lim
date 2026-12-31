@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +59,13 @@ fun JobsBar(store: Store, node: Node, jobs: List<Job>, view: (String) -> Unit) {
     var unfolded by remember(node.id) { mutableStateOf(emptySet<String?>()) }
     Column(Modifier.fillMaxWidth().background(p.chrome)) {
         HorizontalDivider(color = p.line)
-        Text(
-            (if (open) "▾ " else "▸ ") + jobSummary(jobs),
-            Modifier.fillMaxWidth().clickable { open = !open }.padding(12.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Twisty(open, p.ink3)
+            Text(jobSummary(jobs), Modifier.padding(start = 6.dp))
+        }
         if (!open) return@Column
         Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
             for (row in jobRows(jobs, shut, unfolded)) {
@@ -97,7 +99,7 @@ fun JobsBar(store: Store, node: Node, jobs: List<Job>, view: (String) -> Unit) {
                                 if (job.running) job.step?.let { Dim(it) }
                             }
                             Dim(if (job.running) since(job.startedAt) else job.state, Modifier.padding(start = 8.dp))
-                            if (row.live) TextButton({ store.send(Commands.stopJob(node.id, job.id)) }) { Text("Stop") }
+                            if (row.live) LinkButton({ store.send(Commands.stopJob(node.id, job.id)) }) { Text("Stop") }
                         }
                     }
                 }
@@ -114,19 +116,19 @@ fun ColumnScope.JobView(store: Store, node: Node, detail: Detail, jobs: List<Job
     val above = generateSequence(job.parent) { id -> jobs.firstOrNull { it.id == id }?.parent }
         .mapNotNull { id -> jobs.firstOrNull { it.id == id } }.toList().reversed()
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ view(job.parent) }) { Text("‹ Back") }
+        LinkButton({ view(job.parent) }) { Text("‹ Back") }
         Column(Modifier.weight(1f)) {
             Text(job.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Dim((listOf(node.title) + above.map { it.title }).joinToString(" › ") + " · " + job.state + " · read only")
         }
-        if (job.running) TextButton({ store.send(Commands.stopJob(node.id, job.id)) }) { Text("Stop") }
+        if (job.running) LinkButton({ store.send(Commands.stopJob(node.id, job.id)) }) { Text("Stop") }
     }
     HorizontalDivider(color = p.line)
     if (job.kind == "subagent") {
         val items = remember(job.id, detail.revision) { store.jobItems(node.id, job.id) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item(key = "older") {
-                if (detail.json.optBoolean("more_before")) TextButton({ store.page(node.id) }) { Text("Older messages") }
+                if (detail.json.optBoolean("more_before")) LinkButton({ store.page(node.id) }) { Text("Older messages") }
                 if (items.isEmpty()) Dim("No messages yet.", Modifier.padding(12.dp))
             }
             items(entries(items, jobs), key = { it.key }) { entry -> Entry(entry, jobs) { view(it) } }

@@ -200,7 +200,7 @@ We can keep events in **SQLite**.
 ```
 ````
 
-A right click on a message or a piece of a note copies that, or the selection, with its formatting (on the phone, "Copy…"). On Linux formatted copies are markdown.
+A right click on a message or a piece of a note copies that, or the selection, with its formatting (on the phone, tap it for the copy button). On Linux formatted copies are markdown.
 
 ## Terminals
 
@@ -262,9 +262,19 @@ $server pair
 
 From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim-dev --port 7341`.
 
-A terminal shows its screen with a command line and the keys a phone lacks.
+The tree reads as on the computer: project colours, the state on each row's icon, what a working agent is doing and its last hour. **N need you** shows from inside a node too; tap it to go to the next one.
 
-In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. The phone does not yet comment on selected words or on pages, or send drafts.
+**⋮** on a row, or at the top of an open one, has what a right click has on the computer: rename, move, pin, marks, done, archive, delete, and new notes, agents and terminals inside. The magnifier searches titles. **Dashboard** and **Schedules** are under `⋮` at the top, with **Show archived**. A blue dot marks a page or note that is new to the phone and not yet opened on it.
+
+A terminal shows its screen with a command line and the keys a phone lacks, scrolled sideways for more. **Paste** types the clipboard, and **Copy…** shows the screen as text to select from.
+
+Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one). An HTML page can be reloaded, read as **Source** or handed to the browser.
+
+In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. Under the field are undo, redo, indent and outdent for a list item, and joining with the paragraph above. The phone does not yet comment on selected words or on pages, or send drafts.
+
+Under a chat is what the agent is doing, with **Stop**, or why it is not, with **Resume**. A turn that changed files ends with how much, how long it took and **Review**. Scrolling to the top loads what came before. The line beside **Chat** and **Review** shows the mode, context and cost; tap it for the details and to change the model or mode.
+
+The paperclip on a message, or on a new agent's first one, attaches photos or takes one with the camera; images can also be shared into Lim from another app. A large one is scaled down first. Sent images show in the chat, and a tap shows one whole. What you type to an agent is kept until you send it.
 
 Typing `/` in a message lists the agent's commands on the phone too.
 
@@ -272,9 +282,9 @@ Typing `/` in a message lists the agent's commands on the phone too.
 
 **Finished**, under what needs you, goes through the agents that are done and unread, one at a time: what you asked, the last message, how long it took and how many files changed. Archive it, reply, or put it off with Later, which leaves it unread. What you read on one device is read on the others.
 
-`⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **+ Note** saves a quick note, and can start an agent under it.
+`⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **Note**, at the top, saves a quick note, and can start an agent under it.
 
-In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
+A review has the same three tabs: **Behaviour**, **Changes** and **Turns**. A test that backs an example opens the command that ran. In the diff, each file is marked **viewed** to fold it and go on to the next, the list button jumps to a file, and unchanged lines open where they were left out. Tap a line to comment on it or ask about it, and hold another to take in the lines between. **Accept** and **Send back** let you choose which waiting comments go along.
 
 Enter the printed URL and token in the app. The connection is plain `ws`, so use Tailscale, not an open network: anyone who can read the token can run code on your machine.
 
