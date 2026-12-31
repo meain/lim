@@ -14,12 +14,20 @@ pub struct Schedule {
     pub cron: String,
     pub agent: StartAgent,
     pub enabled: bool,
+    /// A run missed while the server was off, or its machine asleep, happens
+    /// once it is back. Without, it is skipped.
+    #[serde(default = "yes")]
+    pub catch_up: bool,
     pub last_run: Option<Timestamp>,
     pub next_run: Option<Timestamp>,
     /// The newest [`Schedule::RUNS`], oldest first. The server's: what a
     /// client saves here is ignored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<ScheduleRun>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Schedule {
@@ -53,7 +61,8 @@ pub enum RunOutcome {
     SameAsBefore,
     Nothing,
     Failed,
-    /// It was due while the one before was still going.
+    /// It was due while the one before was still going, or was missed by a
+    /// schedule that does not catch up.
     Skipped,
     /// The agent ended without saying. Also one from a newer server.
     #[serde(other)]

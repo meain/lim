@@ -133,6 +133,7 @@ impl ViewState {
                     "r" => return self.run_schedule(replica),
                     "e" => return self.edit_schedule(replica),
                     "o" => return self.toggle_schedule(replica),
+                    "c" => return self.toggle_catch_up(replica),
                     "enter" => return self.open_run(replica),
                     _ => {}
                 }
@@ -160,6 +161,14 @@ impl ViewState {
             return Vec::new();
         };
         schedule.enabled = !schedule.enabled;
+        vec![send(Command::SaveSchedule { schedule })]
+    }
+
+    pub fn toggle_catch_up(&mut self, replica: &Replica) -> Vec<Effect> {
+        let Some(mut schedule) = self.picked_schedule(replica).cloned() else {
+            return Vec::new();
+        };
+        schedule.catch_up = !schedule.catch_up;
         vec![send(Command::SaveSchedule { schedule })]
     }
 
@@ -321,6 +330,7 @@ impl ViewState {
                 cron,
                 agent,
                 enabled: old.is_none_or(|s| s.enabled),
+                catch_up: old.is_none_or(|s| s.catch_up),
                 // The server keeps its own account of these.
                 last_run: None,
                 next_run: None,

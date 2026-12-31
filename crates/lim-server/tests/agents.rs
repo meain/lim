@@ -1609,6 +1609,7 @@ fn schedule(w: &World, prompt: &str) -> Schedule {
             effort: None,
         },
         enabled: true,
+        catch_up: true,
         last_run: None,
         next_run: None,
         runs: Vec::new(),
@@ -1793,4 +1794,20 @@ fn a_run_that_cannot_start_or_is_cut_short_is_recorded() {
     let last = over(&server, 3).remove(2);
     assert_eq!(last.outcome, Some(RunOutcome::Failed));
     assert!(last.summary.unwrap().contains("server stopped"));
+}
+
+#[test]
+fn a_missed_run_is_skipped_by_a_schedule_that_does_not_catch_up() {
+    let w = world();
+    let (server, _) = w.open(vec![]);
+    let mut saved = schedule(&w, "look at CI");
+    saved.catch_up = false;
+    run(&server, Command::SaveSchedule { schedule: saved });
+    let due = server.replica().schedules()[0].next_run.unwrap();
+    server.tick(Timestamp(due.0 + 3_600_000));
+    let runs = runs(&server);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Skipped));
+    assert_eq!(runs[0].at, due);
+    assert!(runs[0].agent.is_none());
 }

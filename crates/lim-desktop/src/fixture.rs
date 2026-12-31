@@ -930,6 +930,7 @@ fn schedules(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
             effort: None,
         },
         enabled: true,
+        catch_up: true,
         last_run: None,
         next_run: Some(ago(-22 * 60)),
         runs,

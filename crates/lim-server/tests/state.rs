@@ -370,6 +370,7 @@ fn schedules_start_agents_when_due() {
             effort: None,
         },
         enabled: true,
+        catch_up: true,
         last_run: None,
         next_run: None,
         runs: Vec::new(),

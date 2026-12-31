@@ -242,6 +242,7 @@ fn event(rng: &mut Rng) -> Event {
                     effort: None,
                 },
                 enabled: true,
+                catch_up: true,
                 last_run: None,
                 next_run: None,
                 runs: Vec::new(),

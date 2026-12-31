@@ -252,6 +252,7 @@ fn scheduled(harness: AcpHarness, model: &str, mode: Option<&str>) {
         cron: "0 3 * * *".into(),
         agent,
         enabled: true,
+        catch_up: true,
         last_run: None,
         next_run: None,
         runs: Vec::new(),

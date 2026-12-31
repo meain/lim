@@ -140,7 +140,7 @@ A schedule starts an agent at set times (`Space c s`). `Space s` lists them, wit
 | `e` / `o` / `n` | change it / turn it on or off / new one |
 | `Ctrl-D` | delete the schedule; its agents stay |
 
-The agent ends a run by saying whether it found something, found the same as before, or found nothing. The last two are archived without a mark. One that does not say stays in the tree, and so does one that failed; a red dot in the list means the last run failed. Each run is told what the last finding was. If a run is still going when the next is due, the next is skipped. The newest 50 are kept.
+The agent ends a run by saying whether it found something, found the same as before, or found nothing. The last two are archived without a mark. One that does not say stays in the tree, and so does one that failed; a red dot in the list means the last run failed. Each run is told what the last finding was. If a run is still going when the next is due, the next is skipped. A run missed while the server was off, or its machine asleep, happens once it is back; `c` in the list turns that off, and a run more than a minute late is then skipped. The newest 50 are kept.
 
 Scheduling an agent asks for the mode, with the one you last chose for that agent highlighted. Choose one that does not stop to ask.
 

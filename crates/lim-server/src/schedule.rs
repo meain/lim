@@ -77,7 +77,11 @@ fn record(schedule: &mut Schedule, run: ScheduleRun) {
     }
 }
 
-/// Starts what is due. A run missed while the server was off happens once.
+/// Later than this, a run was missed rather than due.
+const LATE_MS: i64 = 60_000;
+
+/// Starts what is due. A run missed while the server was off happens once,
+/// unless the schedule does not catch up.
 pub(crate) fn tick(inner: &Arc<Inner>, at: Timestamp) {
     let mut state = inner.state();
     let due: Vec<Schedule> = state
@@ -93,16 +97,23 @@ pub(crate) fn tick(inner: &Arc<Inner>, at: Timestamp) {
             continue;
         }
         let mut out = Outcome::default();
+        let due = schedule.next_run.unwrap_or(at);
+        let missed = !schedule.catch_up && at.0 - due.0 > LATE_MS;
         schedule.next_run = next(&schedule.cron, at).ok();
-        if going(&schedule) {
+        let skipped = if missed {
+            Some((due, "It was missed, and this schedule does not catch up."))
+        } else {
+            going(&schedule).then_some((at, "The run before it was still going."))
+        };
+        if let Some((when, why)) = skipped {
             record(
                 &mut schedule,
                 ScheduleRun {
                     agent: None,
-                    at,
+                    at: when,
                     by_hand: false,
                     outcome: Some(RunOutcome::Skipped),
-                    summary: Some("The run before it was still going.".into()),
+                    summary: Some(why.into()),
                     ended_at: Some(at),
                 },
             );

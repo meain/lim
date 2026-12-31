@@ -188,7 +188,8 @@ impl App {
             Some(at) if s.enabled => format!("Next {}", moment(at)),
             _ => "Off".into(),
         };
-        let about = [Some(when(&s.cron)), Some(next), mode]
+        let skips = (!s.catch_up).then(|| "Missed runs are skipped".to_owned());
+        let about = [Some(when(&s.cron)), Some(next), mode, skips]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -301,6 +302,16 @@ impl App {
                         if s.enabled { "Turn off" } else { "Turn on" },
                         "o",
                         ViewState::toggle_schedule,
+                    ))
+                    .child(act(
+                        "schedule-catch-up",
+                        if s.catch_up {
+                            "Skip missed runs"
+                        } else {
+                            "Catch up missed runs"
+                        },
+                        "c",
+                        ViewState::toggle_catch_up,
                     )),
             )
     }
