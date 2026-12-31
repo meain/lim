@@ -83,6 +83,8 @@ pub(crate) struct State {
     pub(crate) grants: HashMap<String, mcp::Grant>,
     /// Reviews being generated, by node, with their diff hash.
     pub(crate) reviewing: HashMap<NodeId, String>,
+    /// Agents that asked to be archived when their turn ends.
+    pub(crate) leaving: HashSet<NodeId>,
     /// The terminals that are running.
     pub(crate) terminals: HashMap<NodeId, Arc<terminal::Terminal>>,
 }
@@ -353,6 +355,7 @@ impl Server {
                 pending: Vec::new(),
                 grants: HashMap::new(),
                 reviewing: HashMap::new(),
+                leaving: HashSet::new(),
                 terminals: HashMap::new(),
             }),
             stopping: AtomicBool::new(false),

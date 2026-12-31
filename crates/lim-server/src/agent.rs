@@ -628,6 +628,7 @@ impl Actor_ {
                 node: self.node.clone(),
                 changes,
             }));
+            let failed = error.is_some();
             let run = schedule::ended(&state, &self.node, error.clone());
             events.push(self.status(match error {
                 Some(error) => AgentStatus::Failed { error },
@@ -636,8 +637,11 @@ impl Actor_ {
             let quiet = run.as_ref().is_some_and(|(_, outcome)| outcome.quiet());
             events.extend(run.map(|(event, _)| event));
             self.commit(&mut state, events, std::mem::take(&mut side));
-            // Not when `finish_run` is called: archiving stops the agent.
-            if quiet && self.queue.is_empty() && !schedule::wanted(&state, &self.node) {
+            // A turn that failed is there to be seen.
+            let asked = state.leaving.remove(&self.node) && !failed;
+            // Not when `finish_run` or `archive_self` is called: archiving
+            // stops the agent.
+            if (quiet || asked) && self.queue.is_empty() && !schedule::wanted(&state, &self.node) {
                 schedule::put_away(&self.inner, &mut state, &self.node);
             }
         }

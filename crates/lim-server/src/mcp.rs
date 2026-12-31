@@ -238,6 +238,13 @@ fn agent_tools(run: bool) -> Value {
             )
         ),
         tool_spec(
+            "archive_self",
+            "Archive yourself once your turn ends, when the user or your instructions ask for it. \
+            Your row and all under it, notes included, leave the tree. You stay if a message \
+            is waiting for you or an agent under you is still at work.",
+            schema(&[], json!({}))
+        ),
+        tool_spec(
             "message_agent",
             "Send a message to another agent.",
             schema(&["node", "text"], json!({"node": node, "text": text}))
@@ -617,6 +624,11 @@ fn call(
             out.events
                 .push(schedule::report(state, own, &outcome, &summary)?);
             "Recorded. End your turn."
+        }
+        // Not now: archiving stops the agent, and it has yet to say so.
+        "archive_self" => {
+            state.leaving.insert(own.clone());
+            "You will be archived when this turn ends. End your turn."
         }
         "message_agent" => {
             let node = need(args.node, "node")?;

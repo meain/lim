@@ -1811,3 +1811,27 @@ fn a_missed_run_is_skipped_by_a_schedule_that_does_not_catch_up() {
     assert_eq!(runs[0].at, due);
     assert!(runs[0].agent.is_none());
 }
+
+#[test]
+fn an_agent_archives_itself_when_its_turn_ends() {
+    let w = world();
+    let (server, harness) = w.open(vec![vec![permission()]]);
+    let saved = schedule(&w, "look at CI");
+    run(&server, Command::SaveSchedule { schedule: saved });
+    let node = run_now(&server);
+    let ask = ask(&server, &node);
+    let spec = harness.specs.lock().unwrap().last().unwrap().clone();
+    mcp(&spec, Some("archive_self"), json!({})).unwrap();
+    assert!(!server.replica().node(&node).unwrap().archived);
+    let answer = Answer::Option { id: "allow".into() };
+    run(
+        &server,
+        Command::Answer {
+            ask: ask.id,
+            answer,
+        },
+    );
+    until("it to be archived", || {
+        server.replica().node(&node)?.archived.then_some(())
+    });
+}

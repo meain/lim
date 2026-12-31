@@ -400,6 +400,8 @@ fn run(
             if !agent_info(state, &node)?.capabilities_of(inner).interrupt {
                 return Err(error(ErrorCode::Unsupported, "the agent cannot be stopped"));
             }
+            // Stopped by hand, it stays to be looked at.
+            state.leaving.remove(&node);
             out.after.push(After::Actor(node, agent::Msg::Cancel));
         }
         Command::StopJob { node, job } => {
