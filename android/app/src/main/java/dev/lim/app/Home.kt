@@ -3,6 +3,11 @@ package dev.lim.app
 // The home screen: what needs you, then the tree.
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenuItem
@@ -36,37 +38,45 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+/** A question: [header] is for the home screen, where it says who asks. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AskCard(store: Store, ask: Ask, header: Boolean) {
     val p = LocalPalette.current
     Column(
-        Modifier.fillMaxWidth().background(p.needBg).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().background(p.needBg)
+            .drawBehind { if (!header) drawRect(p.needDot, size = Size(size.width, 3.dp.toPx())) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (header) {
-            Text(
-                store.node(ask.agent)?.title ?: "Agent",
-                Modifier.fillMaxWidth().clickable { store.open(ask.agent) },
-                color = p.need, style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Markup(ask.title)
-        ask.detail?.let { Text(it, style = Code, color = p.ink2) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in ask.options) {
-                    val press = { store.send(Commands.choose(ask.id, option.id)) }
-                    if (option.kind == "allow_once") {
-                        FlatButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
-                    } else {
-                        SecondaryButton(press, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(option.label) }
-                    }
+            Column(Modifier.fillMaxWidth().clickable { store.open(ask.agent) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusDot("waiting", needed = true)
+                    Markup(ask.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
                 }
+                Text(
+                    (store.node(ask.agent)?.title ?: "Agent") + ", " + age(ask.at, System.currentTimeMillis()),
+                    Modifier.padding(start = 20.dp), color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        } else {
+            Markup(ask.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+        }
+        ask.detail?.let { Text(it, style = Code, color = p.ink2, maxLines = 12, overflow = TextOverflow.Ellipsis) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in ask.options) {
+                val press = { store.send(Commands.choose(ask.id, option.id)) }
+                if (option.kind == "allow_once") FlatButton(press) { Text(option.label) }
+                else SecondaryButton(press) { Text(option.label) }
+            }
         }
         if (ask.freeText) Composer("Answer") { store.send(Commands.reply(ask.id, it)) }
     }
-    HorizontalDivider(color = p.edge)
 }
 
 @Composable
@@ -96,58 +106,61 @@ fun Home(store: Store) {
         NewTerminal(store) { opening = false }
         return
     }
-    TopBar("Lim", null) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Ages and the last hour move on by themselves.
+    val now by produceState(System.currentTimeMillis(), store.rows) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
+    TopBar("Lim", null, trailing = { fg ->
         if (!store.connected) Dim("Connecting…")
-        LinkButton({ noting = true }) { Text("+ Note") }
-        LinkButton({ store.starting = Starting(null, "") }) { Text("+ Agent") }
+        NeedsPill(store) { scope.launch { list.animateScrollToItem(0) } }
+        LinkButton({ noting = true }) { Action(R.drawable.ic_notebook_pen, "Note", fg) }
+        LinkButton({ store.starting = Starting(null, "") }) { Action(R.drawable.ic_plus, "Agent", fg) }
         Box {
-            LinkButton({ menu = true }) { Text("⋮") }
+            GlyphButton(R.drawable.ic_ellipsis_vertical, "Menu", p.ink2) { menu = true }
             Menu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("New terminal") }, { menu = false; opening = true })
                 DropdownMenuItem({ Text("Settings for new agents") }, { menu = false; setting = true })
                 DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })
             }
         }
-    }
+    })
     val needed = store.asks.mapTo(HashSet()) { it.agent }
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (store.asks.isNotEmpty()) {
-            item(key = "needs") {
-                Text(
-                    "Needs you · ${store.asks.size}",
-                    Modifier.fillMaxWidth().background(p.needBg).padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = p.need, style = MaterialTheme.typography.labelLarge,
-                )
+    fun state(node: Node) = stateOf(node, node.id in needed, store.unread(node))
+    val parents = store.rows.mapNotNullTo(HashSet()) { it.node.parent }
+    val done = done(store.rows)
+    val visible = visible(store.rows, store.collapsed)
+    val tree = visible.mapIndexed { i, row ->
+        val id = row.node.id
+        val folded = if (id in parents) id in store.collapsed else null
+        // A folded row speaks for what it hides.
+        val (hidden, inside) = if (folded == true) folded(store.rows, id, ::state) else 0 to null
+        Shown(
+            row, folded, listOfNotNull(state(row.node), inside).maxOrNull(), hidden, id in done,
+            last = visible.getOrNull(i + 1)?.depth.let { it == null || it == 0 },
+        )
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        item(key = "needs") {
+            if (store.asks.isEmpty()) {
+                Dim("Nothing needs you", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                HorizontalDivider(color = p.line)
             }
-            items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
         }
+        items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
         val finished = store.finished().size
         if (finished > 0) item(key = "finished") { FinishedRow(store, finished) }
-        val parents = store.rows.mapNotNullTo(HashSet()) { it.node.parent }
-        items(visible(store.rows, store.collapsed), key = { it.node.id }) { (depth, node) ->
-            Row(
-                Modifier.fillMaxWidth().clickable { store.open(node.id) }.heightIn(min = 40.dp)
-                    .padding(start = (4 + depth * 16).dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(32.dp, 36.dp).clickable(enabled = node.id in parents) { store.toggle(node.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (node.id in parents) Dim(if (node.id in store.collapsed) "▸" else "▾")
-                }
-                val mark = p.mark(node.markColor)
-                Text(node.markEmoji ?: icon(node.type), Modifier.width(22.dp), color = mark ?: p.ink3)
-                Text(
-                    node.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = mark ?: Color.Unspecified,
-                    fontWeight = if (store.unread(node)) FontWeight.SemiBold else null,
-                )
-                if (node.type == "terminal") endedTag(node)?.let { Dim(it) }
-                else StatusDot(node.status, node.id in needed, store.unread(node))
-                RowMenu(store, node)
-            }
-        }
+        items(tree, key = { it.row.node.id }) { TreeRow(store, it, now) }
         if (store.rows.isEmpty()) item { Dim("Nothing here yet.", Modifier.padding(16.dp)) }
     }
+}
+
+@Composable
+private fun Action(icon: Int, label: String, color: Color) {
+    Glyph(icon, color, 16.dp)
+    Text(label, Modifier.padding(start = 4.dp), color = color)
 }

@@ -9,19 +9,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ColumnScope.NodeScreen(store: Store, id: String) {
+fun ColumnScope.NodeScreen(store: Store, id: String) = Tinted(store.tint(id)) {
     val node = store.node(id)
     val detail = store.details[id]
-    TopBar(node?.title ?: "", { store.close(id) }) {
-        if (!store.connected) Dim("Connecting…")
-    }
-    if (node == null || detail == null) return
+    TopBar(
+        node?.title ?: "", { store.close(id) }, filled = true,
+        sub = node?.takeIf { it.type == "agent" }?.let { n -> n.models.firstOrNull { it.id == n.model }?.label ?: n.model },
+        lead = { fg ->
+            if (node?.type == "agent") StatusDot(node.status, store.asks.any { it.agent == id }, store.unread(node), fg)
+            else if (node != null) Glyph(kindIcon(node), fg, 16.dp)
+        },
+        trailing = { fg ->
+            if (!store.connected) Text("Connecting…", color = fg, style = MaterialTheme.typography.bodySmall)
+            NeedsPill(store) { nextNeeding(store.asks, id)?.let(store::open) }
+        },
+    )
+    if (node == null || detail == null) return@Tinted
     when (node.type) {
         "agent" -> Agent(store, node, detail)
         "widget" -> Scroll { Widget(store, node) }

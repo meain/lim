@@ -398,6 +398,8 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun node(id: String) = rows.firstOrNull { it.node.id == id }?.node
 
+    fun tint(id: String) = rows.firstOrNull { it.node.id == id }?.tint ?: "slate"
+
     /** An open node is brought forward, never opened twice. */
     fun open(id: String) {
         if (!stack.remove(id) && id !in details) subscribe(id)

@@ -46,9 +46,10 @@ import kotlinx.coroutines.delay
 fun ColumnScope.CatchUp(store: Store) {
     val left = store.finished()
     BackHandler { store.catchUp(false) }
-    TopBar("Finished", { store.catchUp(false) }) {
+    TopBar("Finished", { store.catchUp(false) }, trailing = {
+        NeedsPill(store) { nextNeeding(store.asks, null)?.let(store::open) }
         if (!store.connected) Dim("Connecting…") else Dim("${left.size} left", Modifier.padding(end = 12.dp))
-    }
+    })
     // This one and the next, so that going on does not wait.
     val near = left.take(2).map { it.id }
     LaunchedEffect(near) { store.peek(near) }
@@ -137,9 +138,9 @@ fun RowMenu(store: Store, node: Node) {
     val models = node.models
     Box {
         Box(
-            Modifier.size(44.dp, 40.dp).clickable(onClickLabel = "Menu for ${node.title}") { open = true },
+            Modifier.size(34.dp, 40.dp).clickable(onClickLabel = "Menu for ${node.title}") { open = true },
             contentAlignment = Alignment.Center,
-        ) { Text("⋮", color = MaterialTheme.colorScheme.primary) }
+        ) { Glyph(R.drawable.ic_ellipsis_vertical, LocalPalette.current.ink3, 16.dp, label = "Menu for ${node.title}") }
         Menu(open, { open = false }) {
             DropdownMenuItem({ Text("Archive") }, { open = false; store.archive(node) })
             DropdownMenuItem({ Text("Rename") }, { open = false; naming = true })

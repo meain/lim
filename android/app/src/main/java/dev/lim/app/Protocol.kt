@@ -35,6 +35,17 @@ data class Node(
     /** The mark that makes the row stand out: a colour, an emoji or both. */
     val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
     val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
+    /** Finished with: it stays in the tree, faded, with everything under it. */
+    val done get() = JSONObject(raw).optJSONObject("mark")?.optBoolean("done") == true
+    val createdAt get() = JSONObject(raw).optLong("created_at")
+
+    /** What a working agent is doing now. */
+    val step get() = kind.str("step")
+    val history get() = kind.optJSONArray("history").objects().map {
+        Stint(it.getLong("from"), Phase.valueOf(it.getString("phase").replaceFirstChar(Char::uppercase)))
+    }
+    /** When an agent at rest last did something. */
+    val restedAt get() = history.lastOrNull()?.from ?: createdAt
 
     /** Where an agent works, and what runs it. */
     val cwd get() = kind.optString("cwd")
@@ -56,7 +67,8 @@ data class Node(
     override fun hashCode() = raw.hashCode()
 }
 
-data class Row(val depth: Int, val node: Node)
+/** [tint] is the colour of the project it is in: a mark colour, or slate. */
+data class Row(val depth: Int, val node: Node, val tint: String = "slate")
 
 fun node(o: JSONObject): Node {
     val kind = o.getJSONObject("kind")
@@ -64,7 +76,9 @@ fun node(o: JSONObject): Node {
 }
 
 fun rows(json: String): List<Row> =
-    JSONArray(json).objects().map { Row(it.getInt("depth"), node(it.getJSONObject("node"))) }
+    JSONArray(json).objects().map {
+        Row(it.getInt("depth"), node(it.getJSONObject("node")), it.str("tint") ?: "slate")
+    }
 
 /** The rows to show: everything under a collapsed node is left out. */
 fun visible(rows: List<Row>, collapsed: Set<String>): List<Row> {
@@ -125,6 +139,7 @@ data class Ask(
     val detail: String?,
     val options: List<Option>,
     val freeText: Boolean,
+    val at: Long = 0,
 )
 
 fun asks(json: String): List<Ask> = JSONArray(json).objects().map { o ->
@@ -139,6 +154,7 @@ fun asks(json: String): List<Ask> = JSONArray(json).objects().map { o ->
         options = kind.optJSONArray("options").objects()
             .map { Option(it.getString("id"), it.getString("label"), it.optString("kind")) },
         freeText = kind.optBoolean("free_text"),
+        at = o.optLong("at"),
     )
 }
 
