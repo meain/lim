@@ -8,10 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 
 @Composable
-fun App(store: Store, modifier: Modifier) {
+fun App(store: Store, modifier: Modifier) = CompositionLocalProvider(LocalStore provides store) {
     Column(modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
             val open = store.stack.lastOrNull()
@@ -20,10 +21,19 @@ fun App(store: Store, modifier: Modifier) {
             val page = store.page
             when {
                 store.pairing == null -> Pair(store)
+                store.shared != null -> {
+                    BackHandler { store.dropShared() }
+                    ShareScreen(store)
+                }
                 // The forms come before what they were asked from.
                 starting != null -> {
-                    BackHandler { store.starting = null }
-                    StartAgent(store, starting) { store.starting = null }
+                    val close = {
+                        store.starting = null
+                        store.attached.remove(NewAgent)
+                        Unit
+                    }
+                    BackHandler(onBack = close)
+                    StartAgent(store, starting, close)
                 }
                 shell != null -> {
                     BackHandler { store.shell = null }

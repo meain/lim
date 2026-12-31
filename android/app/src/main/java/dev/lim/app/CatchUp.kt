@@ -91,8 +91,8 @@ private fun ColumnScope.Card(store: Store, node: Node) {
     HorizontalDivider(color = p.edge)
     if (replying) {
         BackHandler { replying = false }
-        MessageBox(store, Slash(node.harness, node.cwd)) {
-            store.send(Commands.prompt(node.id, it))
+        MessageBox(store, node.id, Slash(node.harness, node.cwd)) {
+            store.prompt(node.id, it)
             store.seen(node)
         }
         return

@@ -375,6 +375,8 @@ object Commands {
     }
 
     fun prompt(node: String, text: String) = command("prompt", "node" to node, "text" to text)
+    /** Uploads an image, which a later message links to by [name]. [data] is base64. */
+    fun attach(name: String, data: String) = command("attach", "name" to name, "data" to data)
     fun interrupt(node: String) = command("interrupt", "node" to node)
     fun resume(node: String) = command("resume", "node" to node)
     fun stopJob(node: String, job: String) = command("stop_job", "node" to node, "job" to job)

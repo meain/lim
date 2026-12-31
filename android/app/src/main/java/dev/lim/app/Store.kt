@@ -11,6 +11,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.lim_ffi.LimClient
@@ -19,6 +28,7 @@ import uniffi.lim_ffi.NoteDraft
 import uniffi.lim_ffi.SlashMatch
 import uniffi.lim_ffi.Update
 import uniffi.lim_ffi.Wake
+import uniffi.lim_ffi.messageWithImages
 
 /** The content of one open node. */
 class Detail {
@@ -69,6 +79,10 @@ class Writing(val draft: NoteDraft) {
  * [schedule] it is one that is started on a timer.
  */
 data class Starting(val parent: String?, val text: String, val schedule: ScheduleForm? = null)
+
+/** The field images from another app wait in, and that of a new agent. */
+const val Shared = "shared"
+const val NewAgent = ""
 
 /** A schedule being made, or changed when [edit] says which. */
 data class ScheduleForm(val edit: String?)
@@ -166,6 +180,34 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** Saves on their way, with the note each is of. */
     private val saves = mutableMapOf<String, String>()
 
+    /** The images waiting to be sent, by the agent whose message they go with. */
+    val attached = mutableStateMapOf<String, List<Pending>>()
+    /** How many images of a field are still being read. */
+    val reading = mutableStateMapOf<String, Int>()
+    /** Images that messages link to. */
+    val pictures = mutableStateMapOf<String, Sent>()
+    /** The ones that are here, the oldest first. */
+    private val kept = ArrayDeque<String>()
+    /** Goes up when one arrives, which moves what is under it. */
+    var arrivals by mutableIntStateOf(0)
+        private set
+    /** Text that came with what another app shared; not null while it waits for an agent. */
+    var shared by mutableStateOf<String?>(null)
+        private set
+
+    /** What is being typed to each agent, kept until it is sent. */
+    private val typing = mutableStateMapOf<String, TextFieldValue>()
+
+    fun typed(agent: String): TextFieldValue = typing[agent]
+        ?: prefs.getString("typed:$agent", null).orEmpty().let { TextFieldValue(it, TextRange(it.length)) }
+
+    fun type(agent: String, value: TextFieldValue) {
+        val changed = value.text != typed(agent).text
+        typing[agent] = value
+        if (!changed) return
+        prefs.edit().apply { if (value.text.isEmpty()) remove("typed:$agent") else putString("typed:$agent", value.text) }.apply()
+    }
+
     init {
         pairing?.let(::connect)
     }
@@ -223,7 +265,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         told.clear()
         archived = null
         peeked = emptyList()
-        prefs.edit().remove("url").remove("token").remove("known").remove("fresh").apply()
+        attached.keys.filter { it != Shared }.forEach(attached::remove)
+        pictures.clear()
+        kept.clear()
+        typing.clear()
+        prefs.edit().apply { prefs.all.keys.filter { it.startsWith("typed:") }.forEach(::remove) }
+            .remove("url").remove("token").remove("known").remove("fresh").apply()
     }
 
     private fun connect(to: Pairing) {
@@ -250,7 +297,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         for (update in client.poll()) {
             when (update) {
                 is Update.Connected -> connected = true
-                is Update.Disconnected -> connected = false
+                is Update.Disconnected -> {
+                    connected = false
+                    // Asked for again, as the answer is not coming.
+                    pictures.filterValues { it == Sent.Asked }.keys.toList().forEach(pictures::remove)
+                }
+                is Update.Attachment -> arrived(update.name, update.data)
                 is Update.Refused -> {
                     val reason = update.reason
                     unpair()
@@ -359,6 +411,8 @@ class Store(app: Application) : AndroidViewModel(app) {
             // What is not saved goes with it.
             writings.remove(id)
             close(id)
+            type(id, TextFieldValue())
+            attached.remove(id)
         }
         if (archived?.id == node.id) archived = null
         send(Commands.remove(node.id))
@@ -545,6 +599,111 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun pause() {
         watched = false
+    }
+
+    /** Reads images to go with the message [field]; [then] once they are read. */
+    fun attach(field: String, uris: List<Uri>, then: () -> Unit = {}) {
+        if (uris.isEmpty()) return
+        val resolver = getApplication<Application>().contentResolver
+        reading[field] = (reading[field] ?: 0) + 1
+        viewModelScope.launch {
+            var wrong: String? = null
+            val read = withContext(Dispatchers.IO) {
+                uris.mapNotNull {
+                    try {
+                        readImage(resolver, it)
+                    } catch (e: Exception) {
+                        wrong = e.message ?: "Could not read the image"
+                        null
+                    }
+                }
+            }
+            then()
+            reading[field] = (reading[field] ?: 1) - 1
+            if (read.isNotEmpty()) attached[field] = attached[field].orEmpty() + read
+            if (wrong != null) failure = wrong
+        }
+    }
+
+    fun detach(field: String, name: String) {
+        attached[field] = attached[field].orEmpty().filter { it.name != name }
+    }
+
+    /** Uploads the images of a field and gives [text] with a link for each. */
+    fun upload(field: String, text: String): String {
+        val waiting = attached.remove(field).orEmpty()
+        for (pending in waiting) {
+            send(Commands.attach(pending.name, Base64.encodeToString(pending.bytes, Base64.NO_WRAP)))
+            // Shown from here rather than fetched back.
+            arrived(pending.name, pending.bytes)
+        }
+        return messageWithImages(text, waiting.map { it.name })
+    }
+
+    fun prompt(node: String, text: String) = send(Commands.prompt(node, upload(node, text)))
+
+    /** Asks for an image a message links to, unless it is here or on its way. */
+    fun want(name: String) {
+        if (name !in pictures && client?.attachment(name) == true) pictures[name] = Sent.Asked
+    }
+
+    private fun arrived(name: String, data: ByteArray?) {
+        pictures[name] = Sent.Asked
+        viewModelScope.launch {
+            val image = withContext(Dispatchers.Default) {
+                data?.let { runCatching { decode(it, 1600).asImageBitmap() }.getOrNull() }
+            }
+            pictures[name] = image?.let { Sent.Here(it) } ?: Sent.Gone
+            arrivals++
+            if (image != null) {
+                kept.remove(name)
+                kept.addLast(name)
+            }
+            // The oldest are let go of, to be fetched again if looked at.
+            fun size(of: String) = (pictures[of] as? Sent.Here)?.image?.let { it.width * it.height * 4L } ?: 0L
+            var held = kept.sumOf(::size)
+            while (held > 96L shl 20 && kept.size > 1) {
+                val oldest = kept.removeFirst()
+                held -= size(oldest)
+                pictures.remove(oldest)
+            }
+        }
+    }
+
+    /** Takes what another app shared, to ask which agent it is for. */
+    fun share(text: String, images: List<Uri>) {
+        attached.remove(Shared)
+        shared = text
+        over = null
+        attach(Shared, images)
+    }
+
+    fun dropShared() {
+        attached.remove(Shared)
+        shared = null
+    }
+
+    /** Puts what was shared under [agent]'s message and opens it; null starts a new agent. */
+    fun sendShared(agent: String?) {
+        if ((reading[Shared] ?: 0) > 0) return
+        val text = shared ?: return
+        val images = attached.remove(Shared).orEmpty()
+        shared = null
+        shell = null
+        catching = false
+        if (agent == null) {
+            attached[NewAgent] = images
+            starting = Starting(null, text)
+        } else {
+            starting = null
+            attached[agent] = attached[agent].orEmpty() + images
+            if (text.isNotBlank()) {
+                val before = typed(agent).text
+                val all = if (before.isBlank()) text else "$before\n$text"
+                type(agent, TextFieldValue(all, TextRange(all.length)))
+            }
+            open(agent)
+        }
     }
 
     /** Commands sent while disconnected go out on reconnecting. */

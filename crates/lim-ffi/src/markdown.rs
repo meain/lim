@@ -1,6 +1,7 @@
 //! Markdown as a flat list of blocks, which Kotlin only has to draw.
 
 use lim_core::html;
+use lim_proto::attachment_mime;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Tag, TagEnd};
 
 #[derive(Clone, PartialEq, Eq, Debug, uniffi::Enum)]
@@ -54,6 +55,10 @@ pub enum MdBody {
         rows: Vec<Vec<MdRich>>,
     },
     Rule,
+    /// An image sent with a message, by the name it is kept under.
+    Picture {
+        name: String,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, uniffi::Record)]
@@ -120,6 +125,10 @@ pub fn markdown_inline(markdown: String) -> MdRich {
                 marks: Vec::new(),
             },
             MdBody::Rule => continue,
+            MdBody::Picture { .. } => MdRich {
+                text: "screenshot".into(),
+                marks: Vec::new(),
+            },
         };
         if !out.text.is_empty() {
             out.text.push('\n');
@@ -150,6 +159,12 @@ fn opens(url: &str) -> bool {
         })
 }
 
+/// The name of the image a link is to, if it is one sent with a message.
+fn picture(url: &str) -> Option<&str> {
+    let name = url.strip_prefix("lim-attachment:")?;
+    attachment_mime(name).map(|_| name)
+}
+
 #[derive(Default)]
 struct Reader {
     out: Vec<MdBlock>,
@@ -166,10 +181,17 @@ struct Reader {
     code: Option<(String, String)>,
     align: Vec<MdAlign>,
     rows: Vec<Vec<MdRich>>,
+    /// Inside a table, where a picture has no room.
+    table: bool,
+    /// Inside the link to a picture, whose words are not shown.
+    pictured: bool,
 }
 
 impl Reader {
     fn text(&mut self, text: &str) {
+        if self.pictured {
+            return;
+        }
         match &mut self.code {
             Some((_, code)) => code.push_str(text),
             None => {
@@ -198,7 +220,8 @@ impl Reader {
     /// Ends the text that has been gathered. A tight list's items have no
     /// paragraphs, so this is also done where another block or item begins.
     fn flush(&mut self) {
-        if self.rich.text.is_empty() {
+        if self.rich.text.trim().is_empty() {
+            self.take_rich();
             return;
         }
         let rich = self.take_rich();
@@ -227,6 +250,15 @@ impl Reader {
             Tag::Emphasis => self.style(Some(MdStyle::Emphasis)),
             Tag::Strikethrough => self.style(Some(MdStyle::Strike)),
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+                if let Some(name) = picture(&dest_url)
+                    && !self.table
+                {
+                    let name = name.to_owned();
+                    self.flush();
+                    self.push(MdBody::Picture { name });
+                    self.pictured = true;
+                    return;
+                }
                 let url = dest_url.to_string();
                 self.style(opens(&url).then_some(MdStyle::Link { url }));
             }
@@ -263,6 +295,7 @@ impl Reader {
             }
             Tag::Table(align) => {
                 self.flush();
+                self.table = true;
                 self.align = align
                     .into_iter()
                     .map(|a| match a {
@@ -278,6 +311,10 @@ impl Reader {
     }
 
     fn end(&mut self, tag: TagEnd) {
+        if matches!(tag, TagEnd::Link | TagEnd::Image) && self.pictured {
+            self.pictured = false;
+            return;
+        }
         match tag {
             TagEnd::Strong
             | TagEnd::Emphasis
@@ -327,6 +364,7 @@ impl Reader {
                 }
             }
             TagEnd::Table => {
+                self.table = false;
                 let body = MdBody::Table {
                     align: std::mem::take(&mut self.align),
                     rows: std::mem::take(&mut self.rows),
@@ -455,6 +493,7 @@ mod tests {
                 )
             }
             MdBody::Rule => "rule".into(),
+            MdBody::Picture { name } => format!("picture {name}"),
         };
         let marker = b
             .marker
@@ -563,6 +602,23 @@ mod tests {
         assert_eq!(unit(2), ["01:2. two"]);
         assert_eq!(unit(3), ["01:☐ deep goes on lazy [Strong=goes]"]);
         assert_eq!(all[3].range.start, 19);
+    }
+
+    #[test]
+    fn images_of_messages_are_pictures() {
+        assert_eq!(
+            shown("look\n\n[screenshot](lim-attachment:a.png)\n[screenshot](lim-attachment:b.jpg)"),
+            ["00:look", "00:picture a.png", "00:picture b.jpg"]
+        );
+        assert_eq!(
+            shown("- see ![x](lim-attachment:a.png) here"),
+            ["01:• see ", "01:picture a.png", "01: here"]
+        );
+        // Not a name that is kept, and not in a table.
+        assert_eq!(
+            shown("[s](lim-attachment:../a.png)\n\n|[s](lim-attachment:a.png)|\n|-|"),
+            ["00:s", "00:table s"]
+        );
     }
 
     #[test]

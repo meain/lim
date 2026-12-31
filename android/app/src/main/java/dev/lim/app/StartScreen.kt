@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -105,15 +107,24 @@ fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
         val folder by produceState(typed, typed) { delay(500); value = typed }
         SlashList(store, Slash(harness?.id.orEmpty(), folder.ifEmpty { fallback.orEmpty() }), prompt) { prompt = it }
         OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Prompt") }, minLines = 4)
-        val ready = store.connected && harness?.unavailable == null && (cwd.isNotBlank() || fallback != null)
+        if (form == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AttachButton(store, NewAgent)
+                Thumbnails(store, NewAgent, Modifier.weight(1f))
+                if (store.attached[NewAgent].isNullOrEmpty() && (store.reading[NewAgent] ?: 0) == 0) Dim("Attach an image")
+            }
+        }
+        val ready = store.connected && harness?.unavailable == null && (cwd.isNotBlank() || fallback != null) &&
+            (store.reading[NewAgent] ?: 0) == 0
         val folderUsed = cwd.trim().ifEmpty { fallback.orEmpty() }
         if (form == null) {
             FlatButton(
                 onClick = {
                     // Left blank, the server names the agent.
                     val name = title.trim()
+                    val first = store.upload(NewAgent, prompt.text).ifBlank { null }
                     store.send(
-                        Commands.startAgent(parent, name, harness?.id.orEmpty(), folderUsed, prompt.text.ifBlank { null }, models, modes, efforts),
+                        Commands.startAgent(parent, name, harness?.id.orEmpty(), folderUsed, first, models, modes, efforts),
                         created = store::open,
                     )
                     close()

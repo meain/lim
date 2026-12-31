@@ -186,6 +186,7 @@ private fun Body(block: MdBody, modifier: Modifier, body: TextStyle) {
             else -> CodeView(block.lang, block.text, modifier)
         }
         is MdBody.Table -> TableView(block.align, block.rows, modifier, body)
+        is MdBody.Picture -> SentImage(block.name, modifier)
         is MdBody.Rule -> HorizontalDivider(modifier.padding(vertical = 4.dp), color = p.edge)
     }
 }

@@ -109,9 +109,7 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
     // Pinned above the composer.
     store.asks.filter { it.agent == node.id }.forEach { AskCard(store, it, header = false) }
     val slash = Slash(node.harness, node.cwd)
-    MessageBox(store, slash) {
-        store.send(Commands.prompt(node.id, it))
-    }
+    MessageBox(store, node.id, slash) { store.prompt(node.id, it) }
 }
 
 /** One item, or a run folded behind a line saying what it did. */
@@ -230,19 +228,24 @@ private fun Output(content: @Composable () -> Unit) {
     }
 }
 
-/** The message to an agent, which completes `/` commands. It has no box, only the line above. */
+/**
+ * The message to [agent], which completes `/` commands and takes images. It has
+ * no box, only the line above. What is typed is kept until it is sent.
+ */
 @Composable
-fun MessageBox(store: Store, slash: Slash, modifier: Modifier = Modifier, send: (String) -> Unit) {
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+fun MessageBox(store: Store, agent: String, slash: Slash, modifier: Modifier = Modifier, send: (String) -> Unit) {
+    val field = store.typed(agent)
     var focused by remember { mutableStateOf(false) }
     val p = LocalPalette.current
     val type = MaterialTheme.typography.bodyLarge
     Column(modifier) {
-        SlashList(store, slash, field) { field = it }
+        SlashList(store, slash, field) { store.type(agent, it) }
         HorizontalDivider(color = if (focused) p.accent else p.edge)
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Thumbnails(store, agent, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.Bottom) {
+            AttachButton(store, agent, Modifier.padding(bottom = 2.dp))
             BasicTextField(
-                field, { field = it },
+                field, { store.type(agent, it) },
                 Modifier.weight(1f).heightIn(min = 52.dp).onFocusChanged { focused = it.isFocused },
                 textStyle = type.copy(color = p.ink), cursorBrush = SolidColor(p.ink), maxLines = 6,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -253,11 +256,15 @@ fun MessageBox(store: Store, slash: Slash, modifier: Modifier = Modifier, send: 
                     }
                 },
             )
-            val ready = field.text.isNotBlank()
+            val ready = (field.text.isNotBlank() || !store.attached[agent].isNullOrEmpty()) &&
+                (store.reading[agent] ?: 0) == 0
             Box(
                 Modifier.padding(start = 8.dp, bottom = 6.dp).size(40.dp).clip(Flat)
                     .background(if (ready) p.accent else p.raised)
-                    .clickable(enabled = ready) { send(field.text.trim()); field = TextFieldValue() },
+                    .clickable(enabled = ready) {
+                        send(field.text.trim())
+                        store.type(agent, TextFieldValue())
+                    },
                 contentAlignment = Alignment.Center,
             ) { Glyph(R.drawable.ic_arrow_up, if (ready) p.on else p.ink3, 20.dp, label = "Send") }
         }

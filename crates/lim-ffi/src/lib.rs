@@ -13,10 +13,14 @@ mod markdown;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use lim_client::{Client, Endpoint};
 use lim_core::draft::{Caret, Draft};
 use lim_core::{html, letter, slash, units};
-use lim_proto::{Command, CommandId, Error, ItemId, JobId, NodeId};
+use lim_proto::{
+    Command, CommandId, Error, ItemId, JobId, NodeId, attachment_link, split_attachments,
+};
 use serde::Serialize;
 
 uniffi::setup_scaffolding!();
@@ -93,6 +97,12 @@ pub enum Update {
     Scrollback {
         node: String,
     },
+    /// An image asked for with [`LimClient::attachment`]; `None` if the
+    /// server has none by that name.
+    Attachment {
+        name: String,
+        data: Option<Vec<u8>>,
+    },
     Done {
         command: String,
         created: Option<String>,
@@ -121,8 +131,10 @@ impl From<lim_client::Update> for Update {
             U::Schedules => Self::Schedules,
             U::StartOptions => Self::StartOptions,
             U::SlashCommands => Self::SlashCommands,
-            // Never asked for from here.
-            U::Attachment { .. } => Self::Tree,
+            U::Attachment { name, data } => Self::Attachment {
+                name,
+                data: data.and_then(|data| STANDARD.decode(data).ok()),
+            },
             U::Content { node } => Self::Content { node: s(&node) },
             U::Screen { node } => Self::Screen { node: s(&node) },
             U::Scrollback { node } => Self::Scrollback { node: s(&node) },
@@ -225,6 +237,24 @@ pub fn markdown_html(markdown: String) -> String {
 #[uniffi::export]
 pub fn draft_link(info: String) -> Option<String> {
     letter::link(&info).map(str::to_owned)
+}
+
+/// A message with a link for each of these images, which were sent under these
+/// names with `attach`.
+#[uniffi::export]
+pub fn message_with_images(text: String, names: Vec<String>) -> String {
+    let links: Vec<String> = names.iter().map(|n| attachment_link(n)).collect();
+    match (text.trim(), links.is_empty()) {
+        (_, true) => text,
+        ("", false) => links.join("\n"),
+        (said, false) => format!("{said}\n\n{}", links.join("\n")),
+    }
+}
+
+/// A message without the image links it ends with.
+#[uniffi::export]
+pub fn message_text(text: String) -> String {
+    split_attachments(&text).0.to_owned()
 }
 
 /// The units of a note being written in, and which of them is.
@@ -451,6 +481,12 @@ impl LimClient {
         self.lock().page(&NodeId::new(node));
     }
 
+    /// Asks for an image sent with a message, which arrives as
+    /// [`Update::Attachment`]. `false` while disconnected.
+    pub fn attachment(&self, name: String) -> bool {
+        self.lock().attachment(&name)
+    }
+
     /// `[{"depth": 0, "node": Node, "tint": "teal"}]`, in the order the tree
     /// shows them, archived ones included: `node.archived` says which, and
     /// covers what is under it. `tint` is the project's colour: a mark colour
@@ -651,6 +687,19 @@ mod tests {
         assert_eq!((draft.value(), draft.caret()), ("b".into(), 0));
         assert_eq!(draft.view().at, Some(1));
         assert_eq!(draft.save().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn a_message_links_its_images() {
+        let names = vec!["a.png".to_owned(), "b.jpg".to_owned()];
+        let text = message_with_images(" look ".into(), names.clone());
+        assert_eq!(
+            text,
+            "look\n\n[screenshot](lim-attachment:a.png)\n[screenshot](lim-attachment:b.jpg)"
+        );
+        assert_eq!(message_text(text), "look");
+        assert_eq!(message_text(message_with_images(String::new(), names)), "");
+        assert_eq!(message_with_images("hi".into(), Vec::new()), "hi");
     }
 
     #[test]
