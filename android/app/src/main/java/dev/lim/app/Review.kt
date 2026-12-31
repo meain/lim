@@ -204,7 +204,12 @@ fun ColumnScope.Review(store: Store, node: Node, detail: Detail) {
     val groups = remember(json, tab) {
         if (tab == TURNS) turnGroups(turns) else changeGroups(changes, steps, turns)
     }
-    val model = reviewRows(groups, comments, viewed.takeIf { tab != TURNS }, ui.folded, ui.unfolded, ui.texts)
+    // Built again only when something in it changes: a diff can be long.
+    val folded = ui.folded.toMap()
+    val texts = ui.texts.toMap()
+    val model = remember(groups, comments, viewed, folded, ui.unfolded, texts) {
+        reviewRows(groups, comments, viewed.takeIf { tab != TURNS }, folded, ui.unfolded, texts)
+    }
     LaunchedEffect(model.wanted, detail.revision, store.connected) {
         for (path in model.wanted) {
             val lines = store.fileLines(node.id, path)
