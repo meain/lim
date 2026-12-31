@@ -4850,6 +4850,7 @@ dependencies = [
 name = "lim-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "futures",
  "gpui-kit",
@@ -4907,6 +4908,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "croner",
  "diffy",

@@ -11,6 +11,7 @@ name = "lim"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 lim-proto.workspace = true
 lim-core.workspace = true
 lim-client = { path = "../lim-client" }

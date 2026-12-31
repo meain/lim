@@ -72,7 +72,7 @@ impl App {
                     o.set_query(value);
                 }
                 let before = self.position();
-                let effects = self.view.submit(replica!(self), &self.keymap);
+                let effects = self.submit_overlay();
                 if self.view.overlay.is_none() {
                     window.focus(&self.focus, cx);
                 }
@@ -87,6 +87,15 @@ impl App {
     pub(super) fn overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let commands = self.slash_below(window, cx);
         let p = self.palette;
+        if self.view.overlay.is_none() {
+            self.attached.remove(&None);
+        }
+        let takes_images = self
+            .view
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(&o.kind, Kind::Prompt(f) if f.schedule.is_none()));
+        let thumbnails = takes_images.then(|| self.thumbnails(&None, cx)).flatten();
         let o = self.view.overlay.as_ref()?;
         let info = o.kind == Kind::Info;
         let field = match o.kind {
@@ -136,7 +145,7 @@ impl App {
                                 return;
                             }
                         }
-                        let effects = this.view.submit(replica!(this), &this.keymap);
+                        let effects = this.submit_overlay();
                         if this.view.overlay.is_none() {
                             window.focus(&this.focus, cx);
                         }
@@ -188,7 +197,14 @@ impl App {
                     .line_height(px(18.))
                     .child(o.title.clone()),
             )
-            .children(field)
+            .children(field.map(|field| {
+                if takes_images {
+                    let around = self.takes_images(div(), None, cx);
+                    around.child(field).children(thumbnails).into_any_element()
+                } else {
+                    field
+                }
+            }))
             .children(commands)
             .children(chips)
             .when(!rows.is_empty(), |d| {

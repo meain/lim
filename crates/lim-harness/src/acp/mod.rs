@@ -23,7 +23,7 @@ use lim_proto::{Answer, AskId, Capabilities, HarnessRef, JobId};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-use crate::{Error, Harness, Session, SessionSpec, Sink};
+use crate::{Error, Harness, Image, Session, SessionSpec, Sink};
 
 use driver::{Command, Shared};
 
@@ -124,6 +124,10 @@ impl AcpSession {
 
 impl Session for AcpSession {
     fn prompt(&mut self, text: &str) -> Result<(), Error> {
+        self.prompt_with(text, &[])
+    }
+
+    fn prompt_with(&mut self, text: &str, images: &[Image]) -> Result<(), Error> {
         let mut state = self.shared.lock();
         if state.exited {
             return Err(Error::Exited);
@@ -131,7 +135,7 @@ impl Session for AcpSession {
         if state.busy {
             return Err(Error::Busy);
         }
-        self.send(Command::Prompt(text.to_owned()))?;
+        self.send(Command::Prompt(text.to_owned(), images.to_vec()))?;
         state.busy = true;
         Ok(())
     }

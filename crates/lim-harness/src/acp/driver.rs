@@ -22,12 +22,12 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{AcpConfig, Direction, Mapper, process};
-use crate::{Error, HarnessEvent, SessionSpec, Sink, StopReason};
+use crate::{Error, HarnessEvent, Image, SessionSpec, Sink, StopReason};
 
 const STARTUP: Duration = Duration::from_secs(90);
 
 pub(super) enum Command {
-    Prompt(String),
+    Prompt(String, Vec<Image>),
     Cancel,
     SetModel(String),
     SetMode(String),
@@ -1059,7 +1059,7 @@ async fn serve(
                     command = commands.recv() => match command {
                         None | Some(Command::Shutdown) => return Ok(()),
                         Some(Command::Cancel) => {
-                            queued.retain(|c| !matches!(c, Command::Prompt(_)));
+                            queued.retain(|c| !matches!(c, Command::Prompt(..)));
                             let mut state = shared.lock();
                             if state.busy {
                                 shared.end_turn(&mut state, StopReason::Cancelled);
@@ -1094,7 +1094,9 @@ async fn serve(
                         let _ = tokio::task::spawn_blocking(move || shared.stop_shells()).await;
                         return Ok(());
                     }
-                    Command::Prompt(text) => prompt(config, &cx, &shared, &id, text)?,
+                    Command::Prompt(text, images) => {
+                        prompt(config, &cx, &shared, &id, text, images)?
+                    }
                     Command::Cancel => {
                         let mut state = shared.lock();
                         if state.busy {
@@ -1154,6 +1156,7 @@ async fn open(
         let mut state = shared.lock();
         state.capabilities = config.capabilities();
         state.capabilities.resume = can_resume || agent.load_session;
+        state.capabilities.images = agent.prompt_capabilities.image;
         if config.title_from_list && agent.session_capabilities.list.is_some() {
             state.list_titles = Some(spec.cwd.clone());
         }
@@ -1430,6 +1433,7 @@ fn prompt(
     shared: &Arc<Shared>,
     id: &acp::SessionId,
     text: String,
+    images: Vec<Image>,
 ) -> Result<(), agent_client_protocol::Error> {
     let shared = shared.clone();
     let label = config.label.clone();
@@ -1437,57 +1441,68 @@ fn prompt(
     let fatal = config.login_is_fatal;
     let (connection, session) = (cx.clone(), id.clone());
     let slash = text.starts_with('/');
-    shared.lock().heard = false;
-    cx.send_request(acp::PromptRequest::new(
-        id.clone(),
-        vec![acp::ContentBlock::Text(acp::TextContent::new(text))],
-    ))
-    // Runs after every update sent before the response.
-    .on_receiving_result(async move |result| {
+    let takes_images = {
         let mut state = shared.lock();
-        let reason = match result {
-            Ok(response) => match response.stop_reason {
-                acp::StopReason::Cancelled => StopReason::Cancelled,
-                acp::StopReason::MaxTokens | acp::StopReason::MaxTurnRequests => {
-                    StopReason::MaxTokens
+        state.heard = false;
+        state.capabilities.images
+    };
+    let mut content = vec![acp::ContentBlock::Text(acp::TextContent::new(text))];
+    if takes_images {
+        content.extend(
+            images
+                .into_iter()
+                .map(|i| acp::ContentBlock::Image(acp::ImageContent::new(i.data, i.mime))),
+        );
+    }
+    cx.send_request(acp::PromptRequest::new(id.clone(), content))
+        // Runs after every update sent before the response.
+        .on_receiving_result(async move |result| {
+            let mut state = shared.lock();
+            let reason = match result {
+                Ok(response) => match response.stop_reason {
+                    acp::StopReason::Cancelled => StopReason::Cancelled,
+                    acp::StopReason::MaxTokens | acp::StopReason::MaxTurnRequests => {
+                        StopReason::MaxTokens
+                    }
+                    acp::StopReason::Refusal => StopReason::Refused,
+                    _ => StopReason::Done,
+                },
+                Err(_) if state.cancelling => StopReason::Cancelled,
+                // Ends the connection, and with it the session.
+                Err(error) if error.code == auth_required() && fatal => {
+                    return Err(error.data(hint));
                 }
-                acp::StopReason::Refusal => StopReason::Refused,
-                _ => StopReason::Done,
-            },
-            Err(_) if state.cancelling => StopReason::Cancelled,
-            // Ends the connection, and with it the session.
-            Err(error) if error.code == auth_required() && fatal => return Err(error.data(hint)),
-            Err(error) if error.code == auth_required() => {
-                let events = state.mapper.say(hint);
-                shared.emit(events);
-                StopReason::Done
-            }
-            Err(error) => {
-                let detail = error.data.map(|d| format!(" ({d})")).unwrap_or_default();
+                Err(error) if error.code == auth_required() => {
+                    let events = state.mapper.say(hint);
+                    shared.emit(events);
+                    StopReason::Done
+                }
+                Err(error) => {
+                    let detail = error.data.map(|d| format!(" ({d})")).unwrap_or_default();
+                    let events = state.mapper.say(format!(
+                        "{label} could not finish the turn: {}{detail}",
+                        error.message
+                    ));
+                    shared.emit(events);
+                    StopReason::Done
+                }
+            };
+            // OpenCode 2.2.5 runs a command after it has ended the turn, and never
+            // sends what comes of it.
+            if slash && !state.heard && reason == StopReason::Done {
                 let events = state.mapper.say(format!(
-                    "{label} could not finish the turn: {}{detail}",
-                    error.message
+                    "{label} ended the turn without saying anything. It may still be \
+                 running the command, but does not report its answer to Lim."
                 ));
                 shared.emit(events);
-                StopReason::Done
             }
-        };
-        // OpenCode 2.2.5 runs a command after it has ended the turn, and never
-        // sends what comes of it.
-        if slash && !state.heard && reason == StopReason::Done {
-            let events = state.mapper.say(format!(
-                "{label} ended the turn without saying anything. It may still be \
-                 running the command, but does not report its answer to Lim."
-            ));
-            shared.emit(events);
-        }
-        shared.answered(&mut state, reason);
-        if let Some(cwd) = state.list_titles.clone() {
-            drop(state);
-            read_title(&connection, &shared, session, cwd)?;
-        }
-        Ok(())
-    })
+            shared.answered(&mut state, reason);
+            if let Some(cwd) = state.list_titles.clone() {
+                drop(state);
+                read_title(&connection, &shared, session, cwd)?;
+            }
+            Ok(())
+        })
 }
 
 /// Looks the session up in `session/list` and reports its title.
@@ -1816,7 +1831,9 @@ mod tests {
 
         // Sent before the session is up, so it waits.
         shared.lock().busy = true;
-        commands.send(Command::Prompt("go".into())).unwrap();
+        commands
+            .send(Command::Prompt("go".into(), Vec::new()))
+            .unwrap();
         let initialize = peer.read("initialize").await;
         assert!(initialize["params"]["clientCapabilities"]["elicitation"]["form"].is_object());
         peer.reply(

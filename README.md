@@ -89,6 +89,7 @@ make stop
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
 | `i`, `Esc` | type to the agent, back |
+| paste or drop an image | attach it to the message, or to a new agent's first; `×` on its thumbnail takes it off |
 | `/` at the start of a message | the agent's commands: `↑` `↓` move, `Tab` or `Enter` fills one in, `Esc` closes the list |
 | `Y` | copy the draft in this column |
 | `c` | comment on a paragraph, list item or line |

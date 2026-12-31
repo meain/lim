@@ -1,6 +1,7 @@
 //! The window: tree, column strip and status line, and how keys, inputs and the
 //! server's updates reach the state.
 
+mod attach;
 mod chat;
 mod column;
 mod jobs;
@@ -132,6 +133,8 @@ pub struct App {
     /// Sideways scroll of code blocks, made as they are first shown.
     code_scroll: RefCell<HashMap<String, ScrollHandle>>,
     syntax: syntax::Cache,
+    /// Images waiting to go with the message of a field.
+    attached: HashMap<attach::Field, Vec<attach::Pending>>,
     scroll_lock: AxisLock,
     notches: Notches,
     /// The diff of each review column.
@@ -310,6 +313,7 @@ impl App {
             scrolls: HashMap::new(),
             code_scroll: RefCell::default(),
             syntax: syntax::Cache::default(),
+            attached: HashMap::new(),
             scroll_lock: AxisLock::default(),
             notches: Notches::default(),
             diffs: HashMap::new(),
@@ -868,6 +872,35 @@ impl App {
         }
     }
 
+    /// Enter in the overlay. A new agent's first message takes its images
+    /// with it.
+    pub(super) fn submit_overlay(&mut self) -> Vec<Effect> {
+        let typed = match &self.view.overlay {
+            Some(o) if self.connected && self.attached.contains_key(&None) => {
+                matches!(&o.kind, Kind::Prompt(f) if f.schedule.is_none()).then(|| o.query.clone())
+            }
+            _ => None,
+        };
+        let Some(typed) = typed else {
+            return self.view.submit(replica!(self), &self.keymap);
+        };
+        let linked = self.with_links(&None, &typed);
+        if let Some(o) = &mut self.view.overlay {
+            o.set_query(&linked);
+        }
+        let mut effects = self.view.submit(replica!(self), &self.keymap);
+        // Turned down: what was typed stays as it was.
+        if let Some(o) = &mut self.view.overlay
+            && matches!(o.kind, Kind::Prompt(_))
+        {
+            o.set_query(&typed);
+            return effects;
+        }
+        let mut uploads = self.uploads(&None);
+        uploads.append(&mut effects);
+        uploads
+    }
+
     pub(crate) fn run(
         &mut self,
         effects: Vec<Effect>,
@@ -1084,13 +1117,35 @@ impl App {
             }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 let text = input.read(cx).value();
-                let effects = ViewState::submit_message(node.clone(), &text, replica!(this));
+                let field = Some(node.clone());
+                // An answer to a question goes without; they wait for the
+                // next message.
+                let asked = replica!(this).ask_of(&node).is_some_and(|a| {
+                    matches!(
+                        a.kind,
+                        lim_proto::AskKind::Question {
+                            free_text: true,
+                            ..
+                        }
+                    )
+                });
+                let text = if asked {
+                    text.to_string()
+                } else {
+                    this.with_links(&field, &text)
+                };
+                let mut effects = ViewState::submit_message(node.clone(), &text, replica!(this));
                 if effects.is_empty() || !this.connected {
                     this.run(effects, window, cx);
                     return;
                 }
                 input.update(cx, |i, cx| i.set_value("", window, cx));
                 window.focus(&this.focus, cx);
+                if !asked {
+                    let mut uploads = this.uploads(&field);
+                    uploads.append(&mut effects);
+                    effects = uploads;
+                }
                 this.run(effects, window, cx);
             }
         });
@@ -1160,7 +1215,7 @@ impl App {
                 self.view.overlay_to_top(replica!(self));
                 Vec::new()
             } else if name == "enter" && !typing {
-                self.view.submit(replica!(self), &self.keymap)
+                self.submit_overlay()
             } else {
                 return false;
             };

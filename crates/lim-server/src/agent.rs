@@ -11,7 +11,9 @@ use lim_harness::{HarnessEvent, McpServer, Session, SessionSpec, Sink, StopReaso
 use lim_proto::*;
 
 use crate::store::set_agent;
-use crate::{ActorHandle, Inner, Side, State, commands, git, mcp, new_id, now, options, schedule};
+use crate::{
+    ActorHandle, Inner, Side, State, attachment, commands, git, mcp, new_id, now, options, schedule,
+};
 
 pub(crate) enum Msg {
     /// Bring the session up, resuming the earlier one if there was one.
@@ -326,7 +328,8 @@ impl Actor_ {
             start_tree,
         });
         let session = self.session.as_mut().expect("ensured above");
-        if let Err(e) = session.prompt(&prompt.text) {
+        let (text, images) = attachment::resolve(&self.inner.config.data_dir, &prompt.text);
+        if let Err(e) = session.prompt_with(&text, &images) {
             self.session = None;
             self.revoke();
             self.end(Some(e.to_string()));

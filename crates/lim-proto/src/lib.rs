@@ -6,6 +6,7 @@
 
 mod agent;
 mod ask;
+mod attachment;
 mod command;
 mod event;
 mod frame;
@@ -22,6 +23,7 @@ mod widget;
 
 pub use agent::*;
 pub use ask::*;
+pub use attachment::*;
 pub use command::*;
 pub use event::*;
 pub use frame::*;

@@ -4,6 +4,7 @@
 //! to a [`lim_core::Replica`] and broadcasts them.
 
 mod agent;
+mod attachment;
 mod commands;
 pub mod config;
 pub mod demo;

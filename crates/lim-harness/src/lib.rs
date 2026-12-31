@@ -40,6 +40,14 @@ pub struct SessionSpec {
     pub mcp: Vec<McpServer>,
 }
 
+/// An image sent with a prompt.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub mime: String,
+    /// Base64.
+    pub data: String,
+}
+
 /// An MCP server to run beside the agent over stdio.
 #[derive(Clone, Debug)]
 pub struct McpServer {
@@ -52,6 +60,12 @@ pub struct McpServer {
 pub trait Session: Send {
     /// Starts a turn, which ends with [`HarnessEvent::TurnEnded`].
     fn prompt(&mut self, text: &str) -> Result<(), Error>;
+
+    /// [`Session::prompt`] with images. One that cannot take them goes by the
+    /// text, which says where each is.
+    fn prompt_with(&mut self, text: &str, _images: &[Image]) -> Result<(), Error> {
+        self.prompt(text)
+    }
 
     /// Replies to a [`HarnessEvent::Ask`]. Only the first reply counts.
     fn respond(&mut self, ask: &AskId, answer: Answer) -> Result<(), Error>;

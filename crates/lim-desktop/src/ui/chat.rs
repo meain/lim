@@ -709,11 +709,9 @@ impl App {
         let input = self.input(id, window, cx);
         let body = self.messages(col, "No messages yet.", cx);
         let focused = input.focus_handle(cx).is_focused(window);
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
+        let thumbnails = self.thumbnails(&Some(id.clone()), cx);
+        let around = div().flex_1().min_h_0().flex().flex_col();
+        self.takes_images(around, Some(id.clone()), cx)
             .child(body)
             .children(self.agent_line(id, column, cx))
             .children(self.pinned(id, column, cx))
@@ -725,6 +723,7 @@ impl App {
                     .py(px(8.))
                     .border_t_1()
                     .border_color(if focused { p.accent } else { p.edge })
+                    .children(thumbnails)
                     .child(
                         Textarea::new(&input)
                             .appearance(false)

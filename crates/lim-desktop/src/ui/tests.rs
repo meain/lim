@@ -371,7 +371,16 @@ fn a_new_agent_can_begin_with_a_slash_command(cx: &mut TestAppContext) {
                 .iter()
                 .any(|i| i.body.text().trim() == "/review")
         });
-        assert!(sent);
+        assert!(
+            sent,
+            "{:?}",
+            replica
+                .items(&"a1".into())
+                .iter()
+                .rev()
+                .take(2)
+                .collect::<Vec<_>>()
+        );
     });
 }
 
@@ -1356,4 +1365,77 @@ fn slash_searches_the_tree_and_escape_leaves_the_cursor_there(cx: &mut TestAppCo
     view.read_with(cx, |app, _| assert!(app.view.find.is_some()));
     cx.simulate_keystrokes("escape j");
     assert_ne!(found(cx), Some("research".into()));
+}
+
+#[gpui_kit::test]
+fn a_pasted_image_shows_under_the_field_and_goes_with_the_message(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("a1".into());
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    frame(cx);
+    keys(cx, "i");
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, b"png".to_vec());
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+    keys(cx, "cmd-v");
+    frame(cx);
+    assert!(cx.debug_bounds("detach-0").is_some());
+    // Its button takes it off again.
+    click(cx, "detach-0");
+    frame(cx);
+    assert!(cx.debug_bounds("detach-0").is_none());
+
+    keys(cx, "cmd-v");
+    keys(cx, "enter");
+    frame(cx);
+    assert!(cx.debug_bounds("detach-0").is_none(), "they went with it");
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        let sent = replica
+            .items(&"a1".into())
+            .iter()
+            .any(|i| i.body.text().starts_with("[screenshot](lim-attachment:"));
+        assert!(
+            sent,
+            "{:?}",
+            replica
+                .items(&"a1".into())
+                .iter()
+                .rev()
+                .take(2)
+                .collect::<Vec<_>>()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_new_agents_first_message_takes_images(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    keys(cx, "space c a");
+    // The folder, then the message.
+    keys(cx, "enter");
+    let prompt = |app: &App| {
+        let kind = app.view.overlay.as_ref().map(|o| &o.kind);
+        matches!(kind, Some(crate::overlay::Kind::Prompt(_)))
+    };
+    assert!(
+        view.read_with(cx, |app, _| prompt(app)),
+        "asks for a message"
+    );
+    frame(cx);
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, b"png".to_vec());
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+    keys(cx, "cmd-v");
+    frame(cx);
+    assert!(cx.debug_bounds("detach-0").is_some());
+    keys(cx, "enter");
+    frame(cx);
+    view.read_with(cx, |app, _| {
+        assert!(app.view.overlay.is_none(), "{:?}", app.attached.len());
+        assert!(app.attached.is_empty());
+    });
 }

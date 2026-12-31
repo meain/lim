@@ -10,6 +10,12 @@ use crate::{
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Keeps an image for a message to link to. See [`crate::attachment_link`].
+    Attach {
+        name: String,
+        /// Base64.
+        data: String,
+    },
     AddNode {
         parent: Option<NodeId>,
         index: Option<usize>,

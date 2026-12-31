@@ -8,8 +8,8 @@ use rusqlite::params;
 
 use crate::store::{json, set_agent};
 use crate::{
-    Inner, Side, State, agent, config, error, internal, new_id, now, options, review, schedule,
-    subtree, terminal,
+    Inner, Side, State, agent, attachment, config, error, internal, new_id, now, options, review,
+    schedule, subtree, terminal,
 };
 
 /// What a command leads to: events to store, and work to start once they are.
@@ -147,7 +147,11 @@ const TITLE_CHARS: usize = 48;
 
 /// A short name from a prompt: its first line, cut between words.
 fn title_from(prompt: &str) -> String {
-    let line = headline(prompt);
+    let said: Vec<&str> = prompt
+        .lines()
+        .filter(|l| attachment_in(l).is_none())
+        .collect();
+    let line = headline(&said.join("\n"));
     let line = line.trim_end_matches(['.', ':', ',', ';']);
     let Some((end, _)) = line.char_indices().nth(TITLE_CHARS) else {
         return line.to_owned();
@@ -286,6 +290,9 @@ fn run(
     by: &Actor,
 ) -> Result<(), Error> {
     match command {
+        Command::Attach { name, data } => {
+            attachment::keep(&inner.config.data_dir, &name, &data)?;
+        }
         Command::AddNode {
             parent,
             index,
