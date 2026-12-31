@@ -1,9 +1,10 @@
 //! Who a comment goes to, and what is being typed about one.
 
 use lim_core::Replica;
-use lim_proto::{AgentStatus, Anchor, Command, Comment, CommentId, NodeId, ThreadState};
+use lim_proto::{AgentStatus, Anchor, Command, Comment, CommentId, NodeId, NodeKind, ThreadState};
 
-use super::{Effect, ViewState, Writing, create, send};
+use super::{Col, Effect, ViewState, Writing, create, send};
+use crate::keys::Ctx;
 use crate::margin::Margin;
 use crate::overlay::AgentFlow;
 
@@ -186,11 +187,27 @@ impl Hand {
     }
 }
 
+/// The threads on a page, in the order they are listed: the open ones, then
+/// the resolved ones if they are `shown`.
+pub fn page_threads<'a>(replica: &'a Replica, node: &NodeId, shown: bool) -> Vec<&'a Comment> {
+    let all = replica.content(node).map_or(&[][..], |c| c.comments());
+    let page = |c: &&Comment| matches!(c.anchor, Anchor::Page { .. });
+    let open = all.iter().filter(page).filter(|c| !c.resolved);
+    let resolved = all.iter().filter(page).filter(|c| shown && c.resolved);
+    open.chain(resolved).collect()
+}
+
+/// Whether a page takes comments: a published one, not one read from a file.
+pub fn takes_comments(replica: &Replica, node: &NodeId) -> bool {
+    let kind = replica.node(node).map(|n| &n.kind);
+    matches!(kind, Some(NodeKind::Artifact { .. }))
+}
+
 /// The comments of a note that are still to be sent.
 pub fn drafts<'a>(replica: &'a Replica, node: &NodeId) -> Vec<&'a Comment> {
     let all = replica.content(node).map_or(&[][..], |c| c.comments());
     all.iter()
-        .filter(|c| matches!(c.anchor, Anchor::Text { .. }))
+        .filter(|c| matches!(c.anchor, Anchor::Text { .. } | Anchor::Page { .. }))
         .filter(|c| c.state() == ThreadState::Draft)
         .collect()
 }
@@ -417,6 +434,36 @@ impl ViewState {
         vec![Effect::FocusComment]
     }
 
+    /// Opens the box for a comment on what is selected in a page.
+    pub(super) fn start_page_comment(&mut self, replica: &Replica, col: &Col) -> Vec<Effect> {
+        if !takes_comments(replica, &col.node) {
+            return Self::toast("Comments go on published pages, not on files");
+        }
+        if self.state(col).source {
+            return Self::toast("Show the page to comment on it");
+        }
+        let selected = self.page_selection.as_ref();
+        let Some(selected) = selected.filter(|s| s.node == col.node) else {
+            return Self::toast("Select some words on the page first");
+        };
+        let Some(note) = replica.note(&col.node) else {
+            return Self::toast("Still loading");
+        };
+        let anchor = Anchor::Page {
+            revision: note.revision,
+            quote: selected.quote.clone(),
+            prefix: selected.prefix.clone(),
+            suffix: selected.suffix.clone(),
+        };
+        let to = Picker::new(replica.default_recipient(&col.node));
+        self.writing = Some(Writing::Block {
+            node: col.node.clone(),
+            anchor,
+            to,
+        });
+        vec![Effect::FocusComment]
+    }
+
     /// Marks a node an agent has started a thread on, unless it is being
     /// looked at.
     pub fn commented(&mut self, node: NodeId) {
@@ -430,6 +477,22 @@ impl ViewState {
         let Some(col) = self.active().cloned() else {
             return;
         };
+        if self.ctx(replica) == Ctx::Page {
+            let resolved = self.state(&col).resolved;
+            let all = page_threads(replica, &col.node, resolved);
+            let at = all.iter().position(|c| Some(&c.id) == self.thread.as_ref());
+            let next = match at {
+                Some(i) if down => i + 1,
+                Some(i) => i.saturating_sub(1),
+                // The first one is the picked one until another is.
+                None if down => 1.min(all.len().saturating_sub(1)),
+                None => 0,
+            };
+            if let Some(found) = all.get(next) {
+                self.thread = Some(found.id.clone());
+            }
+            return;
+        }
         let Some(margin) = Margin::new(replica, &col.node) else {
             return;
         };

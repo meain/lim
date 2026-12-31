@@ -259,7 +259,7 @@ impl App {
                 self.pages.borrow_mut().hide(&col);
                 self.note(&col, on, cx)
             }
-            ColumnKind::Page => self.page(&col, window, cx),
+            ColumnKind::Page => self.page(&col, on, window, cx),
             ColumnKind::Terminal => self.terminal(&col, i, cx),
             ColumnKind::Job => self.job_column(&col, i, cx),
         };

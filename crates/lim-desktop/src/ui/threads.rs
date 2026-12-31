@@ -22,6 +22,8 @@ pub(super) struct Card<'a> {
     pub picked: bool,
     /// Its text is not beside it, so it is quoted.
     pub quoted: bool,
+    /// What it quotes is no longer there.
+    pub gone: bool,
 }
 
 impl App {
@@ -174,7 +176,9 @@ impl App {
                     div()
                         .mb(px(4.))
                         .text_color(p.ink3)
-                        .when(state != ThreadState::Resolved, |d| d.line_through())
+                        .when(card.gone && state != ThreadState::Resolved, |d| {
+                            d.line_through()
+                        })
                         .line_clamp(2)
                         .child(c.anchor.quote().to_string()),
                 )

@@ -169,6 +169,7 @@ impl App {
                         n: cards,
                         picked: picked.as_ref() == Some(&c.id),
                         quoted: false,
+                        gone: false,
                     };
                     cards += 1;
                     self.card(&card, c, cx).into_any_element()
@@ -230,6 +231,7 @@ impl App {
                 n: cards,
                 picked: picked.as_ref() == Some(&comment.id),
                 quoted: true,
+                gone: true,
             };
             cards += 1;
             let body = div().child(self.card(&card, comment, cx));
@@ -301,7 +303,7 @@ impl App {
     }
 
     /// Shows or hides the resolved threads.
-    fn resolved_line(
+    pub(super) fn resolved_line(
         &self,
         col: &Col,
         count: usize,

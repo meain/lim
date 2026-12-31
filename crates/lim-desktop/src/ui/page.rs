@@ -9,6 +9,10 @@
 //! itself: shortcuts and Enter would still arrive, typing would only beep. So
 //! it is released on a click outside the pages, when a field or terminal is
 //! focused, and before a view is hidden or dropped.
+//!
+//! Comments on a page are drawn beside it (see `rail.rs`). The page reports
+//! what is selected, and is told which words to highlight; it is given no
+//! comment, and has no way to make one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,9 +21,10 @@ use std::rc::Rc;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use serde::Deserialize;
 
 use super::{App, replica};
-use crate::view_state::{Col, ColumnKind, column_kind};
+use crate::view_state::{Col, ColumnKind, PageSelection, column_kind};
 
 /// What a page tells the window.
 #[cfg_attr(not(all(target_os = "macos", not(test))), allow(dead_code))]
@@ -28,6 +33,70 @@ pub(super) enum PageEvent {
     Escape(Col),
     /// The page was clicked, so its column is the one in use.
     Pressed(Col),
+    /// It was loaded, and has nothing highlighted or selected.
+    Ready(Col),
+    /// What is selected in it, if anything.
+    Selected(Col, Option<Selected>),
+}
+
+/// Words selected in a page, as the page tells it.
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Selected {
+    pub quote: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+/// The longest message taken from a page.
+const MAX_MESSAGE: usize = 8 * 1024;
+/// The longest quote kept, in characters: all of it is shown before sending.
+const MAX_QUOTE: usize = 500;
+/// How much of the text around a quote is kept.
+const AROUND: usize = 32;
+
+/// What a page says is selected, from the JSON after `select`. A page can send
+/// anything, so the text is cut to size and what cannot be seen is left out.
+/// `None` is a message to ignore.
+#[cfg_attr(not(all(target_os = "macos", not(test))), allow(dead_code))]
+fn selection(json: &str) -> Option<Option<Selected>> {
+    if json.len() > MAX_MESSAGE {
+        return None;
+    }
+    if json.is_empty() {
+        return Some(None);
+    }
+    let said: Selected = serde_json::from_str(json).ok()?;
+    let clean = |text: &str| {
+        let seen = text.chars().filter(|c| {
+            c.is_whitespace()
+                || !(c.is_control()
+                    || matches!(c,
+                        '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'))
+        });
+        let seen: String = seen.collect();
+        seen.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut quote = clean(&said.quote);
+    let cut = quote.char_indices().nth(MAX_QUOTE).map(|(at, _)| at);
+    if let Some(at) = cut {
+        quote.truncate(at);
+    }
+    if quote.is_empty() {
+        return Some(None);
+    }
+    let prefix = clean(&said.prefix);
+    let skip = prefix.chars().count().saturating_sub(AROUND);
+    Some(Some(Selected {
+        quote,
+        prefix: prefix.chars().skip(skip).collect(),
+        // What followed a quote that was cut short is not what follows now.
+        suffix: match cut {
+            Some(_) => String::new(),
+            None => clean(&said.suffix).chars().take(AROUND).collect(),
+        },
+    }))
 }
 
 /// The web views, one a column.
@@ -59,6 +128,20 @@ impl Pages {
     pub(super) fn reload(&self, col: &Col) {
         if let Some(page) = self.views.get(col) {
             page.reload();
+        }
+    }
+
+    /// Highlights these words in a page, given as the JSON the script takes.
+    pub(super) fn mark(&mut self, col: &Col, marks: &str) {
+        if let Some(page) = self.views.get_mut(col) {
+            page.mark(marks);
+        }
+    }
+
+    /// The page was loaded again, so it has nothing highlighted.
+    fn forget_marks(&mut self, col: &Col) {
+        if let Some(page) = self.views.get_mut(col) {
+            page.forget_marks();
         }
     }
 
@@ -110,6 +193,7 @@ impl App {
     pub(super) fn page(
         &mut self,
         col: &Col,
+        on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -128,22 +212,26 @@ impl App {
                 .text_color(p.ink3)
                 .child(text.to_string())
         };
-        let body = div()
-            .id("page")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .border_t_1()
-            .border_color(p.line);
+        let body = div().id("page").relative().flex_1().min_w_0();
+        let line = p.line;
+        let framed = move |body: Stateful<Div>, rail: Option<AnyElement>| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .border_t_1()
+                .border_color(line)
+                .child(body)
+                .children(rail)
+        };
         let Some(note) = note else {
-            return body.child(words("Loading...")).into_any_element();
+            return framed(body.child(words("Loading...")), None).into_any_element();
         };
         if !SUPPORTED {
-            return body
-                .child(words(
-                    "Pages are not drawn here. Press b to open this one in the browser.",
-                ))
-                .into_any_element();
+            let body = body.child(words(
+                "Pages are not drawn here. Press b to open this one in the browser.",
+            ));
+            return self.beside_page(col, on, framed, body, cx);
         }
 
         // Creating a view is left until the frame is drawn. A page can be large,
@@ -159,7 +247,7 @@ impl App {
         }
 
         let pages = self.pages.clone();
-        let col = col.clone();
+        let placed = col.clone();
         let place = canvas(
             move |bounds, window, _| {
                 let mask = window.content_mask().bounds;
@@ -171,7 +259,7 @@ impl App {
                     && bounds.size.height > px(0.);
                 let mut pages = pages.borrow_mut();
                 let covered = pages.covered;
-                if let Some(page) = pages.views.get_mut(&col) {
+                if let Some(page) = pages.views.get_mut(&placed) {
                     if whole && !covered {
                         page.place(bounds);
                         page.show(true);
@@ -184,11 +272,12 @@ impl App {
         )
         .size_full();
         // Seen only when the view over it is hidden.
-        body.child(words(
-            "The page is hidden while the column is partly off screen or something is open over it.",
-        ))
-        .child(place)
-        .into_any_element()
+        let body = body
+            .child(words(
+                "The page is hidden while the column is partly off screen or something is open over it.",
+            ))
+            .child(place);
+        self.beside_page(col, on, framed, body, cx)
     }
 
     fn open_page(
@@ -226,6 +315,14 @@ impl App {
         let (col, escaped) = match event {
             PageEvent::Escape(col) => (col, true),
             PageEvent::Pressed(col) => (col, false),
+            PageEvent::Ready(col) => {
+                self.pages.borrow_mut().forget_marks(&col);
+                self.page_selected(&col, None, cx);
+                return self.redraw_node(&col.node, cx);
+            }
+            PageEvent::Selected(col, selected) => {
+                return self.page_selected(&col, selected, cx);
+            }
         };
         if let Some(i) = self.view.cols.iter().position(|c| *c == col) {
             self.view.act = Some(i);
@@ -237,6 +334,28 @@ impl App {
                 self.pages.borrow().release_keys();
             }
             cx.notify();
+        }
+    }
+
+    /// Keeps what a page says is selected, for the next comment.
+    fn page_selected(&mut self, col: &Col, said: Option<Selected>, cx: &mut Context<Self>) {
+        if !self.view.cols.contains(col) {
+            return;
+        }
+        let node = col.node.clone();
+        let now = match said {
+            Some(said) => Some(PageSelection {
+                node: node.clone(),
+                quote: said.quote,
+                prefix: said.prefix,
+                suffix: said.suffix,
+            }),
+            // Nothing selected here says nothing about another page.
+            None => self.view.page_selection.clone().filter(|s| s.node != node),
+        };
+        if self.view.page_selection != now {
+            self.view.page_selection = now;
+            self.redraw_node(&node, cx);
         }
     }
 
@@ -281,10 +400,8 @@ mod view {
     /// form posts are refused.
     const POLICY: &str = "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; \
         frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-    /// The only words a page has for the window.
-    const SCRIPT: &str = "addEventListener('keydown', e => { \
-        if (e.key === 'Escape') window.ipc.postMessage('escape') }, true); \
-        addEventListener('mousedown', () => window.ipc.postMessage('pressed'), true);";
+    /// What a page has for words with the window, and highlights with.
+    const SCRIPT: &str = include_str!("page.js");
 
     pub(super) struct Page {
         view: WebView,
@@ -292,6 +409,8 @@ mod view {
         revision: u64,
         shown: bool,
         bounds: Option<Bounds<Pixels>>,
+        /// What the page was last told to highlight.
+        marks: Option<String>,
     }
 
     /// Leaves web and mail links to the system; nothing else is followed.
@@ -332,7 +451,11 @@ mod view {
                     let event = match request.body().as_str() {
                         "escape" => PageEvent::Escape(col.clone()),
                         "pressed" => PageEvent::Pressed(col.clone()),
-                        _ => return,
+                        "ready" => PageEvent::Ready(col.clone()),
+                        said => match said.strip_prefix("select").and_then(super::selection) {
+                            Some(selected) => PageEvent::Selected(col.clone(), selected),
+                            None => return,
+                        },
                     };
                     let _ = events.unbounded_send(event);
                 })
@@ -355,6 +478,7 @@ mod view {
                 revision,
                 shown: false,
                 bounds: None,
+                marks: None,
             })
         }
 
@@ -375,6 +499,17 @@ mod view {
 
         pub(super) fn script(&self, script: &str) {
             let _ = self.view.evaluate_script(script);
+        }
+
+        pub(super) fn mark(&mut self, marks: &str) {
+            if self.marks.as_deref() != Some(marks) {
+                self.script(&format!("window.__limMark && window.__limMark({marks})"));
+                self.marks = Some(marks.to_owned());
+            }
+        }
+
+        pub(super) fn forget_marks(&mut self) {
+            self.marks = None;
         }
 
         pub(super) fn release_keys(&self) {
@@ -444,11 +579,42 @@ mod view {
         pub(super) fn set_html(&mut self, _: u64, _: &str) {}
         pub(super) fn reload(&self) {}
         pub(super) fn script(&self, _: &str) {}
+        pub(super) fn mark(&mut self, _: &str) {}
+        pub(super) fn forget_marks(&mut self) {}
         pub(super) fn release_keys(&self) {}
         pub(super) fn covers(&self, _: Point<Pixels>) -> bool {
             false
         }
         pub(super) fn show(&mut self, _: bool) {}
         pub(super) fn place(&mut self, _: Bounds<Pixels>) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_MESSAGE, MAX_QUOTE, selection};
+
+    #[test]
+    fn what_a_page_says_is_selected_is_read_strictly() {
+        let said = |quote: &str| {
+            let json = serde_json::json!({"quote": quote, "prefix": "a\n b ", "suffix": "c"});
+            selection(&json.to_string())
+        };
+        let got = said("  rose\n\tto \u{202e}840\u{0} ms ").unwrap().unwrap();
+        assert_eq!(got.quote, "rose to 840 ms");
+        assert_eq!((got.prefix.as_str(), got.suffix.as_str()), ("a b", "c"));
+        assert_eq!(said(" \u{200b} "), Some(None));
+        assert_eq!(selection(""), Some(None));
+        let long = said(&"é".repeat(MAX_QUOTE + 1)).unwrap().unwrap();
+        assert_eq!(long.quote.chars().count(), MAX_QUOTE);
+        assert_eq!(long.suffix, "");
+        assert_eq!(said(&"x".repeat(MAX_MESSAGE)), None);
+        for bad in [
+            "{}",
+            "[1]",
+            r#"{"quote":"a","prefix":"","suffix":"","to":"a1"}"#,
+        ] {
+            assert_eq!(selection(bad), None, "{bad}");
+        }
     }
 }

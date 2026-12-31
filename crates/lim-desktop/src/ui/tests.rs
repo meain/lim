@@ -1516,3 +1516,51 @@ fn what_is_snoozed_is_listed_under_the_tree_and_woken_there(cx: &mut TestAppCont
         assert!(crate::view_state::ViewState::snoozed(replica).is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn words_selected_in_a_page_are_commented_on_beside_it(cx: &mut TestAppContext) {
+    use super::page::{PageEvent, Selected};
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.view.show("report".into());
+            app.run(Vec::new(), window, cx);
+        })
+    });
+    frame(cx);
+    // Nothing to show takes no room.
+    assert!(cx.debug_bounds("rail").is_none());
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let selected = Selected {
+                quote: "each minute".into(),
+                prefix: "Requests accepted ".into(),
+                suffix: ". The bars".into(),
+            };
+            let event = PageEvent::Selected(main_col("report"), Some(selected));
+            app.page_event(event, window, cx);
+        })
+    });
+    frame(cx);
+    click(cx, "comment-selection");
+    cx.simulate_input("per minute of what?");
+    keys(cx, "enter");
+    let comments = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            let content = app.backend.replica().unwrap().content(&"report".into());
+            content.unwrap().comments().to_vec()
+        })
+    };
+    let made = comments(cx);
+    assert!(
+        matches!(&made[..], [c] if c.anchor.quote() == "each minute"),
+        "{made:?}"
+    );
+    assert!(cx.debug_bounds("thread-0").is_some());
+    assert!(cx.debug_bounds("comment-selection").is_none());
+    keys(cx, "v");
+    assert!(comments(cx)[0].resolved);
+    assert!(cx.debug_bounds("rail").is_none());
+    keys(cx, "z");
+    assert!(cx.debug_bounds("thread-0").is_some());
+}

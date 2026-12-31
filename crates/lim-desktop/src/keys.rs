@@ -125,13 +125,13 @@ actions! {
 
     EditNote "edit" ["e", "i"] [Note] "Write";
     Tick "tick" ["t"] [Note] "Tick or untick";
-    Comment "comment" ["c"] [Note, Review] "Comment";
+    Comment "comment" ["c"] [Note, Review, Page] "Comment";
     Reply "reply" ["r"] [Note, Review] "Reply to comment";
-    Resolve "resolve" ["v"] [Note, Review] "Resolve or reopen comment";
-    NextComment "next_comment" ["}"] [Note, Review] "Next comment";
-    PrevComment "previous_comment" ["{"] [Note, Review] "Previous comment";
-    SendDrafts "send_drafts" ["S"] [Note] "Send the draft comments";
-    ShowResolved "show_resolved" ["z"] [Note] "Show or hide resolved comments";
+    Resolve "resolve" ["v"] [Note, Review, Page] "Resolve or reopen comment";
+    NextComment "next_comment" ["}"] [Note, Review, Page] "Next comment";
+    PrevComment "previous_comment" ["{"] [Note, Review, Page] "Previous comment";
+    SendDrafts "send_drafts" ["S"] [Note, Page] "Send the draft comments";
+    ShowResolved "show_resolved" ["z"] [Note, Page] "Show or hide resolved comments";
 
     Tab1 "behaviour" ["1"] [Review] "Behaviour tab";
     Tab2 "changes" ["2"] [Review] "Changes tab";

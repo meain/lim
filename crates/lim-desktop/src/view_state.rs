@@ -160,6 +160,17 @@ pub struct Phrase {
     pub quote: String,
 }
 
+/// What a page says is selected in it, which a comment is then about. The
+/// page is not trusted: the words are shown before they are sent with one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PageSelection {
+    pub node: NodeId,
+    pub quote: String,
+    /// The text just before it, and just after.
+    pub prefix: String,
+    pub suffix: String,
+}
+
 /// Where the comment being typed goes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Writing {
@@ -282,6 +293,7 @@ pub struct ViewState {
     pub bar: Option<(NodeId, comments::Picker)>,
     /// What is selected in a note, which a comment is then about.
     pub phrase: Option<Phrase>,
+    pub page_selection: Option<PageSelection>,
     /// The thread picked among those beside one unit of a note.
     pub thread: Option<CommentId>,
     pub closed: HashSet<NodeId>,
@@ -1283,6 +1295,11 @@ impl ViewState {
                 let picked = here.iter().find(|c| Some(&c.id) == self.thread.as_ref());
                 picked.or(here.first()).copied()
             }
+            Ctx::Page if !st.source => {
+                let all = comments::page_threads(replica, &col.node, st.resolved);
+                let picked = all.iter().find(|c| Some(&c.id) == self.thread.as_ref());
+                picked.or(all.first()).copied()
+            }
             Ctx::Review if self.shown_tab(replica, col) != 1 => {
                 let doc = self.doc(replica, col);
                 let stop = doc.resolve(st.at.as_ref());
@@ -2201,7 +2218,7 @@ impl ViewState {
                 }
             }
             SendDrafts => return self.ask_about_drafts(replica),
-            NextComment | PrevComment if ctx == Ctx::Note => {
+            NextComment | PrevComment if matches!(ctx, Ctx::Note | Ctx::Page) => {
                 self.step_thread(replica, act == NextComment);
             }
             NextPage | PrevPage | NextFile | PrevFile | NextChange | PrevChange | NextComment
@@ -2312,6 +2329,7 @@ impl ViewState {
                 }
                 return self.start_line_comment(&col, replica, false);
             }
+            ColumnKind::Page => return self.start_page_comment(replica, &col),
             _ => return Vec::new(),
         }
         vec![Effect::FocusComment]
@@ -2395,6 +2413,9 @@ impl ViewState {
                 self.say(hand, to.to, replica)
             }
             Writing::Block { node, anchor, to } => {
+                if matches!(anchor, Anchor::Page { .. }) {
+                    self.page_selection = None;
+                }
                 let hand = comments::Hand::Comment {
                     node,
                     anchor,

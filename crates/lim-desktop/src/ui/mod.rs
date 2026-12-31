@@ -11,6 +11,7 @@ mod note;
 mod overlay;
 mod page;
 mod pane;
+mod rail;
 mod review;
 mod schedules;
 mod settings;
