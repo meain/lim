@@ -1784,6 +1784,23 @@ fn an_agent_updates_an_artifact_it_was_sent_a_comment_on() {
             suffix: " each".into(),
         }
     );
+    // By its source it would be listed nowhere.
+    let source = Anchor::Text {
+        revision: 1,
+        start: 0,
+        end: 6,
+        quote: "<html>".into(),
+    };
+    let refused = fail(
+        &server,
+        Command::AddComment {
+            node: report.clone(),
+            anchor: source,
+            text: "lost".into(),
+            to: None,
+        },
+    );
+    assert_eq!(refused, ErrorCode::Invalid);
     run(
         &server,
         Command::AddComment {

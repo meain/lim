@@ -563,7 +563,15 @@ fn run(
             text,
             to,
         } => {
-            let title = node(state, &id)?.title.clone();
+            let on = node(state, &id)?;
+            // Clients place a comment on a page by the words it shows.
+            let page = matches!(&on.kind, NodeKind::Artifact { mime, .. } if mime == "text/html");
+            if page && matches!(anchor, Anchor::Text { .. }) {
+                return Err(invalid(
+                    "comment on a page from the app, on the words it shows",
+                ));
+            }
+            let title = on.title.clone();
             if let Some(to) = &to {
                 agent_info(state, to)?;
             }
