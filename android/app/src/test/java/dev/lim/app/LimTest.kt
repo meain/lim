@@ -21,6 +21,18 @@ class LimTest {
     }
 
     @Test
+    fun aPairingLinkIsReadFromWhatPairPrints() {
+        val id = "ab".repeat(32)
+        val relay = "https://relay.example./"
+        val link = "lim://pair?id=$id&secret=5ec&relay=$relay"
+        val want = Pairing("iroh://$id?relay=$relay", "5ec")
+        assertEquals(want, parsePairing(link))
+        assertEquals(want, parsePairing("link:  $link\nurl:   ws://127.0.0.1:7340\ntoken: abc123def456"))
+        assertEquals(Pairing("iroh://$id", "5ec"), parsePairing("lim://pair?id=$id&secret=5ec"))
+        assertNull(parsePairing("lim://pair?id=nonsense&secret=5ec"))
+    }
+
+    @Test
     fun pagesAreToldApartAndGetTheirPolicyFirst() {
         fun of(kind: String) = node(JSONObject("""{"id":"n","parent":null,"title":"n","kind":$kind}"""))
         assertEquals(true, of("""{"type":"artifact","mime":"text/html","blob":""}""").isPage)

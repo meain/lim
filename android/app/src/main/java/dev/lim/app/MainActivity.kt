@@ -42,8 +42,13 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    /** Images another app shares with this one. */
+    /** A pairing link, or images another app shares with this one. */
     private fun take(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) {
+            // Asked about first: any web page can open such a link.
+            store.offered = intent.dataString?.let(::parsePairing)
+            return
+        }
         val images = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()

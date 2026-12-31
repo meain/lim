@@ -62,6 +62,25 @@ fun App(store: Store, modifier: Modifier) = CompositionLocalProvider(LocalStore 
         UndoBar(store)
     }
     if (store.pairing != null) Overlays(store)
+    store.offered?.let { offered ->
+        AlertDialog(
+            onDismissRequest = { store.offered = null },
+            confirmButton = {
+                LinkButton({
+                    store.offered = null
+                    store.pair(offered)
+                }) { Text("Pair") }
+            },
+            dismissButton = { LinkButton({ store.offered = null }) { Text("Cancel") } },
+            text = {
+                Text(
+                    "Pair with the computer behind this link?" +
+                        (if (store.pairing != null) " It replaces the one you use now." else "") +
+                        " Only accept a code your own computer is showing.",
+                )
+            },
+        )
+    }
     store.failure?.let {
         AlertDialog(
             onDismissRequest = { store.failure = null },

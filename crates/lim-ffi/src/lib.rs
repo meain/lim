@@ -441,6 +441,34 @@ pub struct SlashMatch {
     pub filled: String,
 }
 
+/// A key to pair this device by. Keep it.
+#[uniffi::export]
+pub fn new_device_key() -> Vec<u8> {
+    lim_client::new_device_key().to_vec()
+}
+
+/// Called once from Kotlin, as `dev.lim.app.Native.init`, before
+/// `connect_remote`.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_lim_app_Native_init(
+    env: jni::JNIEnv,
+    _: jni::objects::JClass,
+    context: jni::objects::JObject,
+) {
+    let (Ok(vm), Ok(context)) = (env.get_java_vm(), env.new_global_ref(context)) else {
+        return;
+    };
+    // SAFETY: the reference is leaked, so both stay valid.
+    unsafe {
+        lim_client::set_android_context(
+            vm.get_java_vm_pointer().cast(),
+            context.as_obj().as_raw().cast(),
+        );
+    }
+    std::mem::forget(context);
+}
+
 #[derive(uniffi::Object)]
 pub struct LimClient {
     inner: Mutex<Client>,
@@ -458,6 +486,27 @@ impl LimClient {
     ) -> Result<Self, LimError> {
         let endpoint = Endpoint { url, token, client };
         let inner = Client::connect(endpoint, Box::new(move || wake.wake()))?;
+        Ok(Self {
+            inner: Mutex::new(inner),
+        })
+    }
+
+    /// As `connect`, over iroh to an `iroh://` url. `key` is this device's,
+    /// from [`new_device_key`]; the token is the pairing link's secret.
+    #[uniffi::constructor]
+    pub fn connect_remote(
+        url: String,
+        token: String,
+        key: Vec<u8>,
+        client: String,
+        wake: Box<dyn Wake>,
+    ) -> Result<Self, LimError> {
+        let key = key.try_into().map_err(|_| LimError::Failed {
+            code: "invalid".into(),
+            reason: "the device key must be 32 bytes".into(),
+        })?;
+        let endpoint = Endpoint { url, token, client };
+        let inner = Client::connect_remote(endpoint, key, Box::new(move || wake.wake()))?;
         Ok(Self {
             inner: Mutex::new(inner),
         })

@@ -1,5 +1,8 @@
 package dev.lim.app
 
+import android.os.Build
+import android.net.Network
+import android.net.ConnectivityManager
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +32,7 @@ import uniffi.lim_ffi.SlashMatch
 import uniffi.lim_ffi.Update
 import uniffi.lim_ffi.Wake
 import uniffi.lim_ffi.messageWithImages
+import uniffi.lim_ffi.newDeviceKey
 
 /** The content of one open node. */
 class Detail {
@@ -115,6 +119,13 @@ sealed interface Over {
 class Store(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lim", 0)
     private val main = Handler(Looper.getMainLooper())
+    /** Has the client look again when the network changes, such as Wi-Fi to mobile. */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            main.post { client?.retryNow() }
+        }
+    }
+
     private var client: LimClient? = null
 
     var pairing by mutableStateOf(saved())
@@ -224,6 +235,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         pairing?.let(::connect)
     }
 
@@ -241,6 +253,15 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (seen == seenHere) return
         seenHere = seen
         prefs.edit().putStringSet("known", seen.known).putStringSet("fresh", seen.fresh).apply()
+    }
+
+    /** A pairing link that was opened, until it is accepted or dismissed. */
+    var offered by mutableStateOf<Pairing?>(null)
+
+    /** This phone's key, which the computer knows it by. */
+    private fun deviceKey(): ByteArray {
+        prefs.getString("key", null)?.let { return Base64.decode(it, Base64.NO_WRAP) }
+        return newDeviceKey().also { prefs.edit().putString("key", Base64.encodeToString(it, Base64.NO_WRAP)).apply() }
     }
 
     fun pair(next: Pairing) {
@@ -297,7 +318,12 @@ class Store(app: Application) : AndroidViewModel(app) {
             }
         }
         try {
-            client = LimClient.connect(to.url, to.token, "android", wake)
+            client = if (to.remote) {
+                Native.init(getApplication())
+                LimClient.connectRemote(to.url, to.token, deviceKey(), "${Build.MANUFACTURER} ${Build.MODEL}", wake)
+            } else {
+                LimClient.connect(to.url, to.token, "android", wake)
+            }
         } catch (e: LimException) {
             unpair()
             refusal = e.message
@@ -740,6 +766,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        getApplication<Application>().getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         client?.destroy()
         client = null
     }

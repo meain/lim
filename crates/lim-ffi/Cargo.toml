@@ -20,7 +20,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 base64 = "0.22"
-lim-client = { path = "../lim-client" }
+lim-client = { path = "../lim-client", features = ["remote"] }
 lim-core.workspace = true
 lim-proto.workspace = true
 merman = { version = "0.14", features = ["parity-svg"] }
@@ -38,3 +38,6 @@ syntect = { version = "5", default-features = false, features = [
 ] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 uniffi = "0.30"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

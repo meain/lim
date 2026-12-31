@@ -32,7 +32,7 @@ fun Pair(store: Store) {
     TopBar("Lim", null)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Pair with your computer", style = MaterialTheme.typography.titleLarge)
-        Text("Run lim-server pair there, then paste what it prints.")
+        Text("Press Space l in Lim there and scan the code with the camera. Or run lim-server pair and paste what it prints.")
         OutlinedTextField(pasted, { pasted = it }, Modifier.fillMaxWidth(), label = { Text("Pasted output") }, minLines = 2, maxLines = 5)
         Dim("or type them")
         OutlinedTextField(url, { url = it.trim() }, Modifier.fillMaxWidth(), label = { Text("ws://host:7340") }, singleLine = true)
@@ -40,12 +40,12 @@ fun Pair(store: Store) {
             token, { token = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Token") },
             singleLine = true, visualTransformation = PasswordVisualTransformation(),
         )
-        pairing?.let { Dim("Will connect to ${it.url}") }
+        pairing?.let { Dim(if (it.remote) "Will connect from anywhere, end-to-end encrypted" else "Will connect to ${it.url}") }
         store.refusal?.let { Text(it, color = LocalPalette.current.bad) }
         FlatButton({ store.pair(pairing!!) }, enabled = pairing != null, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
         Dim(
-            "Only plain ws:// works: nothing here encrypts, so anyone on the network can read the token. " +
-                "Use Tailscale, which encrypts for you, or a LAN you trust.",
+            "A pairing link is encrypted. A ws:// address is not, so anyone on the network can read its token: " +
+                "use it only on a network you trust.",
         )
     }
 }
