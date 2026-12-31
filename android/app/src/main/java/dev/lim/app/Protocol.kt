@@ -339,12 +339,16 @@ fun placeOf(anchor: JSONObject, lines: List<CodeLine>): Int? {
     val line = anchor.getInt("line")
     val side = anchor.str("side")
     val quote = anchor.getString("quote").split("\n")
-    for (i in lines.indices) {
-        val first = lines[i]
+    fun starts(first: CodeLine) =
         // Comments from before there were sides match either number.
-        val here = if (side == null) first.new == line || first.old == line
+        if (side == null) first.new == line || first.old == line
         else (if (side == "old") first.old else first.new) == line
-        if (!here) continue
+    // A range is usually the lines as they stand, both sides of them.
+    for (i in 0..lines.size - quote.size) {
+        if (starts(lines[i]) && quote.indices.all { lines[i + it].text == quote[it] }) return i + quote.size - 1
+    }
+    for (i in lines.indices) {
+        if (!starts(lines[i])) continue
         // A range from one side skips the other side's lines.
         val rest = (i until lines.size).filter { side == null || lines[it].kind == "context" || lines[it].side == side || it == i }
         if (rest.size >= quote.size && quote.indices.all { lines[rest[it]].text == quote[it] }) return rest[quote.size - 1]
@@ -354,7 +358,11 @@ fun placeOf(anchor: JSONObject, lines: List<CodeLine>): Int? {
 
 /** Line comments the agent has not been given. */
 fun unsent(comments: List<JSONObject>): List<String> = comments
-    .filter { it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") }
+    .filter {
+        it.getJSONObject("anchor").getString("type") == "line" && !it.optBoolean("sent") && !it.optBoolean("resolved") &&
+            // An agent's own are not sent back to it.
+            it.optJSONObject("author")?.optString("type") != "agent"
+    }
     .map { it.getString("id") }
 
 /** A subagent or a background command of an agent. */
@@ -476,13 +484,14 @@ object Commands {
     )
     fun setViewed(node: String, path: String, hash: String?) =
         command("set_viewed", "node" to node, "path" to path, "hash" to hash)
-    /** A comment on a line of the changes; [ask] sends it to the agent at once. */
-    fun lineComment(node: String, path: String, line: CodeLine, text: String, ask: Boolean) = command(
-        "add_comment", "node" to node,
-        "anchor" to JSONObject().put("type", "line").put("path", path).put("line", line.number)
-            .put("side", line.side).put("quote", line.text),
-        "text" to text, "to" to if (ask) node else null,
-    )
+    /** A comment on lines of the changes; [ask] sends it to the agent at once. */
+    fun lineComment(node: String, path: String, lines: List<CodeLine>, text: String, ask: Boolean): String {
+        val first = lines.first()
+        val anchor = JSONObject().put("type", "line").put("path", path).put("line", first.number)
+            .put("side", first.side).put("quote", lines.joinToString("\n") { it.text })
+        if (lines.size > 1) anchor.put("end", lines.last().number)
+        return command("add_comment", "node" to node, "anchor" to anchor, "text" to text, "to" to if (ask) node else null)
+    }
     fun restartTerminal(node: String) = command("restart_terminal", "node" to node)
 
     fun comment(node: String, revision: Long, block: NoteUnit, text: String, to: String?) = command(

@@ -256,7 +256,7 @@ Typing `/` in a message lists the agent's commands on the phone too.
 
 `⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **Note**, at the top, saves a quick note, and can start an agent under it.
 
-In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
+A review has the same three tabs: **Behaviour**, **Changes** and **Turns**. A test that backs an example opens the command that ran. In the diff, each file is marked **viewed** to fold it and go on to the next, the list button jumps to a file, and unchanged lines open where they were left out. Tap a line to comment on it or ask about it, and hold another to take in the lines between. **Accept** and **Send back** let you choose which waiting comments go along.
 
 Enter the printed URL and token in the app. The connection is plain `ws`, so use Tailscale, not an open network: anyone who can read the token can run code on your machine.
 

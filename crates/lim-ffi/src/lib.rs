@@ -481,6 +481,19 @@ impl LimClient {
         self.lock().page(&NodeId::new(node));
     }
 
+    /// Asks for a changed file of a subscribed node in full.
+    /// [`Update::Content`] says when [`LimClient::file_json`] has it.
+    pub fn file(&self, node: String, path: String) {
+        self.lock().file(&NodeId::new(node), &path);
+    }
+
+    /// `[String]`: the lines of a file as the changes end it.
+    pub fn file_json(&self, node: String, path: String) -> Option<String> {
+        let client = self.lock();
+        let content = client.replica().content(&NodeId::new(node))?;
+        content.file(&path).map(|l| json(l.as_slice()))
+    }
+
     /// Asks for an image sent with a message, which arrives as
     /// [`Update::Attachment`]. `false` while disconnected.
     pub fn attachment(&self, name: String) -> bool {

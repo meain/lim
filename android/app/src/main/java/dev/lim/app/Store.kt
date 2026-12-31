@@ -197,6 +197,19 @@ class Store(app: Application) : AndroidViewModel(app) {
     var shared by mutableStateOf<String?>(null)
         private set
 
+    /** Where each agent's review was left. */
+    private val reviews = mutableMapOf<String, ReviewUi>()
+
+    fun reviewUi(node: String) = reviews.getOrPut(node) { ReviewUi() }
+
+    /** A changed file in full, once [readFile] has brought it. */
+    fun fileLines(node: String, path: String): List<String>? =
+        client?.fileJson(node, path)?.let { JSONArray(it).strings() }
+
+    fun readFile(node: String, path: String) {
+        client?.file(node, path)
+    }
+
     /** What is being typed to each agent, kept until it is sent. */
     private val typing = mutableStateMapOf<String, TextFieldValue>()
 
@@ -271,6 +284,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         pictures.clear()
         kept.clear()
         typing.clear()
+        reviews.clear()
         prefs.edit().apply { prefs.all.keys.filter { it.startsWith("typed:") }.forEach(::remove) }
             .remove("url").remove("token").remove("known").remove("fresh").apply()
     }

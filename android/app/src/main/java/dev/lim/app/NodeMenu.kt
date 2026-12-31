@@ -146,7 +146,7 @@ private fun Choose(title: String, choices: List<Option>, picked: String?, close:
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(title: String, close: () -> Unit, content: @Composable () -> Unit) {
+fun Sheet(title: String, close: () -> Unit, content: @Composable () -> Unit) {
     val p = LocalPalette.current
     ModalBottomSheet(
         onDismissRequest = close,
