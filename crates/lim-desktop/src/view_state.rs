@@ -75,9 +75,21 @@ pub fn column_kind(replica: &Replica, col: &Col) -> ColumnKind {
         Some(NodeKind::Widget(_)) => ColumnKind::Widget,
         Some(NodeKind::Terminal(_)) => ColumnKind::Terminal,
         Some(kind) if kind.is_page() => ColumnKind::Page,
+        // Markdown reads as a note does, and takes comments like one.
+        Some(NodeKind::Artifact { mime, .. }) if mime == "text/markdown" => ColumnKind::Note,
         Some(NodeKind::File { .. } | NodeKind::Artifact { .. }) => ColumnKind::File,
         _ => ColumnKind::Note,
     }
+}
+
+/// Whether the text of a node is only to be read: that of an artifact or a
+/// file is its publisher's.
+pub fn read_only(replica: &Replica, node: &NodeId) -> bool {
+    let kind = replica.node(node).map(|n| &n.kind);
+    matches!(
+        kind,
+        Some(NodeKind::File { .. } | NodeKind::Artifact { .. })
+    )
 }
 
 /// The review of a node, once it is written.
@@ -1665,7 +1677,9 @@ impl ViewState {
                 }
                 (Ctx::Dashboard, _, Some(id)) => self.show(id),
                 (Ctx::Chat, ..) => return vec![Effect::FocusInput],
-                (Ctx::Note, Some(col), _) if replica.note(&col.node).is_some() => {
+                (Ctx::Note, Some(col), _)
+                    if replica.note(&col.node).is_some() && !read_only(replica, &col.node) =>
+                {
                     let cursor = self.state(&col).cursor;
                     return vec![Effect::Write(col.node, cursor)];
                 }
@@ -2114,10 +2128,7 @@ impl ViewState {
             Browser => return col.map(Effect::OpenInBrowser).into_iter().collect(),
             EditNote => {
                 let Some(col) = col else { return none };
-                if matches!(
-                    column_kind(replica, &col),
-                    ColumnKind::File | ColumnKind::Page
-                ) {
+                if read_only(replica, &col.node) {
                     return Self::toast("Files are read only here");
                 }
                 if replica.note(&col.node).is_none() {
@@ -2128,6 +2139,9 @@ impl ViewState {
             }
             Tick => {
                 let Some(col) = col else { return none };
+                if read_only(replica, &col.node) {
+                    return Self::toast("Files are read only here");
+                }
                 let margin = Margin::new(replica, &col.node);
                 let cursor = self.state(&col).cursor;
                 let task = margin.and_then(|m| m.units.get(cursor)?.task);

@@ -10,14 +10,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use lim_core::units::{Kind, Task, Unit};
-use lim_proto::{Actor, NodeId, NodeKind};
+use lim_proto::{Actor, NodeId};
 
 use super::menu::Target;
 use super::threads::Card;
 use super::{App, replica};
 use crate::keys::Ctx;
 use crate::margin::{Drawn, Margin, phrase, unit_of};
-use crate::view_state::{Col, Phrase, Writing, comments};
+use crate::view_state::{Col, ColumnKind, Phrase, Writing, column_kind, comments, read_only};
 
 /// The state of a unit's text view, and its highlights.
 pub(super) struct Mark {
@@ -81,7 +81,8 @@ impl App {
             .px(px(24.))
             .pt(px(12.))
             .pb(px(40.));
-        if let Some(NodeKind::File { .. } | NodeKind::Artifact { .. }) = node.map(|n| &n.kind) {
+        let read_only = read_only(replica, &id);
+        if column_kind(replica, col) != ColumnKind::Note && read_only {
             // A minified page is one line of megabytes: only its start is drawn.
             let lines = markdown.lines().take(2000).map(|l| {
                 div().whitespace_nowrap().child(if l.is_empty() {
@@ -272,7 +273,7 @@ impl App {
             })
             .when(empty, |d| {
                 let words = div().id("empty").text_color(p.ink3);
-                d.child(if loaded {
+                d.child(if loaded && !read_only {
                     let node = id.clone();
                     words
                         .cursor_text()
@@ -280,6 +281,8 @@ impl App {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.write(&node, 0, None, window, cx);
                         }))
+                } else if loaded {
+                    words.child("Nothing written.")
                 } else {
                     words.child("Loading...")
                 })

@@ -13,7 +13,7 @@ use super::{App, icon, replica};
 use crate::clipboard;
 use crate::keys::Act;
 use crate::margin::Margin;
-use crate::view_state::{Col, ColumnKind, EMOJI, Effect, View, column_kind};
+use crate::view_state::{Col, ColumnKind, EMOJI, Effect, View, column_kind, read_only};
 
 /// What a menu is about.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -278,7 +278,7 @@ impl App {
                             entry(Act::Expand, "Show tool details", IconName::ChevronsUpDown),
                         ]);
                     }
-                    (ColumnKind::Note, _) => {
+                    (ColumnKind::Note, _) if !read_only(replica, &col.node) => {
                         content.push(entry(Act::EditNote, "Write here", IconName::SquarePen));
                     }
                     (ColumnKind::Terminal, _) => content = own(&col.node),
@@ -342,14 +342,11 @@ impl App {
                 let Some(source) = self.block_source(col, *block) else {
                     return vec![thread];
                 };
-                vec![
-                    copies(source, "Copy paragraph"),
-                    vec![
-                        entry(Act::Comment, "Comment", IconName::MessageSquare),
-                        entry(Act::EditNote, "Write here", IconName::SquarePen),
-                    ],
-                    thread,
-                ]
+                let mut write = vec![entry(Act::Comment, "Comment", IconName::MessageSquare)];
+                if !read_only(replica, &col.node) {
+                    write.push(entry(Act::EditNote, "Write here", IconName::SquarePen));
+                }
+                vec![copies(source, "Copy paragraph"), write, thread]
             }
             Target::Line(col, line) => {
                 let doc = self.view.doc(replica, col);

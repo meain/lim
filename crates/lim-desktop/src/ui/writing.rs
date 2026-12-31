@@ -60,6 +60,9 @@ fn column(node: &NodeId) -> Col {
 
 impl App {
     fn draft_page(&mut self, node: &NodeId, cx: &mut Context<Self>) -> Option<&mut Page> {
+        if crate::view_state::read_only(replica!(self), node) {
+            return None;
+        }
         if !self.notes.all.contains_key(node) {
             let note = replica!(self).note(node)?;
             let page = Page {
@@ -85,6 +88,9 @@ impl App {
     ) {
         if self.view.editing.as_ref().is_some_and(|n| n != node) {
             self.stop_writing(window, cx);
+        }
+        if crate::view_state::read_only(replica!(self), node) {
+            return;
         }
         let margin = crate::margin::Margin::new(replica!(self), node);
         let comments = margin.map_or(Vec::new(), |m| m.comments(unit));

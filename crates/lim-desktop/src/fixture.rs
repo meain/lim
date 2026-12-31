@@ -661,6 +661,7 @@ impl Fixture {
         });
         events.push(widget(ago(5)));
         events.extend(page(ago(2)));
+        events.extend(document(ago(2)));
         events.extend(review(ago));
         for (i, (prompt, summary, _)) in TURNS.into_iter().enumerate() {
             for body in [message(Role::User, prompt), message(Role::Agent, summary)] {
@@ -1160,6 +1161,39 @@ fn page(at: Timestamp) -> [Event; 2] {
         note: NoteDoc {
             revision: 1,
             markdown: include_str!("fixture/page.html").into(),
+        },
+        by: Actor::Agent { node: "a1".into() },
+    };
+    [added, content]
+}
+
+/// A markdown document the chat's agent published.
+fn document(at: Timestamp) -> [Event; 2] {
+    let added = Event::NodeAdded {
+        node: Node {
+            id: "rollout-plan".into(),
+            parent: Some("a1".into()),
+            title: "Rollout plan".into(),
+            kind: NodeKind::Artifact {
+                blob: String::new(),
+                mime: "text/markdown".into(),
+            },
+            created_at: at,
+            author: Some("a1".into()),
+            pinned: false,
+            archived: false,
+            mark: Default::default(),
+        },
+        index: None,
+    };
+    let content = Event::NoteRevised {
+        node: "rollout-plan".into(),
+        note: NoteDoc {
+            revision: 1,
+            markdown: "# Rollout plan\n\nShip the limiter behind a flag, then turn it on for \
+                       one workspace in ten.\n\n- [ ] Watch the refused invites for a day\n\
+                       - [ ] Raise the share to all of them\n"
+                .into(),
         },
         by: Actor::Agent { node: "a1".into() },
     };

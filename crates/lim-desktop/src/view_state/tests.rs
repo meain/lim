@@ -152,7 +152,7 @@ fn collapse_parent_and_expand() {
     assert_eq!(s.focused(), "ship");
     let rows = s.view.visible(&s.replica).len();
     s.press("h");
-    assert_eq!(s.view.visible(&s.replica).len(), rows - 6);
+    assert_eq!(s.view.visible(&s.replica).len(), rows - 7);
     s.press("l");
     assert_eq!(s.view.visible(&s.replica).len(), rows);
     // h on a leaf goes to its parent.
@@ -1109,6 +1109,29 @@ fn a_page_has_its_own_keys_and_reads_as_source_on_request() {
     // There is no editor for a page.
     let effects = s.view.press("e", &s.replica, &s.keymap);
     assert!(!matches!(effects.as_deref(), Some([Effect::Write(..)])));
+}
+
+#[test]
+fn a_markdown_artifact_takes_comments_and_is_not_written_in() {
+    let mut s = Sim::new();
+    s.view.show("rollout-plan".into());
+    let col = col("rollout-plan", View::Main);
+    assert_eq!(column_kind(&s.replica, &col), ColumnKind::Note);
+    for key in ["e", "enter"] {
+        let effects = s.view.press(key, &s.replica, &s.keymap);
+        assert!(!matches!(effects.as_deref(), Some([Effect::Write(..)])));
+    }
+    s.press("j c");
+    s.view.picker().unwrap().to = Recipient::Nobody;
+    let effects = s.view.add_comment("which workspaces?", false, &s.replica);
+    s.run(effects);
+    let node = "rollout-plan".into();
+    assert_eq!(comments::drafts(&s.replica, &node).len(), 1);
+    s.press("v");
+    assert!(comments::drafts(&s.replica, &node).is_empty());
+    // Its checkboxes are the publisher's.
+    s.press("j space");
+    assert_eq!(s.ticked, 0);
 }
 
 #[test]
