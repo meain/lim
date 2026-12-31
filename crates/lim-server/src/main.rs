@@ -3,15 +3,19 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lim_harness::Harness;
 use lim_harness::acp::{AcpConfig, AcpHarness, Direction, FrameTap};
 use lim_server::{Config, Server, Settings, config, demo};
 
-const USAGE: &str = "usage: lim-server [serve|pair|mcp] [options]
+const USAGE: &str = "usage: lim-server [serve|pair|devices|unpair ID|mcp] [options]
 
   serve (default)    run the server
-  pair               print the URL and token another device connects with
+  pair               print a link that lets one device in from anywhere, and the
+                     URL and token for the same network
+  devices            list the paired devices
+  unpair ID          forget a device, by the start of its id
   mcp                MCP over stdio for an agent (started by the server)
 
   --data-dir DIR     default $XDG_DATA_HOME/lim
@@ -28,6 +32,8 @@ struct Args {
     port: Option<u16>,
     listen: Option<String>,
     fake: bool,
+    /// Of the device to unpair.
+    device: Option<String>,
 }
 
 fn args() -> Result<Args, String> {
@@ -38,12 +44,17 @@ fn args() -> Result<Args, String> {
         port: None,
         listen: None,
         fake: false,
+        device: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
-            "serve" | "pair" | "mcp" => parsed.command = arg,
+            "serve" | "pair" | "devices" | "mcp" => parsed.command = arg,
+            "unpair" => {
+                parsed.device = Some(value()?);
+                parsed.command = arg;
+            }
             "--data-dir" => parsed.data_dir = value()?.into(),
             "--config" => parsed.config = value()?.into(),
             "--port" => {
@@ -157,7 +168,39 @@ fn outward_ip() -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
+fn devices(args: &Args) -> Result<(), String> {
+    for device in lim_server::devices(&args.data_dir) {
+        println!("{}  {}", &device.id[..16.min(device.id.len())], device.name);
+    }
+    Ok(())
+}
+
+fn unpair(args: &Args) -> Result<(), String> {
+    let id = args.device.as_deref().unwrap_or_default();
+    let gone = lim_server::unpair(&args.data_dir, id).map_err(|e| e.to_string())?;
+    if gone.is_empty() {
+        return Err(format!("no paired device starts with {id:?}"));
+    }
+    for device in gone {
+        println!("unpaired {}", device.name);
+    }
+    Ok(())
+}
+
 fn pair(args: Args) -> Result<(), String> {
+    // An agent must not let a device in on its own.
+    if std::env::var_os("LIM_AGENT").is_some() {
+        return Err("pair is not run from inside an agent".into());
+    }
+    let invite =
+        lim_server::invite(&args.data_dir, Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    println!("link:  {}", invite.link());
+    if invite.relay.is_none() {
+        eprintln!(
+            "No relay yet. The link works for 10 minutes and needs a running server \
+             of this version."
+        );
+    }
     let token = lim_server::load_token(&args.data_dir).map_err(|e| e.to_string())?;
     let listen = match args.listen {
         Some(_) => listen_address(&args)?,
@@ -173,12 +216,7 @@ fn pair(args: Args) -> Result<(), String> {
     let addr = SocketAddr::new(ip, listen.port());
     println!("url:   ws://{addr}");
     println!("token: {token}");
-    if ip.is_loopback() {
-        eprintln!(
-            "The server only listens on this machine. Restart it with --listen <Tailscale IP> \
-             to pair another device."
-        );
-    } else {
+    if !ip.is_loopback() {
         eprintln!("Plain ws exposes the token on the network; use a Tailscale address.");
     }
     Ok(())
@@ -293,6 +331,8 @@ fn main() -> ExitCode {
         }
         "mcp" => lim_server::run_shim(std::io::stdin().lock(), std::io::stdout().lock()),
         "pair" => pair(args),
+        "devices" => devices(&args),
+        "unpair" => unpair(&args),
         _ => serve(args),
     });
     match result {

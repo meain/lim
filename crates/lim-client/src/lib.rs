@@ -7,6 +7,8 @@
 
 mod io;
 mod local;
+#[cfg(feature = "remote")]
+mod remote;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,6 +29,11 @@ pub use local::{
 
 /// Transcript items asked for by [`Client::page`].
 pub const PAGE_SIZE: u32 = 100;
+
+#[cfg(feature = "remote")]
+pub use remote::new_device_key;
+#[cfg(all(feature = "remote", target_os = "android"))]
+pub use remote::set_android_context;
 
 #[derive(Clone, Debug)]
 pub struct Endpoint {
@@ -167,11 +174,39 @@ impl Client {
         if !endpoint.url.starts_with("ws://") {
             return Err(error(ErrorCode::Invalid, "the url must start with ws://"));
         }
+        Self::start(endpoint, io::Route::Tcp, wake)
+    }
+
+    /// As [`Client::connect`], to a server on another network. The url is
+    /// `iroh://…` and `key` is this device's, from [`new_device_key`]. The
+    /// token is the secret of the pairing link the first time, and is not
+    /// looked at afterwards.
+    #[cfg(feature = "remote")]
+    pub fn connect_remote(
+        endpoint: Endpoint,
+        key: [u8; 32],
+        wake: Box<dyn Fn() + Send>,
+    ) -> Result<Self, Error> {
+        let target = remote::parse(&endpoint.url).ok_or_else(|| {
+            error(
+                ErrorCode::Invalid,
+                "the url must be iroh:// and a server's key",
+            )
+        })?;
+        let route = io::Route::Remote(Box::new(remote::Dialer::new(target, key)));
+        Self::start(endpoint, route, wake)
+    }
+
+    fn start(
+        endpoint: Endpoint,
+        route: io::Route,
+        wake: Box<dyn Fn() + Send>,
+    ) -> Result<Self, Error> {
         let (requests, from_client) = unbounded_channel();
         let (to_client, incoming) = mpsc::channel();
         let woken = Arc::new(AtomicBool::new(false));
         let out = io::Out::new(to_client, woken.clone(), wake);
-        io::spawn(endpoint, from_client, out)
+        io::spawn(endpoint, route, from_client, out)
             .map_err(|e| error(ErrorCode::Internal, e.to_string()))?;
         Ok(Self {
             replica: Replica::new(),

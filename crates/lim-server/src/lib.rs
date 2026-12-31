@@ -12,6 +12,7 @@ mod git;
 mod mcp;
 mod net;
 mod options;
+mod remote;
 mod review;
 mod schedule;
 mod store;
@@ -35,6 +36,7 @@ use lim_proto::*;
 pub use config::Settings;
 pub use mcp::run_shim;
 pub use net::NetHandle;
+pub use remote::{Device, Invite, Reach, devices, invite, unpair};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -428,7 +430,12 @@ impl Server {
 
     /// Serves WebSocket clients on [`Config::listen`] in the background.
     pub fn start_net(&self) -> Result<NetHandle, Error> {
-        net::start(self.inner.clone())
+        self.start_net_reaching(Reach::Anywhere)
+    }
+
+    /// As [`Server::start_net`], saying how far paired devices are served.
+    pub fn start_net_reaching(&self, reach: Reach) -> Result<NetHandle, Error> {
+        net::start(self.inner.clone(), reach)
     }
 
     /// Serves until the process is stopped.

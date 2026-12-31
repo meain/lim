@@ -11,12 +11,13 @@ use lim_proto::{
     ClientFrame, Command, CommandId, Error, ErrorCode, Hello, NodeId, PROTOCOL_VERSION, Seq,
     ServerFrame,
 };
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, interval, sleep, sleep_until, timeout};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::{Endpoint, Incoming, PAGE_SIZE, Request, error};
 
@@ -30,7 +31,44 @@ const PROOF: Duration = Duration::from_secs(4);
 /// Snapshots of a big tree exceed the library's defaults.
 const MAX_FRAME: usize = 256 << 20;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// What the WebSocket runs over.
+pub(crate) trait Pipe: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Pipe for T {}
+
+type Socket = WebSocketStream<Box<dyn Pipe>>;
+
+/// How the server is reached.
+pub(crate) enum Route {
+    /// At the url, over TCP.
+    Tcp,
+    #[cfg(feature = "remote")]
+    Remote(Box<crate::remote::Dialer>),
+}
+
+impl Route {
+    async fn pipe(&mut self, url: &str) -> Option<Box<dyn Pipe>> {
+        match self {
+            Route::Tcp => {
+                let authority = url.strip_prefix("ws://")?.split('/').next()?;
+                let stream = TcpStream::connect(authority).await.ok()?;
+                stream.set_nodelay(true).ok()?;
+                Some(Box::new(stream))
+            }
+            #[cfg(feature = "remote")]
+            Route::Remote(dialer) => Some(Box::new(dialer.dial().await?)),
+        }
+    }
+
+    /// The url of the WebSocket request.
+    fn request<'a>(&self, url: &'a str) -> &'a str {
+        match self {
+            Route::Tcp => url,
+            // Only its shape matters: the stream is already to the server.
+            #[cfg(feature = "remote")]
+            Route::Remote(_) => "ws://lim/",
+        }
+    }
+}
 
 pub(crate) struct Out {
     events: Sender<Incoming>,
@@ -80,6 +118,7 @@ enum End {
 
 pub(crate) fn spawn(
     endpoint: Endpoint,
+    route: Route,
     requests: UnboundedReceiver<Request>,
     out: Out,
 ) -> std::io::Result<()> {
@@ -88,16 +127,36 @@ pub(crate) fn spawn(
         .build()?;
     std::thread::Builder::new()
         .name("lim-client".into())
-        .spawn(move || runtime.block_on(run(endpoint, requests, out)))?;
+        .spawn(move || runtime.block_on(run(endpoint, route, requests, out)))?;
     Ok(())
 }
 
-async fn run(endpoint: Endpoint, mut requests: UnboundedReceiver<Request>, out: Out) {
+async fn run(endpoint: Endpoint, mut route: Route, requests: UnboundedReceiver<Request>, out: Out) {
+    keep(&endpoint, &mut route, requests, out).await;
+    #[cfg(feature = "remote")]
+    if let Route::Remote(dialer) = route {
+        let _ = timeout(Duration::from_secs(1), dialer.close()).await;
+    }
+}
+
+async fn keep(
+    endpoint: &Endpoint,
+    route: &mut Route,
+    mut requests: UnboundedReceiver<Request>,
+    out: Out,
+) {
     let mut state = State::default();
     let mut delay = FIRST_DELAY;
     loop {
         let mut welcomed = false;
-        let session = session(&endpoint, &mut state, &mut requests, &out, &mut welcomed);
+        let session = session(
+            endpoint,
+            route,
+            &mut state,
+            &mut requests,
+            &out,
+            &mut welcomed,
+        );
         let end = session.await;
         if welcomed {
             out.push(Incoming::Disconnected);
@@ -200,45 +259,54 @@ async fn send(socket: &mut Socket, frame: &ClientFrame) -> Result<(), End> {
 /// Connects and says hello, giving up on a dropped client.
 async fn open(
     endpoint: &Endpoint,
+    route: &mut Route,
     state: &mut State,
     requests: &mut UnboundedReceiver<Request>,
 ) -> Result<Socket, End> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
-    let connect = || {
-        timeout(
-            CONNECT_TIMEOUT,
-            tokio_tungstenite::connect_async_with_config(&endpoint.url, Some(config), true),
-        )
-    };
-    let mut connecting = Box::pin(connect());
+    // Looped, as one begun before the phone slept may never get anywhere.
     loop {
-        tokio::select! {
-            connected = &mut connecting => {
-                return match connected {
-                    Ok(Ok((socket, _))) => Ok(socket),
-                    _ => Err(End::Lost),
-                };
+        #[cfg(feature = "remote")]
+        if let Route::Remote(dialer) = &*route {
+            dialer.network_changed().await;
+        }
+        let connecting = timeout(CONNECT_TIMEOUT, async {
+            let url = route.request(&endpoint.url);
+            let pipe = route.pipe(&endpoint.url).await?;
+            tokio_tungstenite::client_async_with_config(url, pipe, Some(config))
+                .await
+                .ok()
+        });
+        tokio::pin!(connecting);
+        loop {
+            tokio::select! {
+                connected = &mut connecting => {
+                    return match connected {
+                        Ok(Some((socket, _))) => Ok(socket),
+                        _ => Err(End::Lost),
+                    };
+                }
+                request = requests.recv() => match request {
+                    None => return Err(End::Gone),
+                    Some(Request::Retry) => break,
+                    Some(request) => { state.note(request); }
+                },
             }
-            request = requests.recv() => match request {
-                None => return Err(End::Gone),
-                // One begun before the phone slept may never get anywhere.
-                Some(Request::Retry) => connecting = Box::pin(connect()),
-                Some(request) => { state.note(request); }
-            },
         }
     }
 }
 
 async fn session(
     endpoint: &Endpoint,
+    route: &mut Route,
     state: &mut State,
     requests: &mut UnboundedReceiver<Request>,
     out: &Out,
     welcomed: &mut bool,
 ) -> End {
-    match drive(endpoint, state, requests, out, welcomed).await {
+    match drive(endpoint, route, state, requests, out, welcomed).await {
         Ok(Gone) => End::Gone,
         Err(end) => end,
     }
@@ -246,12 +314,13 @@ async fn session(
 
 async fn drive(
     endpoint: &Endpoint,
+    route: &mut Route,
     state: &mut State,
     requests: &mut UnboundedReceiver<Request>,
     out: &Out,
     welcomed: &mut bool,
 ) -> Result<Gone, End> {
-    let mut socket = open(endpoint, state, requests).await?;
+    let mut socket = open(endpoint, route, state, requests).await?;
     let hello = ClientFrame::Hello(Hello {
         protocol: PROTOCOL_VERSION,
         token: endpoint.token.clone(),
@@ -311,6 +380,13 @@ async fn drive(
                     let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
                     return Ok(Gone);
                 };
+                // Its network may be another one by now.
+                #[cfg(feature = "remote")]
+                if matches!(request, Request::Retry)
+                    && let Route::Remote(dialer) = &*route
+                {
+                    dialer.network_changed().await;
+                }
                 // A phone that slept may hold a connection that is long dead.
                 if matches!(request, Request::Retry) && proof.is_none() {
                     let ping = socket.send(Message::Ping(Default::default()));

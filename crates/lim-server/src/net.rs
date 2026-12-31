@@ -3,16 +3,21 @@
 use std::collections::HashSet;
 use std::net::{SocketAddr, TcpListener as StdListener};
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use lim_proto::*;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
+use crate::remote::{self, Reach};
 use crate::{attachment, commands, git, terminal};
 
 use crate::{Inner, content_node, error, internal};
@@ -22,6 +27,64 @@ const BACKLOG: usize = 20_000;
 /// Frames a client may have waiting and still be sent screens.
 const SCREENS_WAITING: usize = 64;
 const MAX_FRAME: usize = 16 << 20;
+/// What may be read before the hello is accepted.
+const UNKNOWN: usize = 64 << 10;
+
+/// What a connection has to show.
+pub(crate) enum Who {
+    /// On TCP: the token.
+    Token,
+    /// Over iroh, which has proved the device's key: that it is paired.
+    Device {
+        id: String,
+        /// Held until it is let in.
+        _permit: tokio::sync::OwnedSemaphorePermit,
+    },
+}
+
+/// A stream that fails after [`UNKNOWN`] bytes, until it is opened.
+struct Gate<S> {
+    inner: S,
+    left: Arc<AtomicUsize>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Gate<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let left = self.left.load(Ordering::Relaxed);
+        if left == 0 {
+            return Poll::Ready(Err(std::io::Error::other("too much before the hello")));
+        }
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if left != usize::MAX {
+            let got = buf.filled().len() - before;
+            self.left.store(left.saturating_sub(got), Ordering::Relaxed);
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Gate<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, data)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
 
 pub(crate) struct Subscriber {
     id: u64,
@@ -113,12 +176,18 @@ pub struct NetHandle {
     addrs: Vec<SocketAddr>,
     stop: watch::Sender<bool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    remote: remote::Address,
 }
 
 impl NetHandle {
     /// The address of each listener, loopback first.
     pub fn addrs(&self) -> &[SocketAddr] {
         &self.addrs
+    }
+
+    /// Where paired devices reach it over iroh, while it is up.
+    pub fn remote_address(&self) -> Option<iroh::EndpointAddr> {
+        self.remote.lock().expect("not poisoned").clone()
     }
 
     /// Blocks until the process is asked to stop.
@@ -155,7 +224,7 @@ fn bind(listen: SocketAddr) -> std::io::Result<Vec<StdListener>> {
     Ok(listeners)
 }
 
-pub(crate) fn start(inner: Arc<Inner>) -> Result<NetHandle, Error> {
+pub(crate) fn start(inner: Arc<Inner>, reach: Reach) -> Result<NetHandle, Error> {
     let listen = inner.config.listen;
     let listeners = bind(listen).map_err(|e| {
         error(
@@ -174,6 +243,8 @@ pub(crate) fn start(inner: Arc<Inner>) -> Result<NetHandle, Error> {
         .build()
         .map_err(internal)?;
     let (stop, stopped) = watch::channel(false);
+    let address = remote::Address::default();
+    let remote = address.clone();
     let thread = std::thread::spawn(move || {
         runtime.block_on(async {
             for listener in listeners {
@@ -184,8 +255,7 @@ pub(crate) fn start(inner: Arc<Inner>) -> Result<NetHandle, Error> {
                     Err(e) => eprintln!("lim-server: {e}"),
                 }
             }
-            let mut stopped = stopped.clone();
-            let _ = stopped.wait_for(|s| *s).await;
+            remote::run(inner, reach, remote, stopped).await;
         });
         // Dropping the runtime drops every connection.
     });
@@ -193,6 +263,7 @@ pub(crate) fn start(inner: Arc<Inner>) -> Result<NetHandle, Error> {
         addrs,
         stop,
         thread: Some(thread),
+        remote: address,
     })
 }
 
@@ -205,7 +276,7 @@ async fn accept(inner: Arc<Inner>, listener: TcpListener, stopped: watch::Receiv
                 tokio::spawn(async move {
                     let mut stopped = stopped;
                     tokio::select! {
-                        result = connection(inner, stream) => {
+                        result = connection(inner, stream, Who::Token) => {
                             if let Err(e) = result {
                                 eprintln!("lim-server: {peer}: {e}");
                             }
@@ -223,14 +294,20 @@ async fn accept(inner: Arc<Inner>, listener: TcpListener, stopped: watch::Receiv
 }
 
 /// Compares in a time that does not depend on where they differ.
-fn same_token(a: &str, b: &str) -> bool {
+pub(crate) fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-async fn connection(
+pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     inner: Arc<Inner>,
-    stream: TcpStream,
+    stream: S,
+    who: Who,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let left = Arc::new(AtomicUsize::new(UNKNOWN));
+    let stream = Gate {
+        inner: stream,
+        left: left.clone(),
+    };
     let mut config = WebSocketConfig::default();
     config.max_message_size = Some(MAX_FRAME);
     config.max_frame_size = Some(MAX_FRAME);
@@ -257,10 +334,18 @@ async fn connection(
                     hello.protocol
                 ),
             ))
-        } else if !same_token(&hello.token, &inner.config.token) {
-            Err(error(ErrorCode::Unauthorized, "wrong token"))
         } else {
-            Ok(hello)
+            match &who {
+                Who::Token if !same_token(&hello.token, &inner.config.token) => {
+                    Err(error(ErrorCode::Unauthorized, "wrong token"))
+                }
+                Who::Device { id, .. }
+                    if !remote::admit(&inner.config.data_dir, id, &hello.token, &hello.client) =>
+                {
+                    Err(error(ErrorCode::Unauthorized, "this device is not paired"))
+                }
+                _ => Ok(hello),
+            }
         }
     });
     let hello = match hello {
@@ -272,6 +357,8 @@ async fn connection(
             return Ok(());
         }
     };
+    left.store(usize::MAX, Ordering::Relaxed);
+    drop(who);
     let (tx, mut rx) = mpsc::channel(BACKLOG);
     let id = u64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into()?);
     {
