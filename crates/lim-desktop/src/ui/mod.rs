@@ -100,6 +100,8 @@ pub struct App {
     snapping: Task<()>,
     /// The notes being written in or not saved yet.
     notes: writing::Pages,
+    /// The units of notes with words highlighted.
+    marks: RefCell<HashMap<(NodeId, usize), note::Mark>>,
     /// The list of recipients.
     pick_scroll: ScrollHandle,
     hand_on_done: HashMap<CommandId, Hand>,
@@ -298,6 +300,7 @@ impl App {
             restore: true,
             snapping: Task::ready(()),
             notes: writing::Pages::default(),
+            marks: RefCell::default(),
             pick_scroll: ScrollHandle::new(),
             hand_on_done: HashMap::new(),
             watch: Watch::default(),
@@ -930,6 +933,8 @@ impl App {
             self.texts.retain(|(n, _), _| n != node);
         }
         self.subscribed = wanted;
+        let marks = self.marks.get_mut();
+        marks.retain(|(n, _), _| self.subscribed.contains(n));
         self.drop_panes();
         self.scrolls.retain(|c, _| self.view.cols.contains(c));
         self.tails.retain(|c, _| self.view.cols.contains(c));

@@ -1,8 +1,11 @@
 //! A note: rendered markdown with margin comments, and a field in the place of
 //! the unit being written in (see `writing.rs`). Files and artifacts are shown here too, read only.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::text::TextView;
+use gpui_kit::base::text::{RangeHighlight, TextView, TextViewSelection, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -13,8 +16,17 @@ use super::menu::Target;
 use super::threads::Card;
 use super::{App, replica};
 use crate::keys::Ctx;
-use crate::margin::{Margin, unit_of};
-use crate::view_state::{Col, Writing, comments};
+use crate::margin::{Drawn, Margin, phrase, unit_of};
+use crate::view_state::{Col, Phrase, Writing, comments};
+
+/// The state of a unit's text view, and its highlights.
+pub(super) struct Mark {
+    state: Entity<TextViewState>,
+    /// Ranges of its text, and whether each is of the picked thread.
+    wanted: Vec<(Range<usize>, bool)>,
+    set: Vec<RangeHighlight>,
+    _parsed: Subscription,
+}
 
 impl App {
     pub(super) fn who(&self, author: &Actor) -> String {
@@ -136,6 +148,17 @@ impl App {
                         && markdown[unit.range.end..n.range.start].trim_matches('\r') == "\n"
                 });
             let here: Vec<_> = margin.iter().flat_map(|m| m.comments(j)).collect();
+            // The words that are commented on, or about to be.
+            let asked = match self.writing() {
+                Some(Writing::Block { node, anchor, .. }) if *node == id => Some((anchor, true)),
+                _ => None,
+            };
+            let marks: Vec<(Range<usize>, bool)> = here
+                .iter()
+                .map(|c| (&c.anchor, picked.as_ref() == Some(&c.id)))
+                .chain(asked)
+                .filter_map(|(anchor, strong)| Some((phrase(markdown, unit, anchor)?, strong)))
+                .collect();
             let here: Vec<_> = here
                 .into_iter()
                 .map(|c| {
@@ -154,16 +177,16 @@ impl App {
                 .ml(px(18. * unit.depth as f32))
                 .when(matches!(unit.kind, Kind::Heading(2..)), |d| d.pt(px(12.)))
                 .map(|d| {
-                    let source = &markdown[unit.range.clone()];
                     if field_at != Some(j) {
-                        return d.child(self.unit(&id, j, unit, source, cx));
+                        return d.child(self.unit(&id, j, unit, markdown, &marks, cx));
                     }
+                    let source = &markdown[unit.range.clone()];
                     let drawing = source
                         .trim_start_matches(['`', '~', ' '])
                         .starts_with("mermaid");
                     d.child(self.unit_field(unit.kind, cx))
                         .when(unit.kind == Kind::Fence && drawing, |d| {
-                            d.child(self.unit(&id, j, unit, source, cx))
+                            d.child(self.unit(&id, j, unit, markdown, &marks, cx))
                         })
                 })
                 .children(clashes.iter().enumerate().filter_map(|(n, clash)| {
@@ -416,52 +439,151 @@ impl App {
             .font_weight(FontWeight::SEMIBOLD)
     }
 
+    /// Unit `j` of a note, with the words at `marks` of the note highlighted.
     fn unit(
         &self,
         node: &NodeId,
         j: usize,
         unit: &Unit,
-        source: &str,
+        markdown: &str,
+        marks: &[(Range<usize>, bool)],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let view = |text: String| {
-            TextView::markdown((SharedString::from(node.to_string()), j), text)
-                .markdown_extensions(self.extensions(node, cx))
-                .selectable(true)
+        let drawn = Arc::new(Drawn::new(markdown, unit));
+        let marks = marks.iter().filter_map(|(range, strong)| {
+            let range = drawn.to_drawn(range.clone())?;
+            Some((range, *strong))
+        });
+        let state = self.mark_state(node, j, &drawn.text, marks.collect(), cx);
+        let view = match &state {
+            Some(state) => TextView::new(state),
+            None => {
+                let id = (SharedString::from(node.to_string()), j);
+                TextView::markdown(id, drawn.text.clone())
+            }
         };
+        let (this, on) = (cx.weak_entity(), node.clone());
+        let selected = drawn.clone();
+        let view = view
+            .markdown_extensions(self.extensions(node, cx))
+            .selectable(true)
+            .on_selection_change(move |selection, _, cx| {
+                let _ = this.update(cx, |app, _| app.selected(&on, j, &selected, selection));
+            });
         match unit.kind {
-            Kind::Heading(level) => {
-                let text = source.trim_start().trim_start_matches('#').trim();
-                self.heading(level)
-                    .child(view(text.to_string()))
-                    .into_any_element()
-            }
+            Kind::Heading(level) => self.heading(level).child(view).into_any_element(),
             _ => {
-                let (mut text, cut) = outdent(source);
-                // Offsets in what is drawn, less those in the source.
-                let mut longer = 0;
-                if let Some(number) = unit.number {
-                    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-                    let number = number.to_string();
-                    longer = number.len() as isize - digits as isize;
-                    text.replace_range(..digits, &number);
-                }
-                if unit.kind == Kind::Code {
-                    text = text.lines().map(|l| format!("    {l}\n")).collect();
-                }
                 let (this, node) = (cx.weak_entity(), node.clone());
-                let start = unit.range.start;
-                view(text)
-                    .on_task_toggle(move |event, window, cx| {
-                        let task = Task {
-                            at: (start + cut + event.marker_range().start + 1)
-                                .saturating_add_signed(-longer),
-                            done: !event.checked(),
-                        };
-                        let _ = this.update(cx, |app, cx| app.tick(&node, task, window, cx));
-                    })
-                    .into_any_element()
+                view.on_task_toggle(move |event, window, cx| {
+                    let inside = event.marker_range().start + 1;
+                    let Some(at) = drawn.to_note(inside..inside + 1) else {
+                        return;
+                    };
+                    let task = Task {
+                        at: at.start,
+                        done: !event.checked(),
+                    };
+                    let _ = this.update(cx, |app, cx| app.tick(&node, task, window, cx));
+                })
+                .into_any_element()
             }
+        }
+    }
+
+    /// Keeps what is selected in a unit, for the next comment.
+    fn selected(
+        &mut self,
+        node: &NodeId,
+        j: usize,
+        drawn: &Drawn,
+        selection: Option<&TextViewSelection>,
+    ) {
+        let range = selection.and_then(|s| drawn.to_note(s.source_range.clone()?));
+        let markdown = match self.notes.all.get(node) {
+            Some(page) => Some(page.draft.text()),
+            None => replica!(self).note(node).map(|n| n.markdown.as_str()),
+        };
+        let found = range.and_then(|range| {
+            let words = markdown?.get(range.clone())?;
+            let start = range.start + (words.len() - words.trim_start().len());
+            let quote = words.trim().to_string();
+            (!quote.is_empty()).then(|| Phrase {
+                node: node.clone(),
+                unit: j,
+                start,
+                quote,
+            })
+        });
+        match found {
+            Some(found) => self.view.phrase = Some(found),
+            None => {
+                let was = self.view.phrase.as_ref();
+                if was.is_some_and(|p| p.node == *node && p.unit == j) {
+                    self.view.phrase = None;
+                }
+            }
+        }
+    }
+
+    /// The text view state of a unit that has highlights: one is kept only for
+    /// those, to set them on.
+    fn mark_state(
+        &self,
+        node: &NodeId,
+        j: usize,
+        text: &str,
+        wanted: Vec<(Range<usize>, bool)>,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TextViewState>> {
+        let key = (node.clone(), j);
+        if wanted.is_empty() {
+            self.marks.borrow_mut().remove(&key);
+            return None;
+        }
+        let state = {
+            let mut marks = self.marks.borrow_mut();
+            let mark = marks.entry(key.clone()).or_insert_with(|| {
+                let state = cx.new(|cx| TextViewState::markdown(text, cx));
+                // The text is parsed aside, and highlighted when that is done.
+                let key = key.clone();
+                let parsed = cx.observe(&state, move |app, _, cx| app.highlight(&key, cx));
+                Mark {
+                    state,
+                    wanted: Vec::new(),
+                    set: Vec::new(),
+                    _parsed: parsed,
+                }
+            });
+            mark.wanted = wanted;
+            mark.state.clone()
+        };
+        state.update(cx, |s, cx| s.set_text(text, cx));
+        self.highlight(&key, cx);
+        Some(state)
+    }
+
+    fn highlight(&self, key: &(NodeId, usize), cx: &mut Context<Self>) {
+        let color = self.palette.needdot;
+        let mut marks = self.marks.borrow_mut();
+        let Some(mark) = marks.get_mut(key) else {
+            return;
+        };
+        let rendered = mark.state.read(cx).rendered_text();
+        let set: Vec<RangeHighlight> = mark
+            .wanted
+            .iter()
+            .filter_map(|(range, strong)| {
+                let range = rendered.range_for_source(range.clone())?;
+                let alpha = if *strong { 0.45 } else { 0.22 };
+                Some(RangeHighlight::new(range, color.opacity(alpha)))
+            })
+            .collect();
+        // Setting them says that the view changed, which would come back here.
+        if set != mark.set {
+            mark.set = set.clone();
+            let _ = mark
+                .state
+                .update(cx, |s, cx| s.set_range_highlights(set, cx));
         }
     }
 
@@ -472,16 +594,4 @@ impl App {
             None => Margin::new(replica!(self), node).map_or(0, |m| m.units.len()),
         }
     }
-}
-
-/// `source` without the indentation of its first line, and how much that was.
-/// Drawn alone, a nested item would otherwise be code.
-fn outdent(source: &str) -> (String, usize) {
-    let space = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
-    let cut = space(source);
-    if cut == 0 {
-        return (source.to_string(), 0);
-    }
-    let lines = source.split('\n').map(|l| &l[space(l).min(cut)..]);
-    (lines.collect::<Vec<_>>().join("\n"), cut)
 }

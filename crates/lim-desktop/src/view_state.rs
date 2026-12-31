@@ -18,7 +18,7 @@ pub mod settings;
 pub mod snooze;
 
 use crate::keys::{Act, Ctx, Keymap, Match};
-use crate::margin::Margin;
+use crate::margin::{self, Margin};
 use crate::overlay::{AgentFlow, Choice as Item_, DefaultField, Kind, Overlay};
 use diff::{At, Doc, Row, Shape};
 
@@ -136,6 +136,16 @@ impl Default for ColState {
             resolved: false,
         }
     }
+}
+
+/// Words selected in a unit of a note.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Phrase {
+    pub node: NodeId,
+    pub unit: usize,
+    /// Where they start in the note.
+    pub start: usize,
+    pub quote: String,
 }
 
 /// Where the comment being typed goes.
@@ -258,6 +268,8 @@ pub struct ViewState {
     /// The recipient picked for the drafts of a note, and whether the others
     /// are listed.
     pub bar: Option<(NodeId, comments::Picker)>,
+    /// What is selected in a note, which a comment is then about.
+    pub phrase: Option<Phrase>,
     /// The thread picked among those beside one unit of a note.
     pub thread: Option<CommentId>,
     pub closed: HashSet<NodeId>,
@@ -2239,7 +2251,7 @@ impl ViewState {
         let Some(col) = self.active().cloned() else {
             return Vec::new();
         };
-        let st = self.state(&col);
+        let st = self.state(&col).clone();
         match column_kind(replica, &col) {
             ColumnKind::Note => {
                 let note = replica.note(&col.node);
@@ -2248,12 +2260,31 @@ impl ViewState {
                 let (Some(note), Some(unit)) = (note, unit) else {
                     return Self::toast("Nothing to comment on here: press e to write");
                 };
-                let anchor = Anchor::Text {
+                let mut anchor = Anchor::Text {
                     revision: note.revision,
                     start: unit.range.start,
                     end: unit.range.end,
                     quote: note.markdown[unit.range.clone()].into(),
                 };
+                // Only the words selected there, if they are still in it.
+                let phrase = self.phrase.take();
+                let phrase = phrase.filter(|p| p.node == col.node && p.unit == st.cursor);
+                if let Some(Phrase { start, quote, .. }) = phrase {
+                    let asked = Anchor::Text {
+                        revision: note.revision,
+                        start,
+                        end: start + quote.len(),
+                        quote: quote.clone(),
+                    };
+                    if let Some(at) = margin::phrase(&note.markdown, unit, &asked) {
+                        anchor = Anchor::Text {
+                            revision: note.revision,
+                            start: at.start,
+                            end: at.end,
+                            quote,
+                        };
+                    }
+                }
                 let to = comments::Picker::new(replica.default_recipient(&col.node));
                 self.writing = Some(Writing::Block {
                     node: col.node,

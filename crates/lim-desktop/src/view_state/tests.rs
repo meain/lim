@@ -564,6 +564,33 @@ fn drafts_go_to_an_agent_in_one_prompt() {
 }
 
 #[test]
+fn a_comment_is_about_the_words_selected() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.press("j j");
+    let markdown = s.replica.note(&"plan".into()).unwrap().markdown.clone();
+    let start = markdown.find("20 invites").unwrap();
+    s.view.phrase = Some(Phrase {
+        node: "plan".into(),
+        unit: 2,
+        start,
+        quote: "20 invites".into(),
+    });
+    s.press("c");
+    let Some(Writing::Block { anchor, .. }) = &s.view.writing else {
+        panic!("{:?}", s.view.writing);
+    };
+    assert_eq!(anchor.quote(), "20 invites");
+    // The next one, with nothing selected, is about the whole paragraph.
+    s.view.writing = None;
+    s.press("c");
+    let Some(Writing::Block { anchor, .. }) = &s.view.writing else {
+        panic!("{:?}", s.view.writing);
+    };
+    assert!(anchor.quote().starts_with("Each workspace"));
+}
+
+#[test]
 fn a_step_is_ticked_and_a_comment_on_lost_text_stays_reachable() {
     let mut s = Sim::new();
     s.view.act = Some(1);
