@@ -264,7 +264,7 @@ From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim
 
 A terminal shows its screen with a command line and the keys a phone lacks.
 
-In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. The phone does not yet comment on selected words or on pages, show a thread's state, or send drafts.
+In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. The phone does not yet comment on selected words or on pages, or send drafts.
 
 Typing `/` in a message lists the agent's commands on the phone too.
 
