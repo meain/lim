@@ -144,7 +144,8 @@ private fun ColumnScope.Chat(
     val list = rememberLazyListState()
     val items = detail.items.map { it.second }
     val entries = entries(items, jobs)
-    val foots = turnFoots(detail.json.optJSONArray("turns").objects(), items)
+    // Not counted again for each word that streams in.
+    val foots = remember(detail.json, items.size) { turnFoots(detail.json.optJSONArray("turns").objects(), items) }
     val newest = detail.items.lastOrNull()?.let { it.first to it.second.getJSONObject("body").optString("text").length }
     // Whether it has been taken to its end, which comes before looking further back.
     var settled by remember { mutableStateOf(false) }
