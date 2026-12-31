@@ -157,6 +157,12 @@ impl App {
             _ if replica.is_archived(id) => None,
             _ => Some(entry(Act::Archive, "Archive", IconName::Archive)),
         };
+        let done = |id: &NodeId| {
+            replica.node(id).map(|n| {
+                let label = if n.mark.done { "Not done" } else { "Mark done" };
+                entry(Act::MarkDone, label, IconName::Check)
+            })
+        };
         let delete = entry(Act::Delete, "Delete", IconName::Trash);
         // What only this kind of node can do.
         let own = |id: &NodeId| match replica.node(id).map(|n| &n.kind) {
@@ -182,7 +188,11 @@ impl App {
             Target::Row(id) if replica.node(id).is_some() => vec![
                 vec![rename, move_node, pin(id)],
                 own(id),
-                archive(id).into_iter().chain([delete]).collect(),
+                done(id)
+                    .into_iter()
+                    .chain(archive(id))
+                    .chain([delete])
+                    .collect(),
             ],
             Target::Row(_) => Vec::new(),
             Target::Add(_) => vec![new_entries()],
@@ -276,6 +286,7 @@ impl App {
                 let manage = if main {
                     [pin(&col.node), rename, move_node]
                         .into_iter()
+                        .chain(done(&col.node))
                         .chain(archive(&col.node))
                         .chain([delete])
                         .collect()
@@ -385,7 +396,14 @@ impl App {
                 // Marking is of the node, whatever its column shows.
                 if matches!(
                     act,
-                    MarkRed | MarkGreen | MarkPurple | MarkTeal | MarkPink | MarkEmoji | MarkClear
+                    MarkRed
+                        | MarkGreen
+                        | MarkPurple
+                        | MarkTeal
+                        | MarkPink
+                        | MarkEmoji
+                        | MarkClear
+                        | MarkDone
                 ) {
                     let effects =
                         self.view

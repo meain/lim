@@ -63,6 +63,7 @@ actions! {
     MarkTeal "mark_teal" ["space k t"] [] "Mark teal";
     MarkPink "mark_pink" ["space k i"] [] "Mark pink";
     MarkEmoji "mark_emoji" ["space k e"] [] "Mark with an emoji";
+    MarkDone "mark_done" ["space k d"] [] "Mark done or not";
     MarkClear "mark_clear" ["space k x"] [] "Clear the mark";
     Interrupt "interrupt" ["space i", "I"] [] "Stop the agent";
     Resume "resume" ["space u"] [] "Resume the agent";

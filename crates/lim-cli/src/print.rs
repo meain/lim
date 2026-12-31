@@ -57,6 +57,9 @@ pub fn tree(replica: &Replica, root: Option<&NodeId>, archived: bool, json: bool
             if replica.is_archived(&node.id) {
                 line += "  (archived)";
             }
+            if node.mark.done {
+                line += "  (done)";
+            }
             line
         })
         .collect();

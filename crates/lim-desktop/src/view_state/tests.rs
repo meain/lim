@@ -1254,3 +1254,22 @@ fn archiving_what_runs_is_asked_about_and_undone_with_u() {
     s.press("u");
     assert_eq!(s.toasts.last().unwrap(), "Nothing to undo");
 }
+
+#[test]
+fn done_is_toggled_and_outlives_other_marks() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+    let id = NodeId::new("plan");
+    s.view.put_cursor(&id, &s.replica);
+    let mark = |s: &Sim| s.replica.node(&"plan".into()).unwrap().mark.clone();
+    s.press("space k d");
+    assert!(mark(&s).done);
+    s.press("space k r");
+    assert!(mark(&s).done && mark(&s).color.is_some());
+    s.press("space k x");
+    assert!(mark(&s).done && mark(&s).color.is_none());
+    assert!(!s.replica.is_archived(&id), "it stays in the tree");
+    s.press("space k d");
+    assert!(!mark(&s).done);
+}

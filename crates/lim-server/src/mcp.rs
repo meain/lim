@@ -729,6 +729,7 @@ fn tree(state: &State, own: &NodeId) -> String {
             .as_deref()
             .into_iter()
             .chain(color)
+            .chain(node.mark.done.then_some("done"))
             .collect();
         let marked = match marks.is_empty() {
             true => String::new(),

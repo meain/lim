@@ -680,8 +680,8 @@ impl ViewState {
             return Vec::new();
         };
         let mark = Mark {
-            color: n.mark.color,
             emoji: Some(emoji),
+            ..n.mark.clone()
         };
         vec![send(Command::SetMark { node, mark })]
     }
@@ -1874,11 +1874,26 @@ impl ViewState {
                     self.put_cursor(&id, replica);
                 }
             }
+            MarkDone => {
+                let Some(n) = node else { return none };
+                let mark = Mark {
+                    done: !n.mark.done,
+                    ..n.mark.clone()
+                };
+                return vec![send(Command::SetMark {
+                    node: n.id.clone(),
+                    mark,
+                })];
+            }
             MarkRed | MarkGreen | MarkPurple | MarkTeal | MarkPink | MarkClear => {
                 let Some(n) = node else { return none };
                 // A colour goes with the emoji there may be; clearing takes both.
+                // Neither says whether it is done.
                 let mark = match act {
-                    MarkClear => Mark::default(),
+                    MarkClear => Mark {
+                        done: n.mark.done,
+                        ..Mark::default()
+                    },
                     _ => Mark {
                         color: Some(match act {
                             MarkRed => MarkColor::Red,
@@ -1887,7 +1902,7 @@ impl ViewState {
                             MarkTeal => MarkColor::Teal,
                             _ => MarkColor::Pink,
                         }),
-                        emoji: n.mark.emoji.clone(),
+                        ..n.mark.clone()
                     },
                 };
                 return vec![send(Command::SetMark {

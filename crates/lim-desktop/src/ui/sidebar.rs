@@ -574,6 +574,8 @@ impl App {
                 );
                 // Greyed with everything under what is archived.
                 let faded = replica.is_archived(&n.id);
+                // Fainter too, but it still says what it is doing.
+                let done = replica.path(&n.id).iter().any(|p| p.mark.done);
                 let menu_on = matches!(
                     self.menu_target(),
                     Some(Target::Row(id) | Target::Add(id)) if *id == n.id
@@ -618,14 +620,14 @@ impl App {
                 let glyph = match &n.mark.emoji {
                     Some(emoji) => div()
                         .text_size(px(12.))
-                        .when(faded, |d| d.opacity(0.4))
+                        .when(faded || done, |d| d.opacity(0.4))
                         .child(emoji.clone())
                         .into_any_element(),
                     None => {
                         // A top-level row's colour is in its title and edge.
                         let color = color.filter(|_| depth > 0 && !faded);
                         div()
-                            .when(faded, |d| d.opacity(0.5))
+                            .when(faded || done, |d| d.opacity(0.5))
                             .child(icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)))
                             .into_any_element()
                     }
@@ -749,7 +751,7 @@ impl App {
                                         |d| d.font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .when_some(color, |d, c| d.text_color(c))
-                                    .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
+                                    .when(faded || done, |d| d.text_color(p.ink3).opacity(0.6))
                                     .child(title),
                             )
                             .children(live),

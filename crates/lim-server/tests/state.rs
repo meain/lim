@@ -86,6 +86,7 @@ fn the_tree_and_notes_survive_a_restart() {
         Command::SetMark {
             node: c.clone(),
             mark: Mark {
+                done: false,
                 color: Some(MarkColor::Teal),
                 emoji: None,
             },

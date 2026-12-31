@@ -23,7 +23,8 @@ pub struct Node {
     pub mark: Mark,
 }
 
-/// A colour, an emoji or both, to find a node again.
+/// What the user put on a row: a colour and an emoji to find it again, and
+/// whether it is done with.
 #[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
 pub struct Mark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,11 +32,14 @@ pub struct Mark {
     /// Stands where the icon of the node's kind would.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emoji: Option<String>,
+    /// Kept in the tree, faded, with everything under it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 impl Mark {
     pub fn is_empty(&self) -> bool {
-        self.color.is_none() && self.emoji.is_none()
+        self.color.is_none() && self.emoji.is_none() && !self.done
     }
 
     /// Whether `text` is short and holds no words, so that it fits an icon's place.
