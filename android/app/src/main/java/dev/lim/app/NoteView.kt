@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -39,6 +43,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -170,6 +175,13 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
     var field by remember(writing.version) { mutableStateOf(now()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    // The field alone scrolls above the keyboard; the buttons under it must too.
+    val whole = remember { BringIntoViewRequester() }
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(keyboard, field.text) {
+        delay(100)
+        whole.bringIntoView()
+    }
     val raw = unit.kind is UnitKind.Fence || unit.kind is UnitKind.Table || unit.kind is UnitKind.Code
     val type = MaterialTheme.typography
     val level = (unit.kind as? UnitKind.Heading)?.level?.toInt()
@@ -188,7 +200,7 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
         level != null -> type.titleSmall
         else -> type.bodyLarge
     }
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().bringIntoViewRequester(whole)) {
         OutlinedTextField(
             field,
             { next ->
