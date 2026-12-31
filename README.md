@@ -46,11 +46,14 @@ lim-cli archive <node>                # `restore` brings it back
 lim-cli schedules
 lim-cli schedule "day-plan" --cron "0 8 * * 1-5" --skip-missed
 lim-cli schedule "day-plan" --prompt - < prompt.md
+lim-cli done <node>                   # also rename, move, mark, pin, edit
+lim-cli send <agent> "see this" --image shot.png
+lim-cli review <agent>                # then accept, or send-back with a note
 ```
 
 A node is named by its id, the start of it, or its title. `--json` is there for scripts and agents, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer.
 
-`lim-cli answer` refuses to run inside an agent, so that one does not approve its own requests by accident. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
+`lim-cli answer`, `accept` and `send-back` refuse to run inside an agent, so that one does not approve its own requests or changes by accident. What cannot be undone asks for `--yes`. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 ## Run from source
 

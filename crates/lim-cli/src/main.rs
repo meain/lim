@@ -2,6 +2,7 @@
 
 mod args;
 mod link;
+mod manage;
 mod print;
 
 use std::io::{Read as _, Write as _};
@@ -55,12 +56,44 @@ fn run(args: Args) -> Result<u8, String> {
         ("stop", [name]) => return stop(&args, name),
         ("note", [text]) => return note(&args, text),
         ("inbox", []) => return inbox(&args),
-        ("archive", [name]) => return set_archived(&args, name, true),
-        ("restore", [name]) => return set_archived(&args, name, false),
-        ("schedules", []) => return schedules(&args),
-        ("schedule", [name]) => return schedule(&args, name),
         ("answer", [ask]) => return answer(&args, ask, None),
         ("answer", [ask, option]) => return answer(&args, ask, Some(option)),
+        ("stop", [name, job]) => return manage::stop_job(&args, name, job),
+        ("archive", [name]) => return manage::archive(&args, name, true),
+        ("restore", [name]) => return manage::archive(&args, name, false),
+        ("done", [name]) => return manage::set_done(&args, name, true),
+        ("undone", [name]) => return manage::set_done(&args, name, false),
+        ("pin", [name]) => return manage::pin(&args, name, true),
+        ("unpin", [name]) => return manage::pin(&args, name, false),
+        ("mark", [name]) => return manage::mark(&args, name),
+        ("rename", [name, title]) => return manage::rename(&args, name, title),
+        ("move", [name]) => return manage::move_node(&args, name, None),
+        ("move", [name, parent]) => return manage::move_node(&args, name, Some(parent)),
+        ("delete", [name]) => return manage::delete(&args, name),
+        ("edit", [name, text]) => return manage::edit(&args, name, text),
+        ("terminal", []) => return manage::terminal(&args, None),
+        ("terminal", [run]) => return manage::terminal(&args, Some(run)),
+        ("file", [path]) => return manage::file(&args, path),
+        ("restart", [name]) => return manage::restart(&args, name),
+        ("resume", [name]) => return manage::resume(&args, name),
+        ("model", [name, id]) => return manage::model(&args, name, id),
+        ("mode", [name, id]) => return manage::mode(&args, name, id),
+        ("seen", [name]) => return manage::seen(&args, name),
+        ("jobs", [name]) => return manage::jobs(&args, name),
+        ("comments", [name]) => return manage::comments(&args, name),
+        ("comment", [name, text]) => return manage::comment(&args, name, text),
+        ("reply", [name, id, text]) => return manage::reply(&args, name, id, text),
+        ("resolve", [name, id]) => return manage::resolve(&args, name, id),
+        ("review", [name]) => return manage::review(&args, name),
+        ("accept", [name]) => return manage::decide(&args, name, None),
+        ("send-back", [name, note]) => return manage::decide(&args, name, Some(note)),
+        ("schedules", []) => return manage::schedules(&args),
+        ("schedule", [name]) => return manage::schedule(&args, name),
+        ("schedule-add", [title]) => return manage::schedule_add(&args, title),
+        ("schedule-delete", [name]) => return manage::schedule_delete(&args, name),
+        ("schedule-run", [name]) => return manage::schedule_run(&args, name),
+        ("defaults", []) => return manage::defaults(&args, None),
+        ("defaults", [agent]) => return manage::defaults(&args, Some(agent)),
         _ => return Err(format!("wrong arguments for {command}\n\n{USAGE}")),
     }
     Ok(0)
@@ -123,6 +156,7 @@ fn start(args: &Args, prompt: &str) -> Result<u8, String> {
         .as_deref()
         .map(|name| link.node(name))
         .transpose()?;
+    let prompt = manage::with_images(args, &mut link, prompt)?;
     let node = link.create(
         parent,
         NewNode::Agent(StartAgent {
@@ -131,7 +165,7 @@ fn start(args: &Args, prompt: &str) -> Result<u8, String> {
             prompt: Some(prompt),
             model: args.model.clone(),
             mode: args.mode.clone(),
-            effort: None,
+            effort: args.effort.clone(),
         }),
     )?;
     if !args.wait {
@@ -166,6 +200,7 @@ fn send(args: &Args, name: &str, text: &str) -> Result<u8, String> {
     let node = link.agent(name)?;
     // Before sending, so that the prompt is seen arriving.
     link.load(&node)?;
+    let text = manage::with_images(args, &mut link, text)?;
     link.run(Command::Prompt {
         node: node.clone(),
         text: text.clone(),
@@ -229,83 +264,6 @@ fn note(args: &Args, text: &str) -> Result<u8, String> {
     };
     if let Some(node) = node {
         created(args, &node);
-    }
-    Ok(0)
-}
-
-fn set_archived(args: &Args, name: &str, archived: bool) -> Result<u8, String> {
-    let mut link = Link::open(args)?;
-    let node = link.node(name)?;
-    link.run(Command::SetArchived {
-        node: node.clone(),
-        archived,
-    })?;
-    done(args, &node);
-    Ok(0)
-}
-
-fn schedules(args: &Args) -> Result<u8, String> {
-    let link = Link::open(args)?;
-    let all = link.replica().schedules();
-    if args.json {
-        out(json!(all));
-    } else {
-        for schedule in all {
-            out(print::schedule_line(schedule));
-        }
-    }
-    Ok(0)
-}
-
-/// Shows a schedule, after changing what the options say to.
-fn schedule(args: &Args, name: &str) -> Result<u8, String> {
-    let mut link = Link::open(args)?;
-    let mut wanted = link.schedule(name)?;
-    let before = wanted.clone();
-    if let Some(title) = &args.title {
-        wanted.title = text_of(title)?;
-    }
-    if let Some(cron) = &args.cron {
-        wanted.cron.clone_from(cron);
-    }
-    if let Some(prompt) = &args.prompt {
-        wanted.agent.prompt = Some(text_of(prompt)?);
-    }
-    if let Some(harness) = &args.harness {
-        wanted.agent.harness.clone_from(harness);
-    }
-    if let Some(cwd) = &args.cwd {
-        let cwd = cwd
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", cwd.display()))?;
-        wanted.agent.cwd = cwd.to_string_lossy().into_owned();
-    }
-    let chosen = |given: &str| Some(given.to_owned()).filter(|g| !g.is_empty());
-    if let Some(model) = &args.model {
-        wanted.agent.model = chosen(model);
-    }
-    if let Some(mode) = &args.mode {
-        wanted.agent.mode = chosen(mode);
-    }
-    if let Some(effort) = &args.effort {
-        wanted.agent.effort = chosen(effort);
-    }
-    wanted.enabled = args.enabled.unwrap_or(wanted.enabled);
-    wanted.catch_up = args.catch_up.unwrap_or(wanted.catch_up);
-    if wanted != before {
-        link.run(Command::SaveSchedule {
-            schedule: wanted.clone(),
-        })?;
-    }
-    let now = link.schedule(wanted.id.as_str())?;
-    // A server from before the setting takes the rest and drops it.
-    if args.catch_up.is_some_and(|c| c != now.catch_up) {
-        return Err("the running server cannot skip missed runs; restart it".into());
-    }
-    if args.json {
-        out(json!(now));
-    } else {
-        out(print::schedule(&now));
     }
     Ok(0)
 }

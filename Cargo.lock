@@ -4813,6 +4813,7 @@ dependencies = [
 name = "lim-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "lim-client",
  "lim-harness",
  "lim-proto",

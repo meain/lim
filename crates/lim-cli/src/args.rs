@@ -4,17 +4,50 @@ pub const USAGE: &str = "usage: lim-cli COMMAND [options]
 
   tree [NODE]               the tree, or the part under NODE
   show NODE                 a note's text or an agent's transcript
+
+Rows
+  note TEXT                 add a note
+  edit NODE TEXT            replace a note's text
+  terminal [COMMAND]        add a terminal
+  file PATH                 add a file
+  restart NODE              start a stopped terminal again
+  rename NODE TITLE
+  move NODE [PARENT]        without PARENT, to the top level
+  delete NODE --yes         remove it and all under it, for good
+  archive NODE              hide it and all under it, stopping its agents
+  restore NODE              bring an archived node back
+  done NODE, undone NODE    fade it in the tree, or not
+  pin NODE, unpin NODE      show it on the dashboard, or not
+  mark NODE                 with --color or --emoji
+
+Agents
   start PROMPT              start an agent and print its id
   send AGENT TEXT           prompt an agent
   wait AGENT                wait until its turn ends or it needs you
-  stop AGENT                interrupt its turn
-  note TEXT                 add a note
+  stop AGENT [JOB]          interrupt its turn, or stop one job
+  resume AGENT
+  model AGENT ID, mode AGENT ID
+  jobs AGENT                its subagents and background commands
+  seen AGENT                mark what it did as read
   inbox                     what is waiting for you
   answer ASK [OPTION]       answer a permission or a question
-  archive NODE              hide it and all under it, stopping its agents
-  restore NODE              bring an archived node back
-  schedules                 the schedules
-  schedule SCHEDULE         one schedule; with the options below, change it
+
+Reviews and comments
+  review AGENT              write the review of its change, and print it
+  accept AGENT              accept the change
+  send-back AGENT NOTE      return it with a note
+  comments NODE
+  comment NODE TEXT         with --quote, or --path and --line
+  reply NODE COMMENT TEXT
+  resolve NODE COMMENT
+
+Schedules and defaults
+  schedules
+  schedule SCHEDULE         show one; with the options below, change it
+  schedule-add TITLE        needs --cron and --prompt
+  schedule-run SCHEDULE     run it now
+  schedule-delete SCHEDULE --yes
+  defaults [HARNESS]        what new agents get; with options, change it
 
 NODE, AGENT, SCHEDULE: an id, the start of one, or a title. ASK: an id from `inbox`, or
 the agent asking. OPTION: its number, id or label. PROMPT or TEXT `-` reads
@@ -22,7 +55,8 @@ standard input.
 
   --json               print JSON, errors too
   --wait               start, send: wait and print the reply
-  --under NODE         start, note: put it under this node
+  --image FILE         start, send: attach an image; may be repeated
+  --under NODE         start, note, terminal, file, schedule-add: where it goes
   --cwd DIR            start: working directory, default the current one
   --harness ID         start: default the server's
   --model ID           start
@@ -30,6 +64,13 @@ standard input.
   --archived           tree: show archived nodes too
   --text TEXT          answer: a typed reply
   --cancel             answer: dismiss it
+  --yes                delete, schedule-delete
+  --color NAME         mark: red, green, purple, teal, pink or none
+  --emoji TEXT         mark: \"\" takes it off
+  --quote TEXT         comment: on this text of a note
+  --path FILE, --line N
+                       comment: on this line of an agent's change
+  --to AGENT           comment: send it to this agent
   --title TEXT         schedule
   --cron \"M H D M W\"   schedule: when it runs, in the server's time zone
   --prompt TEXT        schedule: what its agent is told
@@ -66,6 +107,14 @@ pub struct Args {
     pub effort: Option<String>,
     pub enabled: Option<bool>,
     pub catch_up: Option<bool>,
+    pub yes: bool,
+    pub color: Option<String>,
+    pub emoji: Option<String>,
+    pub quote: Option<String>,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub to: Option<String>,
+    pub images: Vec<String>,
     pub data_dir: Option<PathBuf>,
     pub port: Option<u16>,
     pub server_bin: Option<PathBuf>,
@@ -80,6 +129,16 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--wait" => parsed.wait = true,
             "--archived" => parsed.archived = true,
             "--cancel" => parsed.cancel = true,
+            "--yes" => parsed.yes = true,
+            "--color" => parsed.color = Some(value()?),
+            "--emoji" => parsed.emoji = Some(value()?),
+            "--quote" => parsed.quote = Some(value()?),
+            "--path" => parsed.path = Some(value()?),
+            "--line" => {
+                parsed.line = Some(value()?.parse().map_err(|e| format!("--line: {e}"))?);
+            }
+            "--to" => parsed.to = Some(value()?),
+            "--image" => parsed.images.push(value()?),
             "--under" => parsed.under = Some(value()?),
             "--cwd" => parsed.cwd = Some(value()?.into()),
             "--harness" => parsed.harness = Some(value()?),

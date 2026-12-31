@@ -104,6 +104,25 @@ impl Link {
         }
     }
 
+    /// Waits up to `patience` for `check` to find something in the tree.
+    pub fn wait_for<T>(
+        &mut self,
+        patience: Duration,
+        what: &str,
+        check: impl Fn(&lim_client::Replica) -> Option<T>,
+    ) -> Result<T, String> {
+        let deadline = Instant::now() + patience;
+        loop {
+            if let Some(found) = check(self.replica()) {
+                return Ok(found);
+            }
+            if Instant::now() > deadline {
+                return Err(format!("the server did not send {what}"));
+            }
+            self.step(Duration::from_millis(100))?;
+        }
+    }
+
     /// Sends a command and returns the node it made.
     pub fn run(&mut self, command: Command) -> Result<Option<NodeId>, String> {
         let id = self.client.send(command);

@@ -255,3 +255,71 @@ fn a_schedule_is_listed_and_changed() {
     assert!(!bad.status.success());
     assert!(w.ok(&["schedule", "sched-1"]).contains("30 9 * * 1"));
 }
+
+fn id_of(w: &World, title: &str) -> String {
+    let listed = w.ok(&["tree", "--archived"]);
+    let line = listed.lines().find(|l| l.contains(title)).unwrap();
+    line.split_whitespace().next().unwrap().to_owned()
+}
+
+#[test]
+fn rows_are_renamed_marked_moved_edited_and_deleted() {
+    let w = world(Vec::new());
+    w.ok(&["note", "first"]);
+    w.ok(&["note", "--under", "Quick notes", "a plan"]);
+    let id = id_of(&w, "a plan");
+    w.ok(&["rename", &id, "The plan"]);
+    w.ok(&["done", &id]);
+    w.ok(&["mark", &id, "--color", "teal"]);
+    w.ok(&["pin", &id]);
+    let node = w.json(&["show", &id]);
+    assert_eq!(node["node"]["mark"]["done"], true);
+    assert_eq!(node["node"]["mark"]["color"], "teal");
+    assert_eq!(node["node"]["pinned"], true);
+    w.ok(&["edit", &id, "rewritten"]);
+    assert_eq!(w.ok(&["show", &id]).trim(), "rewritten");
+    w.ok(&["comment", &id, "why?", "--quote", "written"]);
+    let comment = w.json(&["comments", &id])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.ok(&["reply", &id, &comment, "because"]);
+    w.ok(&["resolve", &id, &comment]);
+    assert!(w.ok(&["comments", &id]).contains("(resolved)"));
+    w.ok(&["move", &id]);
+    assert!(w.ok(&["tree"]).lines().any(|l| l.starts_with(&id)));
+    assert!(!w.run(&["delete", &id]).status.success());
+    w.ok(&["delete", &id, "--yes"]);
+    assert!(!w.ok(&["tree"]).contains(&id));
+}
+
+#[test]
+fn a_schedule_is_added_run_and_deleted() {
+    let w = world(vec![vec![say("done")]]);
+    let added = w.json(&[
+        "schedule-add",
+        "Nightly",
+        "--cron",
+        "0 2 * * *",
+        "--prompt",
+        "look",
+        "--harness",
+        "fake",
+        "--skip-missed",
+    ]);
+    assert_eq!(added["catch_up"], false);
+    assert!(!w.ok(&["schedule-run", "Nightly"]).trim().is_empty());
+    assert!(!w.run(&["schedule-delete", "Nightly"]).status.success());
+    w.ok(&["schedule-delete", "Nightly", "--yes"]);
+    assert!(w.ok(&["schedules"]).trim().is_empty());
+}
+
+#[test]
+fn an_image_goes_with_a_prompt_and_defaults_are_set() {
+    let w = world(vec![vec![say("seen")]]);
+    std::fs::write(w.dir.path().join("shot.png"), b"png").unwrap();
+    let id = w.ok(&["start", "look", "--harness", "fake", "--image", "shot.png"]);
+    assert!(w.ok(&["show", id.trim()]).contains("lim-attachment:cli-"));
+    let set = w.json(&["defaults", "fake", "--model", "small"]);
+    assert_eq!(set["agents"]["fake"]["model"], "small");
+}

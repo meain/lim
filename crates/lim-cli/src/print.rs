@@ -60,6 +60,47 @@ pub fn schedule(s: &Schedule) -> String {
     lines.join("\n")
 }
 
+pub fn job(job: &Job) -> String {
+    let state = format!("{:?}", job.state).to_lowercase();
+    format!("{}  {state:<8} {}", short(job.id.as_str()), job.title)
+}
+
+pub fn comment(comment: &Comment) -> String {
+    let resolved = if comment.resolved { "  (resolved)" } else { "" };
+    let mut text = format!(
+        "{}  on \"{}\"{resolved}\n    {}",
+        short(comment.id.as_str()),
+        comment.anchor.quote(),
+        comment.text
+    );
+    for reply in &comment.replies {
+        text += &format!("\n      > {}", reply.text);
+    }
+    text
+}
+
+pub fn review(doc: &ReviewDoc) -> String {
+    let mut lines = vec![doc.lead.clone()];
+    for e in &doc.examples {
+        let whole = |m: &Marked| format!("{}{}{}", m.prefix, m.mark, m.suffix);
+        lines.push(format!(
+            "\n{}\n  before: {}\n  after:  {}",
+            e.input,
+            whole(&e.before),
+            whole(&e.after)
+        ));
+    }
+    for (head, list) in [
+        ("Unchanged", &doc.unchanged),
+        ("Not sure about", &doc.unsure),
+    ] {
+        if !list.is_empty() {
+            lines.push(format!("\n{head}:\n  {}", list.join("\n  ")));
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn tree(replica: &Replica, root: Option<&NodeId>, archived: bool, json: bool) -> String {
     let base = root.map_or(0, |id| replica.path(id).len().saturating_sub(1));
     let rows = replica.walk().filter(|(_, node)| {
