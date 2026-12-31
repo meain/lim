@@ -18,6 +18,11 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { compose = true }
+    // Compressed, which makes the APK a third of the size.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        dex { useLegacyPackaging = true }
+    }
     // Both are made by ../build.sh.
     sourceSets["main"].jniLibs.srcDir("build/lim/jniLibs")
     sourceSets["main"].java.srcDir("build/lim/kotlin")

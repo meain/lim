@@ -13,7 +13,9 @@ rm -rf "$gen"
 mkdir -p "$gen/jniLibs" "$gen/kotlin"
 targets=()
 for abi in $abis; do targets+=(-t "$abi"); done
-cargo ndk "${targets[@]}" --platform 28 -o "$gen/jniLibs" build --release -p lim-ffi
+# The phone downloads it, so this build is for size; the computer's is not.
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+  cargo ndk "${targets[@]}" --platform 28 -o "$gen/jniLibs" build --release -p lim-ffi
 
 # The bindings are read from a host build, which still has its symbols.
 cargo build -p lim-ffi
