@@ -2,9 +2,13 @@
 //! list with an outline beside it when there is room.
 
 use gpui_kit::base::TestSupportExt as _;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use gpui_kit::App as App_;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -16,7 +20,7 @@ use lim_proto::{
 
 use super::column::button;
 use super::menu::Target;
-use super::{App, replica};
+use super::{App, replica, syntax};
 use crate::keys::Act;
 use crate::view_state::diff::{CodeLine, Doc, Row, unsent};
 use crate::view_state::{Col, Writing, review_doc};
@@ -37,9 +41,43 @@ pub(super) struct DiffView {
     cursor: Option<usize>,
     selected: std::ops::RangeInclusive<usize>,
     writing: Option<usize>,
+    /// The colours of each line of code drawn so far, by its place in the
+    /// document, and whether they are for the dark theme.
+    styles: HashMap<usize, syntax::Styles>,
+    dark: bool,
 }
 
 impl DiffView {
+    /// Colours the stretch of one file's lines that row `ix` is in.
+    fn colour(&mut self, ix: usize, dark: bool, theme: &HighlightTheme) {
+        let Some(Row::Line(at)) = self.doc.rows.get(ix) else {
+            return;
+        };
+        if self.dark != dark {
+            self.dark = dark;
+            self.styles.clear();
+        }
+        if self.styles.contains_key(at) {
+            return;
+        }
+        let file = self.doc.lines[*at].file;
+        let same = |row: &Row| match row {
+            Row::Line(i) if self.doc.lines[*i].file == file => Some(*i),
+            _ => None,
+        };
+        let mut run: Vec<usize> = self.doc.rows[..ix].iter().rev().map_while(same).collect();
+        run.reverse();
+        run.extend(self.doc.rows[ix..].iter().map_while(same));
+        let shown: Vec<(LineKind, String)> = run
+            .iter()
+            .map(|i| &self.doc.lines[*i])
+            .map(|l| (l.kind, l.text.replace('\t', "    ")))
+            .collect();
+        let code: Vec<_> = shown.iter().map(|(k, t)| (*k, t.as_str())).collect();
+        let styles = syntax::diff(&self.doc.lines[*at].path, &code, theme);
+        self.styles.extend(run.into_iter().zip(styles));
+    }
+
     /// Tells the list which rows differ. Only those are measured again, so the
     /// place is kept.
     fn measure_changed(&mut self, doc: &Doc, writing: Option<usize>) {
@@ -136,7 +174,7 @@ impl App {
             .child(block)
     }
 
-    fn code_line(&self, kind: LineKind, text: &str) -> Div {
+    fn code_line(&self, kind: LineKind, text: &str, styles: &syntax::Styles) -> Div {
         let p = self.palette;
         let sign = match kind {
             LineKind::Add => '+',
@@ -148,13 +186,22 @@ impl App {
             .whitespace_nowrap()
             .when(kind == LineKind::Add, |d| d.bg(p.add))
             .when(kind == LineKind::Remove, |d| d.bg(p.del))
-            .child(format!("{sign} {text}"))
+            .child(
+                div()
+                    .flex()
+                    .child(format!("{sign}\u{a0}"))
+                    .child(StyledText::new(text.to_owned()).with_highlights(styles.clone())),
+            )
     }
 
-    fn snippet(&self, name: String, code: &[DiffLine]) -> Div {
-        let rows = code
+    fn snippet(&self, name: String, path: &str, code: &[DiffLine], cx: &App_) -> Div {
+        let lines: Vec<_> = code.iter().map(|l| (l.kind, l.text.as_str())).collect();
+        let theme = &cx.theme().highlight_theme;
+        let styles = self.syntax.diff(path, &lines, theme, self.dark);
+        let rows = lines
             .iter()
-            .map(|l| self.code_line(l.kind, &l.text).into_any_element())
+            .zip(styles.iter())
+            .map(|((kind, text), s)| self.code_line(*kind, text, s).into_any_element())
             .collect();
         self.code_block(name, rows)
     }
@@ -191,6 +238,14 @@ impl App {
             return div().text_color(p.ink2).child("No written review.");
         };
         let st = self.view.state(col);
+        // Examples name no file: the change's first with a grammar stands in.
+        let path = doc
+            .steps
+            .iter()
+            .flat_map(|s| &s.files)
+            .map(|f| f.path.as_str())
+            .find(|p| syntax::language(p).is_some())
+            .unwrap_or_default();
         let examples: Vec<_> = doc
             .examples
             .iter()
@@ -205,10 +260,10 @@ impl App {
                         .text_color(p.ink3)
                         .child(t)
                 };
-                let code = st
-                    .open
-                    .contains(&i)
-                    .then(|| self.snippet(format!("{}-example-{i}", col.node), &e.code));
+                let code = st.open.contains(&i).then(|| {
+                    let name = format!("{}-example-{i}", col.node);
+                    self.snippet(name, path, &e.code, cx)
+                });
                 let col = col.clone();
                 div()
                     .id(("example", i))
@@ -331,7 +386,12 @@ impl App {
             cursor: None,
             selected: 0..=0,
             writing: None,
+            styles: HashMap::new(),
+            dark: false,
         });
+        if !Rc::ptr_eq(&view.doc, &doc) {
+            view.styles.clear();
+        }
         if !Rc::ptr_eq(&view.doc, &doc) || view.writing != writing {
             view.measure_changed(&doc, writing);
         }
@@ -438,6 +498,12 @@ impl App {
                 },
             )
         });
+        let styles = self.diffs.get(col).and_then(|v| match v.doc.rows.get(row) {
+            Some(Row::Line(i)) => v.styles.get(i),
+            _ => None,
+        });
+        let styles = styles.map(Vec::as_slice).unwrap_or_default();
+        let shown_styles = syntax::with(styles, words);
         let col = col.clone();
         let asked = col.clone();
         // Lines are named by their place among the stops.
@@ -471,7 +537,7 @@ impl App {
                     .flex_1()
                     .min_w_0()
                     .pr(px(8.))
-                    .child(StyledText::new(shown).with_highlights(words)),
+                    .child(StyledText::new(shown).with_highlights(shown_styles)),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_line(&col, row, event.modifiers().shift);
@@ -684,6 +750,10 @@ impl App {
                 )
             }
             Row::Line(i) => {
+                let (dark, theme) = (self.dark, cx.theme().highlight_theme.clone());
+                if let Some(view) = self.diffs.get_mut(col) {
+                    view.colour(ix, dark, &theme);
+                }
                 let line = self.code_row(col, &doc.lines[*i], ix, cursor, selected, cx);
                 let threads: Vec<_> = doc
                     .threads

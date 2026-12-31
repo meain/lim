@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Copy, Textarea};
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -357,17 +358,30 @@ impl App {
                                     }))
                             }
                             ToolContent::Diff(diff) => {
-                                let lines = diff.hunks.iter().flat_map(|h| &h.lines);
+                                let lines: Vec<_> = diff
+                                    .hunks
+                                    .iter()
+                                    .flat_map(|h| &h.lines)
+                                    .take(OUTPUT_LINES * 2)
+                                    .map(|l| (l.kind, l.text.as_str()))
+                                    .collect();
+                                let theme = &cx.theme().highlight_theme;
+                                let styles = self.syntax.diff(&diff.path, &lines, theme, self.dark);
                                 block()
                                     .font_family(self.mono())
                                     .child(div().text_color(p.ink).child(diff.path.clone()))
-                                    .children(lines.take(OUTPUT_LINES * 2).map(|l| {
-                                        div()
-                                            .whitespace_nowrap()
-                                            .when(l.kind == LineKind::Add, |d| d.bg(p.add))
-                                            .when(l.kind == LineKind::Remove, |d| d.bg(p.del))
-                                            .child(l.text.clone())
-                                    }))
+                                    .children(lines.iter().zip(styles.iter()).map(
+                                        |((kind, text), styles)| {
+                                            div()
+                                                .whitespace_nowrap()
+                                                .when(*kind == LineKind::Add, |d| d.bg(p.add))
+                                                .when(*kind == LineKind::Remove, |d| d.bg(p.del))
+                                                .child(
+                                                    StyledText::new((*text).to_owned())
+                                                        .with_highlights(styles.clone()),
+                                                )
+                                        },
+                                    ))
                             }
                         });
                     }

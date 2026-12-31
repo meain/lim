@@ -15,6 +15,7 @@ mod schedules;
 mod settings;
 mod sidebar;
 mod slash;
+mod syntax;
 mod terminal;
 mod widget;
 mod writing;
@@ -130,6 +131,7 @@ pub struct App {
     scrolls: HashMap<Col, ScrollHandle>,
     /// Sideways scroll of code blocks, made as they are first shown.
     code_scroll: RefCell<HashMap<String, ScrollHandle>>,
+    syntax: syntax::Cache,
     scroll_lock: AxisLock,
     notches: Notches,
     /// The diff of each review column.
@@ -307,6 +309,7 @@ impl App {
             dash_scroll: ScrollHandle::new(),
             scrolls: HashMap::new(),
             code_scroll: RefCell::default(),
+            syntax: syntax::Cache::default(),
             scroll_lock: AxisLock::default(),
             notches: Notches::default(),
             diffs: HashMap::new(),
