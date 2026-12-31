@@ -469,6 +469,22 @@ fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
 }
 
 #[test]
+fn agents_at_the_top_are_beside_a_note_there() {
+    let mut s = Sim::new();
+    let mut agent = s.replica.node(&"a1".into()).unwrap().clone();
+    agent.id = "top".into();
+    agent.parent = None;
+    let added = Event::NodeAdded {
+        node: agent,
+        index: None,
+    };
+    apply(&mut s, added);
+    let near = comments::nearby(&s.replica, &"flaky".into());
+    // After its own, as a note further down lists them.
+    assert_eq!(near, ["a3".into(), "a4".into(), "top".into()]);
+}
+
+#[test]
 fn the_recipient_is_picked_in_the_box() {
     let mut s = Sim::new();
     s.view.act = Some(1);

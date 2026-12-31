@@ -63,7 +63,7 @@ pub fn nearby(replica: &Replica, node: &NodeId) -> Vec<NodeId> {
         return Vec::new();
     };
     let parent = found.parent.as_ref();
-    let beside = parent.map_or(&[][..], |p| replica.children(Some(p)));
+    let beside = replica.children(parent);
     let all = found
         .author
         .iter()
