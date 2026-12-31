@@ -13,32 +13,12 @@ pub enum Tint {
     Slate,
 }
 
-/// Handed out in turn. Red is left to those who ask for it, as it also means
-/// failed.
-const TURNS: [Tint; 5] = [
-    Tint::Mark(MarkColor::Green),
-    Tint::Mark(MarkColor::Purple),
-    Tint::Mark(MarkColor::Teal),
-    Tint::Mark(MarkColor::Pink),
-    Tint::Slate,
-];
-
-/// The colour of every top-level item: its mark, else the next in turn by age,
-/// so that moving rows around changes nobody's colour.
+/// The colour of every top-level item, as [`Replica::tints`] hands them out.
 pub fn tints(replica: &Replica) -> HashMap<NodeId, Tint> {
-    let mut roots: Vec<_> = replica
-        .children(None)
-        .iter()
-        .filter_map(|id| replica.node(id))
-        .collect();
-    roots.sort_by_key(|n| (n.created_at.0, &n.id));
-    roots
+    replica
+        .tints()
         .into_iter()
-        .enumerate()
-        .map(|(i, n)| {
-            let turn = TURNS[i % TURNS.len()];
-            (n.id.clone(), n.mark.color.map_or(turn, Tint::Mark))
-        })
+        .map(|(id, color)| (id, color.map_or(Tint::Slate, Tint::Mark)))
         .collect()
 }
 

@@ -444,18 +444,28 @@ impl LimClient {
         self.lock().page(&NodeId::new(node));
     }
 
-    /// `[{"depth": 0, "node": Node}]`, in the order the tree shows them.
+    /// `[{"depth": 0, "node": Node, "tint": "teal"}]`, in the order the tree
+    /// shows them. `tint` is the project's colour: a mark colour or `slate`.
     pub fn tree_json(&self) -> String {
         #[derive(Serialize)]
         struct Row<'a> {
             depth: usize,
             node: &'a lim_proto::Node,
+            tint: &'static str,
         }
         let client = self.lock();
-        let rows: Vec<_> = client
-            .replica()
+        let replica = client.replica();
+        let tints = replica.tints();
+        let mut tint = "slate";
+        let rows: Vec<_> = replica
             .live()
-            .map(|(depth, node)| Row { depth, node })
+            .map(|(depth, node)| {
+                if depth == 0 {
+                    let color = tints.get(&node.id).copied().flatten();
+                    tint = color.map_or("slate", |c| c.name());
+                }
+                Row { depth, node, tint }
+            })
             .collect();
         json(&rows)
     }
