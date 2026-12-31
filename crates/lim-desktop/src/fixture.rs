@@ -369,20 +369,52 @@ impl Fixture {
                     by: Actor::User,
                 }]
             }
+            Command::ReopenComment { node, comment } => {
+                vec![Event::CommentReopened { node, comment }]
+            }
             Command::ReplyComment {
                 node,
                 comment,
                 text,
-                ..
-            } => vec![Event::CommentReplied {
-                node,
-                comment,
-                reply: Reply {
+                to,
+            } => {
+                let reply = Reply {
                     author: Actor::User,
                     text,
                     at: now(),
-                },
-            }],
+                };
+                let mut events = vec![Event::CommentReplied {
+                    node: node.clone(),
+                    comment: comment.clone(),
+                    reply,
+                }];
+                events.extend(to.into_iter().flat_map(|to| {
+                    let (node, comment) = (node.clone(), comment.clone());
+                    [
+                        Event::CommentQueued {
+                            node: node.clone(),
+                            comment: comment.clone(),
+                            to,
+                        },
+                        Event::CommentDelivered { node, comment },
+                    ]
+                }));
+                events
+            }
+            Command::SendComments { node, comments, to } => comments
+                .into_iter()
+                .flat_map(|comment| {
+                    let node = node.clone();
+                    [
+                        Event::CommentQueued {
+                            node: node.clone(),
+                            comment: comment.clone(),
+                            to: to.clone(),
+                        },
+                        Event::CommentDelivered { node, comment },
+                    ]
+                })
+                .collect(),
             Command::SaveSchedule { mut schedule } => {
                 let old = replica.schedules().iter().find(|s| s.id == schedule.id);
                 schedule.runs = old.map(|s| s.runs.clone()).unwrap_or_default();

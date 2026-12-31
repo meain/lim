@@ -10,7 +10,9 @@ use lim_core::units::{Kind, Task, Unit};
 use lim_proto::{Actor, NodeId, NodeKind};
 
 use super::menu::Target;
+use super::threads::Card;
 use super::{App, replica};
+use crate::keys::Ctx;
 use crate::margin::{Margin, unit_of};
 use crate::view_state::{Col, Writing};
 
@@ -110,6 +112,13 @@ impl App {
         let units = margin.as_ref().map_or(&[][..], |m| &m.units);
         let empty = units.is_empty();
         let rail = margin.as_ref().is_some_and(Margin::has_comments);
+        let shown = self.view.state(col).resolved;
+        // The thread the keys act on.
+        let picked = (on && self.view.ctx(replica!(self)) == Ctx::Note)
+            .then(|| self.view.comment_at_cursor(replica!(self)))
+            .flatten()
+            .map(|c| c.id.clone());
+        let mut cards = 0;
         // Found again each time, as the note may change under it.
         let writing = match self.writing() {
             Some(Writing::Block { node, anchor, .. }) if *node == id => {
@@ -126,8 +135,21 @@ impl App {
                     n.kind == Kind::Item
                         && markdown[unit.range.end..n.range.start].trim_matches('\r') == "\n"
                 });
-            let here = margin.iter().flat_map(|m| m.comments(j));
-            let here: Vec<_> = here.map(|c| self.thread(c)).collect();
+            let here: Vec<_> = margin.iter().flat_map(|m| m.comments(j)).collect();
+            let here: Vec<_> = here
+                .into_iter()
+                .map(|c| {
+                    let card = Card {
+                        col,
+                        stop: j,
+                        n: cards,
+                        picked: picked.as_ref() == Some(&c.id),
+                        quoted: false,
+                    };
+                    cards += 1;
+                    self.card(&card, c, cx).into_any_element()
+                })
+                .collect();
             let body = div()
                 .ml(px(18. * unit.depth as f32))
                 .when(matches!(unit.kind, Kind::Heading(2..)), |d| d.pt(px(12.)))
@@ -150,19 +172,9 @@ impl App {
                     (last && first).then(|| self.clash(&id, n, &clash.theirs, cx))
                 }))
                 .when(writing == Some(Some(j)), |d| {
-                    d.child(div().py(px(6.)).child(self.comment_field(cx)))
+                    d.child(div().py(px(6.)).child(self.comment_field(false, cx)))
                 });
-            let side = rail.then(|| {
-                div().flex_none().w(px(180.)).when(!here.is_empty(), |d| {
-                    d.pl(px(8.))
-                        .border_l_2()
-                        .border_color(p.needdot)
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(p.ink2)
-                        .children(here)
-                })
-            });
+            let side = rail.then(|| div().flex_none().w(px(180.)).children(here));
             rows.push(
                 div()
                     .flex()
@@ -174,34 +186,47 @@ impl App {
                     .children(side),
             );
         }
+        // What is not beside its text is listed under the note.
         let lost = margin.as_ref().map_or(&[][..], |m| &m.lost);
-        for (n, comment) in lost.iter().enumerate() {
-            let j = units.len() + n;
-            let body = div()
+        let resolved = margin.as_ref().map_or(&[][..], |m| &m.resolved);
+        let count = resolved.len();
+        let heading = |text: &'static str| {
+            div()
+                .mb(px(6.))
                 .text_size(px(12.))
-                .line_height(px(17.))
-                .text_color(p.ink2)
-                .child(
-                    div()
-                        .text_color(p.ink3)
-                        .line_through()
-                        .line_clamp(2)
-                        .child(comment.anchor.quote().to_string()),
-                )
-                .child(self.thread(comment));
+                .text_color(p.ink3)
+                .child(text)
+        };
+        let listed = if shown { resolved } else { &[] };
+        for (i, comment) in lost.iter().chain(listed).enumerate() {
+            let j = units.len() + i;
+            let card = Card {
+                col,
+                stop: j,
+                n: cards,
+                picked: picked.as_ref() == Some(&comment.id),
+                quoted: true,
+            };
+            cards += 1;
+            let body = div().child(self.card(&card, comment, cx));
             rows.push(
                 div()
                     .flex_none()
-                    .when(n == 0, |d| {
-                        d.mt(px(16.)).child(
-                            div()
-                                .mb(px(6.))
-                                .text_size(px(12.))
-                                .text_color(p.ink3)
-                                .child("On text that has since changed"),
-                        )
+                    .when(i == 0 && !lost.is_empty(), |d| {
+                        d.mt(px(16.))
+                            .child(heading("On text that has since changed"))
+                    })
+                    .when(i == lost.len(), |d| {
+                        d.child(self.resolved_line(col, count, shown, cx))
                     })
                     .child(self.stop(col, j, on && j == cursor, body, cx)),
+            );
+        }
+        if count > 0 && !shown {
+            rows.push(
+                div()
+                    .flex_none()
+                    .child(self.resolved_line(col, count, shown, cx)),
             );
         }
         container
@@ -214,7 +239,12 @@ impl App {
             }))
             .children(rows)
             .when(writing == Some(None), |d| {
-                d.child(div().flex_none().py(px(6.)).child(self.comment_field(cx)))
+                d.child(
+                    div()
+                        .flex_none()
+                        .py(px(6.))
+                        .child(self.comment_field(false, cx)),
+                )
             })
             .when(empty, |d| {
                 let words = div().id("empty").text_color(p.ink3);
@@ -231,6 +261,32 @@ impl App {
                 })
             })
             .into_any_element()
+    }
+
+    /// Shows or hides the resolved threads.
+    fn resolved_line(
+        &self,
+        col: &Col,
+        count: usize,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let col = col.clone();
+        let verb = if shown { "Hide" } else { "Show" };
+        div()
+            .id("resolved")
+            .my(px(8.))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(self.palette.ink3)
+            .child(format!("{verb} resolved ({count})"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let st = this.view.state_mut(&col);
+                st.resolved = !st.resolved;
+                cx.notify();
+            }))
+            .test_support()
+            .debug_selector(|| "resolved".into())
     }
 
     /// What someone else wrote in the lines above, which were changed here too.

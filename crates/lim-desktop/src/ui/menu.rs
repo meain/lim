@@ -328,14 +328,16 @@ impl App {
             }
             Target::Block(col, block) => {
                 let margin = Margin::new(replica, &col.node);
-                let commented = margin.is_some_and(|m| !m.comments(*block).is_empty());
-                let thread = if commented {
-                    vec![
+                let here = margin.map(|m| m.comments(*block)).unwrap_or_default();
+                let thread = match here.first() {
+                    Some(c) if c.resolved => {
+                        vec![entry(Act::Resolve, "Reopen", IconName::Undo2)]
+                    }
+                    Some(_) => vec![
                         entry(Act::Reply, "Reply", IconName::Reply),
                         entry(Act::Resolve, "Resolve", IconName::Check),
-                    ]
-                } else {
-                    Vec::new()
+                    ],
+                    None => Vec::new(),
                 };
                 let Some(source) = self.block_source(col, *block) else {
                     return vec![thread];

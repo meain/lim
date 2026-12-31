@@ -1,16 +1,211 @@
-//! Comments as they are typed: the box, and the list of who it is for.
+//! The threads beside a note, and the boxes comments are typed in.
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use lim_proto::{Comment, ThreadState};
+
 use super::{App, replica};
 use crate::view_state::comments::{self, Recipient};
+use crate::view_state::{Col, Effect, Writing};
+
+/// How one thread is drawn in a note.
+pub(super) struct Card<'a> {
+    pub col: &'a Col,
+    /// Where the cursor goes for it.
+    pub stop: usize,
+    /// Which card of the note it is, to name its buttons.
+    pub n: usize,
+    /// The keys act on it.
+    pub picked: bool,
+    /// Its text is not beside it, so it is quoted.
+    pub quoted: bool,
+}
 
 impl App {
-    /// The field for a new comment on a note, with its recipient.
-    pub(super) fn comment_field(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn card(
+        &self,
+        card: &Card,
+        c: &Comment,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        let replica = replica!(self);
+        let state = c.state();
+        let agent = c.to.as_ref().and_then(|id| replica.node(id));
+        let agent = agent.map(|n| n.title.clone());
+        let name = agent.clone().unwrap_or_else(|| "its agent".into());
+        let (words, color) = match state {
+            ThreadState::Draft if agent.is_some() => (format!("draft, not sent to {name}"), p.need),
+            ThreadState::Draft => ("draft".into(), p.need),
+            ThreadState::Queued => (format!("queued for {name}"), p.ink3),
+            ThreadState::Waiting => (format!("waiting on {name}"), p.need),
+            ThreadState::Answered => ("answered".into(), p.plus),
+            ThreadState::Resolved => match &c.resolved_by {
+                Some(by) => (format!("resolved by {}", self.who(by)), p.ink3),
+                None => ("resolved".into(), p.ink3),
+            },
+        };
+        let replying = matches!(
+            &self.view.writing,
+            Some(Writing::Reply { comment, .. }) if *comment == c.id
+        ) && self.view.active() == Some(card.col);
+        let n = card.n;
+        // A click on anything in the card picks it.
+        let pick = {
+            let (col, id, stop) = (card.col.clone(), c.id.clone(), card.stop);
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                this.view.state_mut(&col).cursor = stop;
+                this.view.thread = Some(id.clone());
+                cx.notify();
+            })
+        };
+        let reply = {
+            let (node, id) = (c.node.clone(), c.id.clone());
+            self.thread_button(("reply", n), "Reply")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let effects = this
+                        .view
+                        .reply_under(replica!(this), node.clone(), id.clone());
+                    this.run(effects, window, cx);
+                }))
+        };
+        let toggle = {
+            let resolved = state == ThreadState::Resolved;
+            let (node, id) = (c.node.clone(), c.id.clone());
+            let (name, label) = match resolved {
+                true => ("reopen", "Reopen"),
+                false => ("resolve", "Resolve"),
+            };
+            self.thread_button((name, n), label).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let (node, comment) = (node.clone(), id.clone());
+                    let command = if resolved {
+                        lim_proto::Command::ReopenComment { node, comment }
+                    } else {
+                        lim_proto::Command::ResolveComment { node, comment }
+                    };
+                    let command = Box::new(command);
+                    let open = false;
+                    this.run(vec![Effect::Send { command, open }], window, cx);
+                },
+            ))
+        };
+        let message = |author: &lim_proto::Actor, text: &str| {
+            div()
+                .mb(px(4.))
+                .child(
+                    div()
+                        .text_color(p.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.who(author)),
+                )
+                .child(text.to_string())
+        };
+        let field = (state == ThreadState::Answered && !replying).then(|| {
+            let (node, id) = (c.node.clone(), c.id.clone());
+            div()
+                .id(("answer", n))
+                .flex()
+                .gap(px(4.))
+                .mb(px(4.))
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(p.edge)
+                .cursor_text()
+                .text_color(p.ink3)
+                .child("Reply\u{2026}")
+                .child(
+                    div()
+                        .ml_auto()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("\u{2192} {name}")),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let effects = this
+                        .view
+                        .reply_under(replica!(this), node.clone(), id.clone());
+                    this.run(effects, window, cx);
+                }))
+                .test_support()
+                .debug_selector(move || format!("answer-{n}"))
+        });
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.))
+            .child(div().min_w_0().truncate().text_color(color).child(words))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .ml_auto()
+                    .when(
+                        !matches!(state, ThreadState::Resolved | ThreadState::Answered)
+                            && !replying,
+                        |d| d.child(reply.test_support()),
+                    )
+                    .child(toggle.test_support()),
+            );
+        div()
+            .id(("thread", n))
+            .mb(px(8.))
+            .p(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(if card.picked { p.here } else { p.edge })
+            .bg(p.surface)
+            .font_family(SharedString::from(self.config.ui_font.clone()))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(p.ink2)
+            .on_mouse_down(MouseButton::Left, pick)
+            .when(card.quoted, |d| {
+                d.child(
+                    div()
+                        .mb(px(4.))
+                        .text_color(p.ink3)
+                        .when(state != ThreadState::Resolved, |d| d.line_through())
+                        .line_clamp(2)
+                        .child(c.anchor.quote().to_string()),
+                )
+            })
+            .child(message(&c.author, &c.text))
+            .children(c.replies.iter().map(|r| message(&r.author, &r.text)))
+            .children(field)
+            .when(replying, |d| d.child(self.comment_field(true, cx)))
+            .child(actions)
+            .test_support()
+            .debug_selector(move || format!("thread-{n}"))
+    }
+
+    fn thread_button(
+        &self,
+        (name, n): (&'static str, usize),
+        label: &'static str,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(SharedString::from(format!("{name}-{n}")))
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.here)
+            .child(label)
+            .debug_selector(move || format!("{name}-{n}"))
+    }
+
+    /// The field for a new comment on a note or a reply, with its recipient:
+    /// in the field, or under it where that is `narrow`.
+    pub(super) fn comment_field(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.palette;
         let replica = replica!(self);
         let Some(picker) = self.view.shown_picker() else {
@@ -38,7 +233,14 @@ impl App {
             // The paragraph under it is not clicked.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(Input::new(&self.comment).suffix(chip))
+            .map(|d| {
+                if narrow {
+                    let under = div().flex().justify_end().mt(px(4.)).child(chip);
+                    d.child(Input::new(&self.comment)).child(under)
+                } else {
+                    d.child(Input::new(&self.comment).suffix(chip))
+                }
+            })
             .children(list)
             .child(
                 div()
@@ -46,7 +248,11 @@ impl App {
                     .text_size(px(11.))
                     .line_height(px(15.))
                     .text_color(p.ink3)
-                    .child("Enter sends \u{b7} Tab changes recipient"),
+                    .child(if narrow {
+                        "Tab changes recipient"
+                    } else {
+                        "Enter sends \u{b7} Tab changes recipient"
+                    }),
             )
     }
 

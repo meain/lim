@@ -364,7 +364,13 @@ impl App {
     }
 
     fn focus_comment(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = match self.view.writing {
+            Some(Writing::Reply { .. }) => "Reply",
+            _ => "Comment",
+        };
+        let hint = format!("{kind}, then Enter. Esc drops it");
         self.comment.update(cx, |i, cx| {
+            i.set_placeholder(hint, window, cx);
             i.set_value(text.to_owned(), window, cx);
             i.focus(window, cx)
         });
@@ -634,6 +640,7 @@ impl App {
                 Update::Reset => reset = true,
                 Update::Paged { node, added } => self.paged(&node, added),
                 Update::Scrollback { node } => self.terminal_scrollback(&node),
+                Update::Commented { node } => self.view.commented(node),
                 Update::Done { command, created } => {
                     if self.save_done(&command, true, window, cx) {
                         continue;

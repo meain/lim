@@ -1075,6 +1075,33 @@ fn the_recipient_is_picked_with_tab_or_the_pointer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_thread_card_is_replied_to_resolved_and_reopened(cx: &mut TestAppContext) {
+    let (view, cx) = open_three(cx);
+    click(cx, "answer-0");
+    view.read_with(cx, |app, _| {
+        assert!(matches!(
+            app.view.writing,
+            Some(crate::view_state::Writing::Reply { .. })
+        ));
+    });
+    cx.simulate_input("and then?");
+    keys(cx, "enter");
+    let replies = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            let content = app.backend.replica().unwrap().content(&"plan".into());
+            content.unwrap().comments()[0].replies.len()
+        })
+    };
+    assert_eq!(replies(cx), 2);
+    click(cx, "resolve-0");
+    assert!(cx.debug_bounds("thread-0").is_none());
+    click(cx, "resolved");
+    click(cx, "reopen-0");
+    assert!(cx.debug_bounds("thread-0").is_some());
+    assert!(cx.debug_bounds("resolved").is_none());
+}
+
+#[gpui_kit::test]
 fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     right_click(cx, "para-1");

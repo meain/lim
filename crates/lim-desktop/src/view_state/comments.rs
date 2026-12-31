@@ -1,9 +1,10 @@
 //! Who a comment goes to, and what is being typed about one.
 
 use lim_core::Replica;
-use lim_proto::{AgentStatus, Command, NodeId};
+use lim_proto::{AgentStatus, Command, Comment, CommentId, NodeId};
 
 use super::{Effect, ViewState, Writing, create, send};
+use crate::margin::Margin;
 use crate::overlay::AgentFlow;
 
 /// Who a comment is for.
@@ -148,6 +149,11 @@ pub enum Hand {
         anchor: lim_proto::Anchor,
         text: String,
     },
+    Reply {
+        node: NodeId,
+        comment: CommentId,
+        text: String,
+    },
 }
 
 impl Hand {
@@ -160,14 +166,29 @@ impl Hand {
                 text,
                 to: Some(to),
             },
+            Self::Reply {
+                node,
+                comment,
+                text,
+            } => Command::ReplyComment {
+                node,
+                comment,
+                text,
+                to: Some(to),
+            },
         }
     }
+}
+
+fn thread<'a>(replica: &'a Replica, node: &NodeId, id: &CommentId) -> Option<&'a Comment> {
+    let comments = replica.content(node)?.comments();
+    comments.iter().find(|c| c.id == *id)
 }
 
 impl ViewState {
     pub fn shown_picker(&self) -> Option<&Picker> {
         match &self.writing {
-            Some(Writing::Block { to, .. }) => Some(to),
+            Some(Writing::Block { to, .. } | Writing::Reply { to, .. }) => Some(to),
             _ => None,
         }
     }
@@ -175,7 +196,7 @@ impl ViewState {
     /// The picker of the box being typed in.
     pub fn picker(&mut self) -> Option<&mut Picker> {
         match &mut self.writing {
-            Some(Writing::Block { to, .. }) => Some(to),
+            Some(Writing::Block { to, .. } | Writing::Reply { to, .. }) => Some(to),
             _ => None,
         }
     }
@@ -186,6 +207,12 @@ impl ViewState {
             Some(Writing::Block { node, .. }) => {
                 let first = replica.default_recipient(node);
                 choices(replica, node, first.as_ref(), true)
+            }
+            Some(Writing::Reply { node, comment, .. }) => {
+                let with = thread(replica, node, comment).and_then(|c| c.to.clone());
+                // A thread with an agent cannot be taken from it for nobody.
+                let first = with.clone().or_else(|| replica.default_recipient(node));
+                choices(replica, node, first.as_ref(), with.is_none())
             }
             _ => Vec::new(),
         }
@@ -207,6 +234,16 @@ impl ViewState {
                         text,
                         to: None,
                     },
+                    Hand::Reply {
+                        node,
+                        comment,
+                        text,
+                    } => Command::ReplyComment {
+                        node,
+                        comment,
+                        text,
+                        to: None,
+                    },
                 };
                 vec![send(command), Effect::Toast("Saved as a draft".into())]
             }
@@ -216,7 +253,7 @@ impl ViewState {
     /// Asks what agent to start, which is then given `hand`.
     fn start_for(&mut self, hand: Hand, replica: &Replica) -> Vec<Effect> {
         let parent = match &hand {
-            Hand::Comment { node, .. } => node.clone(),
+            Hand::Comment { node, .. } | Hand::Reply { node, .. } => node.clone(),
         };
         let flow = AgentFlow {
             parent: Some(parent),
@@ -251,6 +288,81 @@ impl ViewState {
                 });
                 vec![Effect::RestoreComment(text)]
             }
+            Hand::Reply {
+                node,
+                comment,
+                text,
+            } => {
+                self.writing = Some(Writing::Reply {
+                    node,
+                    comment,
+                    to: Picker {
+                        to: Recipient::New,
+                        open: false,
+                    },
+                });
+                vec![Effect::RestoreComment(text)]
+            }
+        }
+    }
+
+    /// Opens the reply box of a thread.
+    pub fn reply_under(&mut self, replica: &Replica, node: NodeId, id: CommentId) -> Vec<Effect> {
+        let Some(found) = thread(replica, &node, &id) else {
+            return Self::toast("No comment here");
+        };
+        if found.resolved {
+            return Self::toast("Reopen it first");
+        }
+        let there = |to: &NodeId| replica.node(to).is_some() && !replica.is_archived(to);
+        let to = match &found.to {
+            Some(to) if !there(to) => replica.default_recipient(&node),
+            to => to.clone(),
+        };
+        self.thread = Some(id.clone());
+        self.writing = Some(Writing::Reply {
+            node,
+            comment: id,
+            to: Picker::new(to),
+        });
+        vec![Effect::FocusComment]
+    }
+
+    /// Marks a node an agent has started a thread on, unless it is being
+    /// looked at.
+    pub fn commented(&mut self, node: NodeId) {
+        if self.active().is_none_or(|col| col.node != node) {
+            self.unseen.insert(node);
+        }
+    }
+
+    /// Moves to the next thread of the note in the focused column.
+    pub(super) fn step_thread(&mut self, replica: &Replica, down: bool) {
+        let Some(col) = self.active().cloned() else {
+            return;
+        };
+        let Some(margin) = Margin::new(replica, &col.node) else {
+            return;
+        };
+        let st = self.state(&col);
+        let all: Vec<(usize, CommentId)> = (0..margin.stops(st.resolved))
+            .flat_map(|stop| {
+                let here = margin.comments(stop);
+                here.into_iter().map(move |c| (stop, c.id.clone()))
+            })
+            .collect();
+        let cursor = st.cursor;
+        let at = self.comment_at_cursor(replica).map(|c| c.id.clone());
+        let at = all.iter().position(|(_, id)| Some(id) == at.as_ref());
+        let next = match at {
+            Some(i) if down => all.get(i + 1),
+            Some(i) => i.checked_sub(1).and_then(|i| all.get(i)),
+            None if down => all.iter().find(|(stop, _)| *stop > cursor),
+            None => all.iter().rev().find(|(stop, _)| *stop < cursor),
+        };
+        if let Some((stop, id)) = next {
+            self.thread = Some(id.clone());
+            self.state_mut(&col).cursor = *stop;
         }
     }
 }

@@ -113,6 +113,8 @@ pub struct ColState {
     pub expand_all: bool,
     /// An HTML page is read as source.
     pub source: bool,
+    /// Resolved threads of a note are shown.
+    pub resolved: bool,
 }
 
 impl Default for ColState {
@@ -131,6 +133,7 @@ impl Default for ColState {
             expanded: HashSet::new(),
             expand_all: false,
             source: false,
+            resolved: false,
         }
     }
 }
@@ -138,6 +141,12 @@ impl Default for ColState {
 /// Where the comment being typed goes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Writing {
+    /// Under a thread of a note.
+    Reply {
+        node: NodeId,
+        comment: CommentId,
+        to: comments::Picker,
+    },
     /// On a unit of a note, found by its text as the note changes.
     Block {
         node: NodeId,
@@ -246,6 +255,8 @@ pub struct ViewState {
     pub opened: bool,
     /// Cursor in the inbox followed by the visible tree rows.
     pub cur: usize,
+    /// The thread picked among those beside one unit of a note.
+    pub thread: Option<CommentId>,
     pub closed: HashSet<NodeId>,
     /// The search at the top of the tree, while it is open.
     pub find: Option<find::Find>,
@@ -1241,7 +1252,9 @@ impl ViewState {
         match self.ctx(replica) {
             Ctx::Note => {
                 let margin = Margin::new(replica, &col.node)?;
-                margin.comments(st.cursor).first().copied()
+                let here = margin.comments(st.cursor);
+                let picked = here.iter().find(|c| Some(&c.id) == self.thread.as_ref());
+                picked.or(here.first()).copied()
             }
             Ctx::Review if self.shown_tab(replica, col) != 1 => {
                 let doc = self.doc(replica, col);
@@ -1432,7 +1445,8 @@ impl ViewState {
         let scroll = vec![Effect::Scroll(if down { 60. } else { -60. })];
         match column_kind(replica, &col) {
             ColumnKind::Note => {
-                let len = Margin::new(replica, &col.node).map_or(0, |m| m.stops());
+                let shown = self.state(&col).resolved;
+                let len = Margin::new(replica, &col.node).map_or(0, |m| m.stops(shown));
                 let st = self.state_mut(&col);
                 st.cursor = step(st.cursor, len);
                 Vec::new()
@@ -2113,6 +2127,10 @@ impl ViewState {
                 let Some(c) = self.comment_at_cursor(replica) else {
                     return Self::toast("No comment here");
                 };
+                if ctx == Ctx::Note {
+                    let (node, id) = (c.node.clone(), c.id.clone());
+                    return self.reply_under(replica, node, id);
+                }
                 let overlay = Overlay::new(
                     Kind::Reply(c.node.clone(), c.id.clone()),
                     format!("Reply to \"{}\"", c.text),
@@ -2122,6 +2140,10 @@ impl ViewState {
             }
             Resolve => {
                 return match self.comment_at_cursor(replica) {
+                    Some(c) if c.resolved => vec![send(Command::ReopenComment {
+                        node: c.node.clone(),
+                        comment: c.id.clone(),
+                    })],
                     Some(c) => vec![send(Command::ResolveComment {
                         node: c.node.clone(),
                         comment: c.id.clone(),
@@ -2142,6 +2164,15 @@ impl ViewState {
                     st.moved += 1;
                     st.jumped = true;
                 }
+            }
+            ShowResolved => {
+                if let Some(col) = col {
+                    let st = self.state_mut(&col);
+                    st.resolved = !st.resolved;
+                }
+            }
+            NextComment | PrevComment if ctx == Ctx::Note => {
+                self.step_thread(replica, act == NextComment);
             }
             NextPage | PrevPage | NextFile | PrevFile | NextChange | PrevChange | NextComment
             | PrevComment => {
@@ -2306,6 +2337,14 @@ impl ViewState {
             return Vec::new();
         }
         match writing {
+            Writing::Reply { node, comment, to } => {
+                let hand = comments::Hand::Reply {
+                    node,
+                    comment,
+                    text: text.into(),
+                };
+                self.say(hand, to.to, replica)
+            }
             Writing::Block { node, anchor, to } => {
                 let hand = comments::Hand::Comment {
                     node,

@@ -437,6 +437,18 @@ fn palette_runs_an_action() {
 }
 
 #[test]
+fn an_agents_thread_marks_a_note_that_is_not_looked_at() {
+    let mut s = Sim::new();
+    s.view.act = Some(0);
+    s.view.commented("plan".into());
+    assert!(s.view.unseen.contains("plan"));
+    s.view.unseen.clear();
+    s.view.act = Some(1);
+    s.view.commented("plan".into());
+    assert!(s.view.unseen.is_empty());
+}
+
+#[test]
 fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
     let mut s = Sim::new();
     s.view.act = Some(1);
@@ -489,6 +501,42 @@ fn a_new_agent_is_given_the_comment_and_giving_up_keeps_it() {
         "{effects:?}"
     );
     assert!(matches!(s.view.writing, Some(Writing::Block { .. })));
+}
+
+#[test]
+fn threads_on_one_paragraph_are_answered_and_resolved_apart() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.press("j j c");
+    let effects = s.view.add_comment("and per user?", false, &s.replica);
+    s.run(effects);
+    let at = |s: &Sim| s.view.comment_at_cursor(&s.replica).map(|c| c.text.clone());
+    assert_eq!(
+        at(&s).as_deref(),
+        Some("Why per workspace and not per user?")
+    );
+    s.press("}");
+    assert_eq!(at(&s).as_deref(), Some("and per user?"));
+    s.press("r");
+    assert!(matches!(s.view.writing, Some(Writing::Reply { .. })));
+    let effects = s.view.add_comment("still there?", false, &s.replica);
+    s.run(effects);
+    let replies = |s: &Sim| -> Vec<usize> {
+        let comments = s.replica.content(&"plan".into()).unwrap().comments();
+        comments.iter().map(|c| c.replies.len()).collect()
+    };
+    assert_eq!(replies(&s), [1, 1]);
+    s.press("v");
+    let resolved = |s: &Sim| -> Vec<bool> {
+        let comments = s.replica.content(&"plan".into()).unwrap().comments();
+        comments.iter().map(|c| c.resolved).collect()
+    };
+    assert_eq!(resolved(&s), [false, true]);
+    // Shown again, it is listed under the note and can be reopened.
+    s.press("z }");
+    assert_eq!(at(&s).as_deref(), Some("and per user?"));
+    s.press("v");
+    assert_eq!(resolved(&s), [false, false]);
 }
 
 #[test]

@@ -127,7 +127,10 @@ actions! {
     Tick "tick" ["t"] [Note] "Tick or untick";
     Comment "comment" ["c"] [Note, Review] "Comment";
     Reply "reply" ["r"] [Note, Review] "Reply to comment";
-    Resolve "resolve" ["v"] [Note, Review] "Resolve comment";
+    Resolve "resolve" ["v"] [Note, Review] "Resolve or reopen comment";
+    NextComment "next_comment" ["}"] [Note, Review] "Next comment";
+    PrevComment "previous_comment" ["{"] [Note, Review] "Previous comment";
+    ShowResolved "show_resolved" ["z"] [Note] "Show or hide resolved comments";
 
     Tab1 "behaviour" ["1"] [Review] "Behaviour tab";
     Tab2 "changes" ["2"] [Review] "Changes tab";
@@ -138,8 +141,6 @@ actions! {
     PrevChange "previous_change" ["["] [Review] "Previous change";
     NextFile "next_file" ["J"] [Review] "Next file";
     PrevFile "previous_file" ["K"] [Review] "Previous file";
-    NextComment "next_comment" ["}"] [Review] "Next comment";
-    PrevComment "previous_comment" ["{"] [Review] "Previous comment";
     FindFile "find_file" ["f"] [Review] "Find a file";
     Viewed "viewed" ["m"] [Review] "Mark file viewed, go to the next";
     FoldFile "fold_file" ["z"] [Review] "Fold or unfold file";
