@@ -218,6 +218,35 @@ fn skips_duplicates_and_unsubscribed_content() {
 }
 
 #[test]
+fn says_when_an_agent_starts_a_thread_on_a_node_that_is_not_open() {
+    let (_server, mut client, wake, mut conn) = subscribed(false);
+    conn.event(Some(6), added("b"));
+    let comment = Comment {
+        id: CommentId::new("c"),
+        node: "b".into(),
+        anchor: Anchor::Text {
+            revision: 0,
+            start: 0,
+            end: 1,
+            quote: "x".into(),
+        },
+        author: Actor::Agent { node: "a".into() },
+        text: "Is this right?".into(),
+        at: Timestamp(0),
+        replies: Vec::new(),
+        resolved: false,
+        sent: true,
+        delivery: Delivery::Delivered,
+        to: Some("a".into()),
+        resolved_by: None,
+    };
+    conn.event(Some(7), Event::CommentAdded { comment });
+    let commented = Update::Commented { node: "b".into() };
+    until(&mut client, &wake, |u| *u == commented);
+    assert!(client.replica().content(&"b".into()).is_none());
+}
+
+#[test]
 fn announces_new_start_options() {
     let (_server, mut client, wake, mut conn) = subscribed(false);
     let options = StartOptions {

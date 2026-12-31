@@ -134,6 +134,8 @@ pub(crate) fn content_node(event: &Event) -> Option<&NodeId> {
         | Event::CommentDelivered { node, .. }
         | Event::CommentQueued { node, .. }
         | Event::CommentReturned { node, .. } => Some(node),
+        // A thread an agent starts is news whether or not its note is open.
+        Event::CommentAdded { comment } if matches!(comment.author, Actor::Agent { .. }) => None,
         Event::CommentAdded { comment } => Some(&comment.node),
         _ => None,
     }

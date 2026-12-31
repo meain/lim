@@ -15,8 +15,8 @@ use std::sync::mpsc;
 
 pub use lim_core::Replica;
 use lim_proto::{
-    Command, CommandId, Envelope, Error, ErrorCode, Event, ItemId, NodeDetail, NodeId, ServerFrame,
-    SlashCommand,
+    Actor, Command, CommandId, Envelope, Error, ErrorCode, Event, ItemId, NodeDetail, NodeId,
+    ServerFrame, SlashCommand,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -66,6 +66,10 @@ pub enum Update {
     /// Reread the content of a node: it was loaded, or its note, comments,
     /// turns or review changed.
     Content {
+        node: NodeId,
+    },
+    /// An agent started a thread on a node, which need not be subscribed.
+    Commented {
         node: NodeId,
     },
     ItemAdded {
@@ -468,6 +472,13 @@ impl Client {
                 .is_some_and(|c| c.item(&item.id).is_some()),
             _ => false,
         };
+        if let Event::CommentAdded { comment } = &envelope.event
+            && matches!(comment.author, Actor::Agent { .. })
+        {
+            updates.push(Update::Commented {
+                node: comment.node.clone(),
+            });
+        }
         self.replica.apply(&envelope);
         // A request that was never answered may be made again of new changes.
         if let Event::ChangesChanged { node, .. } = &envelope.event {

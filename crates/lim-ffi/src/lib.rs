@@ -119,7 +119,7 @@ impl From<lim_client::Update> for Update {
             U::SlashCommands => Self::SlashCommands,
             // Never asked for from here.
             U::Attachment { .. } => Self::Tree,
-            U::Content { node } => Self::Content { node: s(&node) },
+            U::Content { node } | U::Commented { node } => Self::Content { node: s(&node) },
             U::Screen { node } => Self::Screen { node: s(&node) },
             U::Scrollback { node } => Self::Scrollback { node: s(&node) },
             U::ItemAdded { node, item } => Self::ItemAdded {
