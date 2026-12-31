@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Anchor, Answer, AskId, CommentId, JobId, Mark, NodeId, Schedule, ScheduleId, Verdict, Widget,
+    Anchor, Answer, AskId, CommentId, Defaults, JobId, Mark, NodeId, Schedule, ScheduleId, Verdict,
+    Widget,
 };
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -85,6 +86,10 @@ pub enum Command {
     SetMode {
         node: NodeId,
         mode: String,
+    },
+    /// Replaces [`crate::StartOptions::defaults`].
+    SetDefaults {
+        defaults: Defaults,
     },
     Answer {
         ask: AskId,
@@ -171,4 +176,6 @@ pub struct StartAgent {
     pub prompt: Option<String>,
     pub model: Option<String>,
     pub mode: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }

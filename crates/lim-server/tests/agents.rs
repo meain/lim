@@ -477,6 +477,7 @@ fn a_review_is_generated_cached_and_decided() {
             prompt: Some("go".into()),
             model: None,
             mode: None,
+            effort: None,
         }),
     );
     turns(&server, &node, 1);
@@ -912,6 +913,7 @@ fn agents_edit_notes_above_their_own_node() {
             prompt: None,
             model: None,
             mode: None,
+            effort: None,
         }),
     );
     wait_status(&server, &node, AgentStatus::Idle);
@@ -1221,6 +1223,7 @@ fn an_unnamed_agent_is_named_after_its_first_prompt() {
                 prompt: prompt.map(Into::into),
                 model: None,
                 mode: None,
+                effort: None,
             }),
         )
     };
@@ -1603,6 +1606,7 @@ fn schedule(w: &World, prompt: &str) -> Schedule {
             prompt: Some(prompt.into()),
             model: None,
             mode: None,
+            effort: None,
         },
         enabled: true,
         last_run: None,

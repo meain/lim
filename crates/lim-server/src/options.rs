@@ -1,7 +1,7 @@
 //! What a "start agent" form offers: the harnesses, why one cannot be started,
 //! their models and modes as last reported, and where to work.
 
-use lim_proto::{Capabilities, Event, HarnessOption, StartOptions};
+use lim_proto::{Capabilities, Defaults, Event, HarnessOption, StartOptions};
 
 use crate::{Inner, State};
 
@@ -18,13 +18,33 @@ pub(crate) fn refresh(
     mode: Option<(&str, &str)>,
 ) -> Option<Event> {
     let old = state.replica.start_options();
-    let harnesses = inner
-        .offered()
+    build(inner, state, learned, used, mode, old.defaults.clone())
+}
+
+/// The event that replaces the user's defaults, if they differ.
+pub(crate) fn set_defaults(inner: &Inner, state: &State, defaults: Defaults) -> Option<Event> {
+    build(inner, state, None, None, None, defaults)
+}
+
+fn build(
+    inner: &Inner,
+    state: &State,
+    learned: Option<(&str, &Capabilities)>,
+    used: Option<&str>,
+    mode: Option<(&str, &str)>,
+    defaults: Defaults,
+) -> Option<Event> {
+    let old = state.replica.start_options();
+    let mut offered = inner.offered();
+    // The default is first; the rest keep the server's order.
+    offered.sort_by_key(|h| defaults.harness.as_ref() != Some(&h.id));
+    let harnesses = offered
         .into_iter()
         .map(|h| {
             let before = old.harnesses.iter().find(|o| o.id == h.id);
             let mut models = before.map(|b| b.models.clone()).unwrap_or_default();
             let mut modes = before.map(|b| b.modes.clone()).unwrap_or_default();
+            let mut efforts = before.map(|b| b.efforts.clone()).unwrap_or_default();
             if let Some((id, capabilities)) = learned
                 && id == h.id
             {
@@ -34,6 +54,9 @@ pub(crate) fn refresh(
                 }
                 if !capabilities.modes.is_empty() {
                     modes.clone_from(&capabilities.modes);
+                }
+                if !capabilities.efforts.is_empty() {
+                    efforts.clone_from(&capabilities.efforts);
                 }
             }
             let last_mode = match mode {
@@ -46,6 +69,7 @@ pub(crate) fn refresh(
                 label: h.label,
                 models,
                 modes,
+                efforts,
                 last_mode,
             }
         })
@@ -58,9 +82,13 @@ pub(crate) fn refresh(
     }
     let options = StartOptions {
         harnesses,
-        default_cwd: inner.config.settings.default_cwd.clone(),
+        default_cwd: defaults
+            .cwd
+            .clone()
+            .or_else(|| inner.config.settings.default_cwd.clone()),
         directories: inner.config.settings.directories.clone(),
         recent,
+        defaults,
     };
     (options != *old).then_some(Event::StartOptionsChanged { options })
 }

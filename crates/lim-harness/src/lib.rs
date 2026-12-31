@@ -36,6 +36,7 @@ pub struct SessionSpec {
     pub resume: Option<String>,
     pub model: Option<String>,
     pub mode: Option<String>,
+    pub effort: Option<String>,
     pub mcp: Vec<McpServer>,
 }
 
@@ -82,6 +83,7 @@ pub enum HarnessEvent {
         capabilities: Capabilities,
         model: Option<String>,
         mode: Option<String>,
+        effort: Option<String>,
     },
     /// A new transcript item; its text may still be empty.
     ItemStarted(Item),

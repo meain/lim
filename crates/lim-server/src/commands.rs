@@ -367,7 +367,7 @@ fn run(
                     "the terminal is already running",
                 ));
             }
-            working_directory(inner, &info.cwd)?;
+            working_directory(inner, state.replica.start_options(), &info.cwd)?;
             out.events.push(Event::TerminalStatusChanged {
                 node: id.clone(),
                 status: TerminalStatus::Running,
@@ -433,6 +433,7 @@ fn run(
                 capabilities: info.capabilities.clone(),
                 model: Some(model.clone()),
                 mode: info.mode.clone(),
+                effort: info.effort.clone(),
             });
             out.after
                 .push(After::Actor(node, agent::Msg::SetModel(model)));
@@ -447,12 +448,17 @@ fn run(
                 capabilities: info.capabilities.clone(),
                 model: info.model.clone(),
                 mode: Some(mode.clone()),
+                effort: info.effort.clone(),
             });
             let used = Some((info.harness.id.as_str(), mode.as_str()));
             out.events
                 .extend(options::refresh(inner, state, None, None, used));
             out.after
                 .push(After::Actor(node, agent::Msg::SetMode(mode)));
+        }
+        Command::SetDefaults { defaults } => {
+            out.events
+                .extend(options::set_defaults(inner, state, defaults));
         }
         Command::Answer { ask, answer } => answer_ask(state, out, ask, answer, by)?,
         Command::AddComment {
@@ -655,11 +661,11 @@ pub(crate) fn add_node(
             })
         }
         NewNode::Agent(spec) => {
-            let harness = harness_id(inner, &spec.harness)?;
+            let harness = harness_id(inner, state.replica.start_options(), &spec.harness)?;
             let harness = inner
                 .harness(&harness)
                 .ok_or_else(|| invalid(format!("no harness called {harness}")))?;
-            let cwd = working_directory(inner, &spec.cwd)?;
+            let cwd = working_directory(inner, state.replica.start_options(), &spec.cwd)?;
             first_prompt = spec.prompt.filter(|p| !p.trim().is_empty());
             if title.is_empty() || title == UNTITLED {
                 title = first_prompt
@@ -669,7 +675,14 @@ pub(crate) fn add_node(
             }
             start = true;
             let info = harness.info();
-            let mode = spec.mode.as_deref().map(|m| (info.id.as_str(), m));
+            // Unsaid is the user's default; empty is the agent's own.
+            let defaults = &state.replica.start_options().defaults;
+            let own = defaults.agents.get(&info.id).cloned().unwrap_or_default();
+            let pick = |said: Option<String>, default: Option<String>| {
+                said.or(default).filter(|v| !v.is_empty())
+            };
+            let mode = spec.mode.as_deref().filter(|m| !m.is_empty());
+            let mode = mode.map(|m| (info.id.as_str(), m));
             out.events
                 .extend(options::refresh(inner, state, None, Some(&cwd), mode));
             NodeKind::Agent(Box::new(AgentInfo {
@@ -677,8 +690,9 @@ pub(crate) fn add_node(
                 cwd,
                 status: AgentStatus::Starting,
                 capabilities: harness.capabilities(),
-                model: spec.model,
-                mode: spec.mode,
+                model: pick(spec.model, own.model),
+                mode: pick(spec.mode, own.mode),
+                effort: pick(spec.effort, own.effort),
                 usage: Usage::default(),
                 jobs: Vec::new(),
                 turns_ended: 0,
@@ -760,24 +774,34 @@ fn terminal_directory(
     let asked = Some(asked.to_owned())
         .filter(|c| !c.is_empty())
         .or(above)
-        .or_else(|| inner.config.settings.default_cwd.clone())
+        .or_else(|| state.replica.start_options().default_cwd.clone())
         .unwrap_or_else(|| "~".into());
-    working_directory(inner, &asked)
+    working_directory(inner, state.replica.start_options(), &asked)
 }
 
-pub(crate) fn harness_id(inner: &Inner, asked: &str) -> Result<String, Error> {
+pub(crate) fn harness_id(
+    inner: &Inner,
+    start: &StartOptions,
+    asked: &str,
+) -> Result<String, Error> {
     let settings = &inner.config.settings;
     Some(asked.to_owned())
         .filter(|h| !h.is_empty())
+        .or_else(|| start.defaults.harness.clone())
         .or_else(|| settings.default_harness.clone())
         .or_else(|| inner.harnesses.first().map(|h| h.info().id))
         .ok_or_else(|| invalid("no harness is available"))
 }
 
 /// An absolute, existing directory.
-pub(crate) fn working_directory(inner: &Inner, asked: &str) -> Result<String, Error> {
+pub(crate) fn working_directory(
+    inner: &Inner,
+    start: &StartOptions,
+    asked: &str,
+) -> Result<String, Error> {
     let asked = Some(asked.to_owned())
         .filter(|c| !c.is_empty())
+        .or_else(|| start.default_cwd.clone())
         .or_else(|| inner.config.settings.default_cwd.clone())
         .ok_or_else(|| invalid("no working directory was given and none is configured"))?;
     let path = config::expand(&asked);

@@ -447,11 +447,13 @@ impl Replica {
                 capabilities,
                 model,
                 mode,
+                effort,
             } => {
                 if let Some(a) = self.agent_mut(node) {
                     a.capabilities = capabilities.clone();
                     a.model = model.clone();
                     a.mode = mode.clone();
+                    a.effort = effort.clone();
                 }
             }
             Event::UsageUpdated { node, usage } => {

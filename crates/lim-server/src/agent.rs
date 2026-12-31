@@ -249,6 +249,7 @@ impl Actor_ {
             resume: resume.session.filter(|_| harness.capabilities().resume),
             model: info.model,
             mode: info.mode,
+            effort: info.effort,
             mcp: vec![mcp_server(&self.inner, &token)],
         };
         harness.start(spec, sink).map_err(|e| e.to_string())
@@ -359,6 +360,7 @@ impl Actor_ {
                 capabilities,
                 model,
                 mode,
+                effort,
             } => {
                 let mut state = self.inner.state();
                 let Some(info) = state.replica.node(&self.node).and_then(Node::agent) else {
@@ -376,6 +378,7 @@ impl Actor_ {
                     capabilities,
                     model: model.or_else(|| info.model.clone()),
                     mode: mode.or_else(|| info.mode.clone()),
+                    effort: effort.or_else(|| info.effort.clone()),
                 }];
                 if info.status == AgentStatus::Starting && self.turn.is_none() {
                     events.push(self.status(AgentStatus::Idle));

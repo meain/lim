@@ -444,8 +444,9 @@ async fn handle(
             }
             ClientFrame::SlashCommands { harness, cwd } => {
                 // One that cannot be used has none, which is not worth an error.
-                let found = commands::harness_id(&inner, &harness)
-                    .and_then(|h| Ok((h, commands::working_directory(&inner, &cwd)?)));
+                let start = inner.state().replica.start_options().clone();
+                let found = commands::harness_id(&inner, &start, &harness)
+                    .and_then(|h| Ok((h, commands::working_directory(&inner, &start, &cwd)?)));
                 let mut state = inner.state();
                 let mut known = Vec::new();
                 if let Ok((id, directory)) = found {

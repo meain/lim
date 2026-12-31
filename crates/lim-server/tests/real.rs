@@ -37,6 +37,7 @@ fn comes_up(harness: AcpHarness) {
             prompt: None,
             model: None,
             mode: None,
+            effort: None,
         }),
     );
     until("the session", || match status(&server, &node) {
@@ -105,6 +106,7 @@ fn round(harness: AcpHarness, model: &str, mode: Option<&str>, files: &[(&str, &
             ),
             model: Some(model.into()),
             mode: mode.map(Into::into),
+            effort: None,
         }),
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
@@ -208,6 +210,7 @@ fn opencode_default_model_answers_or_says_why() {
             prompt: Some("Reply with the word ok.".into()),
             model: None,
             mode: None,
+            effort: None,
         }),
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
@@ -237,6 +240,7 @@ fn scheduled(harness: AcpHarness, model: &str, mode: Option<&str>) {
         prompt: Some("Read status.txt and tell me what is broken.".into()),
         model: Some(model.into()),
         mode: mode.map(Into::into),
+        effort: None,
     };
     std::fs::write(w.work.join("status.txt"), "The nightly backup failed.\n").unwrap();
     let server = Server::open(w.config(), vec![Arc::new(harness)]).unwrap();

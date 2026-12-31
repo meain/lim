@@ -40,6 +40,7 @@ fn node(id: NodeId, parent: Option<NodeId>, kind: usize) -> Node {
             seen_turns: None,
             step: None,
             history: Vec::new(),
+            effort: None,
         })),
     };
     Node {
@@ -238,6 +239,7 @@ fn event(rng: &mut Rng) -> Event {
                     prompt: None,
                     model: None,
                     mode: None,
+                    effort: None,
                 },
                 enabled: true,
                 last_run: None,

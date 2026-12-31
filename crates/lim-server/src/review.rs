@@ -177,19 +177,20 @@ fn generate(inner: &Arc<Inner>, job: &Job) -> Result<ReviewDoc, String> {
     if files.is_empty() {
         return Err("there is nothing to review".into());
     }
-    let id = inner
-        .config
-        .settings
+    let defaults = inner.state().replica.start_options().defaults.clone();
+    let id = defaults
         .review_harness
         .clone()
+        .or_else(|| inner.config.settings.review_harness.clone())
         .unwrap_or_else(|| job.harness.clone());
     let harness = inner
         .harness(&id)
         .ok_or_else(|| format!("{id} is not available"))?;
     let settings = &inner.config.settings;
-    let model = settings
+    let model = defaults
         .review_model
         .clone()
+        .or_else(|| settings.review_model.clone())
         .or_else(|| job.model.clone().filter(|_| id == job.harness));
     // A reviewer must ask before acting, whatever the user's own default.
     let mode = inner
@@ -227,6 +228,7 @@ fn generate(inner: &Arc<Inner>, job: &Job) -> Result<ReviewDoc, String> {
             resume: None,
             model,
             mode,
+            effort: None,
             mcp: vec![agent::mcp_server(inner, &token)],
         };
         let mut session = harness.start(spec, sink).map_err(|e| e.to_string())?;

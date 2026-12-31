@@ -47,6 +47,7 @@ impl Run {
                     capabilities,
                     model,
                     mode,
+                    effort: _,
                 } => {
                     println!("READY model={model:?} mode={mode:?}");
                     self.id = session;
@@ -195,6 +196,7 @@ fn real() {
                 })
                 .into_iter()
                 .collect(),
+            effort: None,
         },
         session: None,
         events: mpsc::channel().1,

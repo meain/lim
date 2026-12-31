@@ -78,6 +78,7 @@ fn spec() -> SessionSpec {
         model: None,
         mode: None,
         mcp: Vec::new(),
+        effort: None,
     }
 }
 

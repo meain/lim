@@ -84,6 +84,7 @@ impl Harness for FakeHarness {
             capabilities: self.capabilities(),
             model: spec.model.clone(),
             mode: spec.mode.clone(),
+            effort: spec.effort.clone(),
         });
         Ok(Box::new(FakeSession {
             turns: self.script.lock().expect("not poisoned").clone().into(),
@@ -279,6 +280,7 @@ mod tests {
             model: None,
             mode: None,
             mcp: Vec::new(),
+            effort: None,
         };
         let sink: Sink = Arc::new(move |e| log.lock().unwrap().push(e));
         let session = FakeHarness::new(script).start(spec, sink).unwrap();

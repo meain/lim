@@ -282,6 +282,7 @@ impl ViewState {
             prompt: (!prompt.is_empty()).then(|| prompt.to_owned()),
             model: flow.model,
             mode: flow.mode,
+            effort: None,
         };
         if let Some(p) = &flow.parent {
             self.closed.remove(p);

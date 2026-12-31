@@ -97,6 +97,8 @@ pub enum Event {
         capabilities: Capabilities,
         model: Option<String>,
         mode: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
     },
     UsageUpdated {
         node: NodeId,

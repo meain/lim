@@ -1,5 +1,7 @@
 //! State at one point of the log, to start a replica from.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -38,6 +40,36 @@ pub struct StartOptions {
     pub directories: Vec<String>,
     /// Working directories agents were started in, newest first.
     pub recent: Vec<String>,
+    /// What the user chose for new agents.
+    pub defaults: Defaults,
+}
+
+/// What a new agent gets when whoever starts it does not say. In
+/// [`crate::StartAgent`] an empty model, mode or effort asks for the agent's own.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Defaults {
+    /// Unset, the server's configuration decides.
+    pub harness: Option<String>,
+    /// Unset, the server's configuration decides.
+    pub cwd: Option<String>,
+    /// Starting asks for every setting, not only the folder and first message.
+    pub ask_all: bool,
+    /// By harness id.
+    pub agents: BTreeMap<String, AgentDefaults>,
+    /// Agents started by agents get these defaults, not their parent's settings.
+    pub spawned_use_defaults: bool,
+    /// Writes behaviour reviews.
+    pub review_harness: Option<String>,
+    pub review_model: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentDefaults {
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -50,6 +82,7 @@ pub struct HarnessOption {
     /// Empty until one of its sessions has been up.
     pub models: Vec<Choice>,
     pub modes: Vec<Choice>,
+    pub efforts: Vec<Choice>,
     /// The mode last chosen for one of its agents.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_mode: Option<String>,

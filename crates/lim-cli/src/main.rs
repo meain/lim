@@ -127,6 +127,7 @@ fn start(args: &Args, prompt: &str) -> Result<u8, String> {
             prompt: Some(prompt),
             model: args.model.clone(),
             mode: args.mode.clone(),
+            effort: None,
         }),
     )?;
     if !args.wait {

@@ -901,6 +901,7 @@ fn agent(status: AgentStatus) -> AgentInfo {
         seen_turns: None,
         step: None,
         history: Vec::new(),
+        effort: None,
     }
 }
 
@@ -926,6 +927,7 @@ fn schedules(ago: impl Fn(i64) -> Timestamp) -> Vec<Event> {
             prompt: Some(prompt.into()),
             model: None,
             mode: None,
+            effort: None,
         },
         enabled: true,
         last_run: None,

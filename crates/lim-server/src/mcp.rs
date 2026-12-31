@@ -562,12 +562,18 @@ fn call(
                 return Err("too many agents started by agents".into());
             }
             let me = commands::agent_info(state, own).map_err(fail)?;
+            let harness = args.harness.unwrap_or_else(|| me.harness.id.clone());
+            // The parent's settings mean nothing to another harness.
+            let defaults = &state.replica.start_options().defaults;
+            let inherit = !defaults.spawned_use_defaults && harness == me.harness.id;
+            let parents = |value: &Option<String>| value.clone().filter(|_| inherit);
             let new = NewNode::Agent(StartAgent {
-                harness: args.harness.unwrap_or_else(|| me.harness.id.clone()),
+                harness,
                 cwd: args.cwd.unwrap_or_else(|| me.cwd.clone()),
                 prompt: Some(need(args.prompt, "prompt")?),
-                model: None,
-                mode: None,
+                model: parents(&me.model),
+                mode: parents(&me.mode),
+                effort: parents(&me.effort),
             });
             let title = args.title.unwrap_or_default();
             commands::add_node(

@@ -118,6 +118,7 @@ pub fn agent(server: &Server, cwd: &Path, prompt: Option<&str>) -> NodeId {
             prompt: prompt.map(Into::into),
             model: None,
             mode: None,
+            effort: None,
         }),
     )
 }

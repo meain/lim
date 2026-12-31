@@ -36,14 +36,18 @@ pub(crate) fn save(
     }
     // One whose folder is gone can still be turned off.
     if schedule.enabled {
-        let harness = commands::harness_id(inner, &schedule.agent.harness)?;
+        let harness = commands::harness_id(
+            inner,
+            state.replica.start_options(),
+            &schedule.agent.harness,
+        )?;
         if inner.harness(&harness).is_none() {
             return Err(error(
                 ErrorCode::Invalid,
                 format!("no harness called {harness}"),
             ));
         }
-        commands::working_directory(inner, &schedule.agent.cwd)?;
+        commands::working_directory(inner, state.replica.start_options(), &schedule.agent.cwd)?;
     }
     let next_run = next(&schedule.cron, crate::now())?;
     schedule.next_run = schedule.enabled.then_some(next_run);
@@ -181,7 +185,13 @@ fn start(
             *out = started;
         }
         Err(e) => {
-            let node = failed(inner, schedule, parent, &e.message);
+            let node = failed(
+                inner,
+                state.replica.start_options(),
+                schedule,
+                parent,
+                &e.message,
+            );
             run.agent = Some(node.id.clone());
             run.outcome = Some(RunOutcome::Failed);
             run.summary = one_line(&e.message);
@@ -194,9 +204,15 @@ fn start(
     record(schedule, run);
 }
 
-fn failed(inner: &Inner, schedule: &Schedule, parent: Option<NodeId>, error: &str) -> Node {
+fn failed(
+    inner: &Inner,
+    start: &StartOptions,
+    schedule: &Schedule,
+    parent: Option<NodeId>,
+    error: &str,
+) -> Node {
     let asked = &schedule.agent;
-    let harness = commands::harness_id(inner, &asked.harness)
+    let harness = commands::harness_id(inner, start, &asked.harness)
         .ok()
         .and_then(|id| inner.harness(&id));
     let harness = harness.map_or_else(
@@ -219,6 +235,7 @@ fn failed(inner: &Inner, schedule: &Schedule, parent: Option<NodeId>, error: &st
             capabilities: Capabilities::default(),
             model: asked.model.clone(),
             mode: asked.mode.clone(),
+            effort: asked.effort.clone(),
             usage: Usage::default(),
             jobs: Vec::new(),
             turns_ended: 1,

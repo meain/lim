@@ -367,6 +367,7 @@ fn schedules_start_agents_when_due() {
             prompt: Some("tidy".into()),
             model: None,
             mode: None,
+            effort: None,
         },
         enabled: true,
         last_run: None,
@@ -469,6 +470,7 @@ impl lim_harness::Harness for Named {
             },
             model: None,
             mode: None,
+            effort: None,
         });
         Ok(Box::new(Quiet))
     }
@@ -565,6 +567,7 @@ fn the_mode_last_chosen_is_remembered_by_harness() {
             prompt: None,
             model: None,
             mode: Some("auto".into()),
+            effort: None,
         }),
     );
     let last = |server: &Server| {
@@ -577,4 +580,57 @@ fn the_mode_last_chosen_is_remembered_by_harness() {
     server.shutdown();
     let (server, _) = w.open(Vec::new());
     assert_eq!(last(&server).as_deref(), Some("auto"));
+}
+
+#[test]
+fn defaults_fill_what_a_new_agent_leaves_unsaid() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let cwd = w.work.to_string_lossy().into_owned();
+    let own = AgentDefaults {
+        model: Some("big".into()),
+        mode: Some("auto".into()),
+        effort: Some("high".into()),
+    };
+    let defaults = Defaults {
+        cwd: Some(cwd.clone()),
+        agents: [("fake".to_owned(), own)].into(),
+        ..Defaults::default()
+    };
+    run(
+        &server,
+        Command::SetDefaults {
+            defaults: defaults.clone(),
+        },
+    );
+    let start = |model: Option<&str>| {
+        let node = add(
+            &server,
+            None,
+            "Agent",
+            NewNode::Agent(StartAgent {
+                harness: String::new(),
+                cwd: String::new(),
+                prompt: None,
+                model: model.map(Into::into),
+                mode: None,
+                effort: None,
+            }),
+        );
+        let replica = server.replica();
+        replica.node(&node).unwrap().agent().unwrap().clone()
+    };
+    let unsaid = start(None);
+    assert_eq!(unsaid.cwd, cwd);
+    assert_eq!(unsaid.model.as_deref(), Some("big"));
+    assert_eq!(unsaid.mode.as_deref(), Some("auto"));
+    assert_eq!(unsaid.effort.as_deref(), Some("high"));
+    assert_eq!(start(Some("small")).model.as_deref(), Some("small"));
+    assert_eq!(start(Some("")).model, None, "the agent's own");
+    until("the sessions to start", || {
+        (harness.specs.lock().unwrap().len() == 3).then_some(())
+    });
+    server.shutdown();
+    let (server, _) = w.open(Vec::new());
+    assert_eq!(server.replica().start_options().defaults, defaults);
 }

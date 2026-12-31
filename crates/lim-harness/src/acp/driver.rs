@@ -54,6 +54,7 @@ pub(super) struct State {
     capabilities: Capabilities,
     model: Option<Selector>,
     mode: Option<Selector>,
+    effort: Option<Selector>,
     /// The subagents, by their session id.
     lanes: HashMap<String, Lane>,
     held: Option<Held>,
@@ -151,6 +152,7 @@ impl Shared {
                 capabilities: Capabilities::default(),
                 model: None,
                 mode: None,
+                effort: None,
                 lanes: HashMap::new(),
                 held: None,
                 group: None,
@@ -194,6 +196,7 @@ impl Shared {
             capabilities: state.capabilities.clone(),
             model: state.model.as_ref().map(|s| s.current.clone()),
             mode: state.mode.as_ref().map(|s| s.current.clone()),
+            effort: state.effort.as_ref().map(|s| s.current.clone()),
         }]);
     }
 
@@ -772,6 +775,9 @@ fn apply_options(state: &mut State, options: &[acp::SessionConfigOption]) -> boo
             Some(acp::SessionConfigOptionCategory::Mode) => {
                 (&mut state.mode, &mut state.capabilities.modes)
             }
+            Some(acp::SessionConfigOptionCategory::ThoughtLevel) => {
+                (&mut state.effort, &mut state.capabilities.efforts)
+            }
             None if id == "model" => (&mut state.model, &mut state.capabilities.models),
             None if id == "mode" => (&mut state.mode, &mut state.capabilities.modes),
             _ => continue,
@@ -1107,8 +1113,8 @@ async fn serve(
                         }
                     }
                     Command::StopJob(job) => stop_job(&cx, &shared, &job)?,
-                    Command::SetModel(model) => set(&cx, &shared, &id, true, model),
-                    Command::SetMode(mode) => set(&cx, &shared, &id, false, mode),
+                    Command::SetModel(model) => set(&cx, &shared, &id, Setting::Model, model),
+                    Command::SetMode(mode) => set(&cx, &shared, &id, Setting::Mode, mode),
                 }
             }
         })
@@ -1221,10 +1227,14 @@ async fn open(
         apply_options(&mut state, options.as_deref().unwrap_or_default());
         apply_modes(&mut state, modes);
     }
-    // The model first: it can change which modes there are.
-    for (is_model, wanted) in [(true, &spec.model), (false, &spec.mode)] {
+    // The model first: it can change which modes and efforts there are.
+    for (setting, wanted) in [
+        (Setting::Model, &spec.model),
+        (Setting::Mode, &spec.mode),
+        (Setting::Effort, &spec.effort),
+    ] {
         let Some(wanted) = wanted else { continue };
-        if let Err(error) = select(cx, shared, &id, is_model, wanted).await {
+        if let Err(error) = select(cx, shared, &id, setting, wanted).await {
             let mut state = shared.lock();
             let events = state.mapper.say(format!("Could not use {wanted}: {error}"));
             shared.emit(events);
@@ -1234,20 +1244,27 @@ async fn open(
     Ok(id)
 }
 
-/// Sets the model or the mode, and records what the agent says it is now.
+#[derive(Clone, Copy)]
+enum Setting {
+    Model,
+    Mode,
+    Effort,
+}
+
+/// Sets the model, mode or effort, and records what the agent says it is now.
 async fn select(
     cx: &ConnectionTo<Agent>,
     shared: &Shared,
     id: &acp::SessionId,
-    is_model: bool,
+    setting: Setting,
     value: &str,
 ) -> Result<(), String> {
     let selector = {
         let state = shared.lock();
-        let (selector, known) = if is_model {
-            (&state.model, &state.capabilities.models)
-        } else {
-            (&state.mode, &state.capabilities.modes)
+        let (selector, known) = match setting {
+            Setting::Model => (&state.model, &state.capabilities.models),
+            Setting::Mode => (&state.mode, &state.capabilities.modes),
+            Setting::Effort => (&state.effort, &state.capabilities.efforts),
         };
         if !known.iter().any(|c| c.id == value) {
             return Err("the agent does not offer it".into());
@@ -1391,12 +1408,12 @@ fn set(
     cx: &ConnectionTo<Agent>,
     shared: &Arc<Shared>,
     id: &acp::SessionId,
-    is_model: bool,
+    setting: Setting,
     value: String,
 ) {
     let (inner, shared, id) = (cx.clone(), shared.clone(), id.clone());
     let _ = cx.spawn(async move {
-        let result = select(&inner, &shared, &id, is_model, &value).await;
+        let result = select(&inner, &shared, &id, setting, &value).await;
         let mut state = shared.lock();
         if let Err(error) = result {
             let events = state.mapper.say(format!("Could not use {value}: {error}"));
@@ -1789,6 +1806,7 @@ mod tests {
             model: None,
             mode: None,
             mcp: Vec::new(),
+            effort: None,
         };
         let state = shared.clone();
         let task = tokio::spawn(async move {

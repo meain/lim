@@ -295,6 +295,7 @@ pub fn seed(server: &Server) -> Result<(), lim_proto::Error> {
             prompt: Some("Limit invite sends to 20 per workspace per hour.".into()),
             model: None,
             mode: None,
+            effort: None,
         }),
     )?;
     let widget = Widget {

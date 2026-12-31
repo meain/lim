@@ -16,6 +16,9 @@ pub struct AgentInfo {
     pub model: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    /// How hard it is told to think.
+    #[serde(default)]
+    pub effort: Option<String>,
     #[serde(default)]
     pub usage: Usage,
     /// Subagents and background commands, oldest first.
@@ -114,6 +117,7 @@ pub struct Capabilities {
     pub usage: bool,
     pub models: Vec<Choice>,
     pub modes: Vec<Choice>,
+    pub efforts: Vec<Choice>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
