@@ -368,6 +368,12 @@ impl Backend {
         }
     }
 
+    /// Asks for an image sent with a message; `false` if it cannot be asked
+    /// for now. The fixture has none to give.
+    pub fn attachment(&mut self, name: &str) -> bool {
+        matches!(self, Self::Live(c) if c.attachment(name))
+    }
+
     /// Asks for a changed file in full. The fixture has none to give.
     pub fn file(&mut self, node: &NodeId, path: &str) {
         if let Self::Live(c) = self {

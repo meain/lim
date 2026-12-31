@@ -21,6 +21,25 @@ pub fn attachment_in(line: &str) -> Option<&str> {
     attachment_mime(name).map(|_| name)
 }
 
+/// A message without the image links it ends with, and the names in them.
+pub fn split_attachments(text: &str) -> (&str, Vec<&str>) {
+    let mut said = text.trim_end();
+    let mut names = Vec::new();
+    while !said.is_empty() {
+        let start = said.rfind('\n').map_or(0, |i| i + 1);
+        let Some(name) = attachment_in(&said[start..]) else {
+            break;
+        };
+        names.push(name);
+        said = said[..start].trim_end();
+    }
+    names.reverse();
+    match names.is_empty() {
+        true => (text, names),
+        false => (said, names),
+    }
+}
+
 /// The type of an image by its name, which is letters, digits and dashes and one
 /// of the extensions models read. `None` for any other name, so that one cannot
 /// lead out of the folder they are kept in.
@@ -42,6 +61,16 @@ pub fn attachment_mime(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_links_a_message_ends_with_are_taken_off() {
+        let (a, b) = (attachment_link("a.png"), attachment_link("b.png"));
+        let text = format!("look\n\n{a}\n{b}");
+        assert_eq!(split_attachments(&text), ("look", vec!["a.png", "b.png"]));
+        assert_eq!(split_attachments(&a), ("", vec!["a.png"]));
+        let within = format!("{a}\nand then");
+        assert_eq!(split_attachments(&within), (within.as_str(), Vec::new()));
+    }
 
     #[test]
     fn only_plain_image_names_are_read() {

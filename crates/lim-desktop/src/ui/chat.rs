@@ -13,6 +13,7 @@ use gpui_kit::*;
 use lim_core::Replica;
 use lim_proto::{
     Item, ItemBody, ItemId, Job, JobState, LineKind, NodeId, Role, ToolContent, ToolStatus,
+    split_attachments,
 };
 
 use super::jobs::state_word;
@@ -95,7 +96,14 @@ impl App {
         cx: &mut Context<Self>,
     ) -> Option<Entity<TextViewState>> {
         let item = items_of(replica!(self), col).get(ix)?;
-        let source = item.body.text();
+        // The images a message ends with are drawn under it. They are at the end,
+        // so offsets into what is left are offsets into the whole.
+        let source = match &item.body {
+            ItemBody::Message {
+                role: Role::User, ..
+            } => split_attachments(item.body.text()).0,
+            body => body.text(),
+        };
         let key = (col.node.clone(), item.id.clone());
         let text = self.texts.entry(key).or_insert_with(|| Text {
             state: cx.new(|cx| TextViewState::markdown(source, cx).hit_testable(true)),
@@ -526,6 +534,11 @@ impl App {
                     .into_any_element(),
             };
         };
+        let images = match role {
+            Role::User => split_attachments(item.body.text()).1,
+            _ => Vec::new(),
+        };
+        let images = images.into_iter().map(str::to_owned).collect();
         let asked = col.clone();
         let row = row
             .relative()
@@ -550,7 +563,8 @@ impl App {
                 TextView::new(&text)
                     .markdown_extensions(self.extensions(id, cx))
                     .selectable(false),
-            );
+            )
+            .children(self.pictures(images));
         if role == Role::User {
             row.pt(px(8.)).pb(px(12.)).child(
                 prose

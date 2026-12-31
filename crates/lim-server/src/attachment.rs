@@ -31,6 +31,13 @@ pub(crate) fn keep(data_dir: &Path, name: &str, data: &str) -> Result<(), Error>
     std::fs::write(folder.join(name), bytes).map_err(failed)
 }
 
+/// A kept image in base64.
+pub(crate) fn read(data_dir: &Path, name: &str) -> Option<String> {
+    attachment_mime(name)?;
+    let bytes = std::fs::read(folder(data_dir).join(name)).ok()?;
+    Some(STANDARD.encode(bytes))
+}
+
 /// The prompt as the agent gets it, with each link turned into the file's path,
 /// and the images to send along.
 pub(crate) fn resolve(data_dir: &Path, text: &str) -> (String, Vec<Image>) {
@@ -70,6 +77,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lim-attach-{}", uuid::Uuid::new_v4()));
         keep(&dir, "a1.png", &STANDARD.encode(b"png")).unwrap();
         assert!(keep(&dir, "../a.png", "").is_err());
+        assert_eq!(read(&dir, "a1.png"), Some(STANDARD.encode(b"png")));
+        assert_eq!(read(&dir, "../attachments/a1.png"), None);
         let text = format!(
             "look\n\n{}\n{}",
             attachment_link("a1.png"),

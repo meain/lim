@@ -1379,7 +1379,13 @@ fn a_pasted_image_shows_under_the_field_and_goes_with_the_message(cx: &mut TestA
     frame(cx);
     frame(cx);
     keys(cx, "i");
-    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, b"png".to_vec());
+    // One red pixel.
+    let png = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+    )
+    .unwrap();
+    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png);
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
     keys(cx, "cmd-v");
     frame(cx);
@@ -1393,6 +1399,9 @@ fn a_pasted_image_shows_under_the_field_and_goes_with_the_message(cx: &mut TestA
     keys(cx, "enter");
     frame(cx);
     assert!(cx.debug_bounds("detach-0").is_none(), "they went with it");
+    cx.run_until_parked();
+    frame(cx);
+    assert!(cx.debug_bounds("picture-0").is_some(), "drawn in the chat");
     view.read_with(cx, |app, _| {
         let replica = app.backend.replica().unwrap();
         let sent = replica

@@ -113,6 +113,12 @@ impl App {
         self.panes.tree.update(cx, |_, cx| cx.notify());
     }
 
+    pub(super) fn redraw_columns(&self, cx: &mut Context<Self>) {
+        for pane in self.panes.columns.values() {
+            pane.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// Redraws the status line, and with it what is not in a pane.
     pub(super) fn redraw_status(&self, cx: &mut Context<Self>) {
         self.panes.status.update(cx, |_, cx| cx.notify());

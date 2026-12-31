@@ -92,6 +92,11 @@ pub enum Update {
     },
     /// The `/` commands of a harness in a directory arrived or changed.
     SlashCommands,
+    /// An image asked for with [`Client::attachment`], in base64.
+    Attachment {
+        name: String,
+        data: Option<String>,
+    },
     /// Older items were put in front of the transcript.
     Paged {
         node: NodeId,
@@ -117,6 +122,7 @@ enum Request {
     Input(NodeId, String),
     Resize(NodeId, u16, u16),
     Scrollback(NodeId),
+    Attachment(String),
     SlashCommands(String, String),
     Retry,
 }
@@ -278,6 +284,15 @@ impl Client {
         }
     }
 
+    /// Asks for an image sent with a message, which arrives as
+    /// [`Update::Attachment`]. `false` while disconnected.
+    pub fn attachment(&self, name: &str) -> bool {
+        if self.connected {
+            self.request(Request::Attachment(name.to_owned()));
+        }
+        self.connected
+    }
+
     /// Asks for the `/` commands of a harness in a directory, once; they are
     /// then kept up to date. Empty for the server's default of either.
     pub fn follow_slash_commands(&mut self, harness: &str, cwd: &str) {
@@ -388,6 +403,9 @@ impl Client {
             ServerFrame::Scrollback { node, lines } => {
                 self.replica.put_scrollback(&node, Some(lines));
                 updates.push(Update::Scrollback { node });
+            }
+            ServerFrame::Attachment { name, data } => {
+                updates.push(Update::Attachment { name, data });
             }
             ServerFrame::SlashCommands {
                 harness,

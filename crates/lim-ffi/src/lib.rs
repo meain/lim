@@ -117,6 +117,8 @@ impl From<lim_client::Update> for Update {
             U::Schedules => Self::Schedules,
             U::StartOptions => Self::StartOptions,
             U::SlashCommands => Self::SlashCommands,
+            // Never asked for from here.
+            U::Attachment { .. } => Self::Tree,
             U::Content { node } => Self::Content { node: s(&node) },
             U::Screen { node } => Self::Screen { node: s(&node) },
             U::Scrollback { node } => Self::Scrollback { node: s(&node) },

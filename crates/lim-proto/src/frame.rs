@@ -54,6 +54,11 @@ pub enum ClientFrame {
     Scrollback {
         node: NodeId,
     },
+    /// An image sent with a message, to show it. Answered by
+    /// [`ServerFrame::Attachment`].
+    Attachment {
+        name: String,
+    },
     /// The `/` commands of a harness in a directory, either of them empty for
     /// the server's default. Answered by [`ServerFrame::SlashCommands`], and
     /// again whenever they change.
@@ -113,6 +118,11 @@ pub enum ServerFrame {
     Scrollback {
         node: NodeId,
         lines: Vec<Line>,
+    },
+    Attachment {
+        name: String,
+        /// Base64. `None` if it is not kept.
+        data: Option<String>,
     },
     /// Empty until an agent of the harness has been up in the directory.
     SlashCommands {

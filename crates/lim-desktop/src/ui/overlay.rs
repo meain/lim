@@ -72,7 +72,7 @@ impl App {
                     o.set_query(value);
                 }
                 let before = self.position();
-                let effects = self.submit_overlay();
+                let effects = self.submit_overlay(cx);
                 if self.view.overlay.is_none() {
                     window.focus(&self.focus, cx);
                 }
@@ -145,7 +145,7 @@ impl App {
                                 return;
                             }
                         }
-                        let effects = this.submit_overlay();
+                        let effects = this.submit_overlay(cx);
                         if this.view.overlay.is_none() {
                             window.focus(&this.focus, cx);
                         }

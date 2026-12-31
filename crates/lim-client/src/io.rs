@@ -166,6 +166,7 @@ impl State {
             Request::Input(node, data) => ClientFrame::Input { node, data },
             Request::Resize(node, rows, cols) => ClientFrame::Resize { node, rows, cols },
             Request::Scrollback(node) => ClientFrame::Scrollback { node },
+            Request::Attachment(name) => ClientFrame::Attachment { name },
             Request::SlashCommands(harness, cwd) => {
                 self.slash.insert((harness.clone(), cwd.clone()));
                 ClientFrame::SlashCommands { harness, cwd }

@@ -135,6 +135,7 @@ pub struct App {
     syntax: syntax::Cache,
     /// Images waiting to go with the message of a field.
     attached: HashMap<attach::Field, Vec<attach::Pending>>,
+    pictures: HashMap<String, attach::Picture>,
     scroll_lock: AxisLock,
     notches: Notches,
     /// The diff of each review column.
@@ -314,6 +315,7 @@ impl App {
             code_scroll: RefCell::default(),
             syntax: syntax::Cache::default(),
             attached: HashMap::new(),
+            pictures: HashMap::new(),
             scroll_lock: AxisLock::default(),
             notches: Notches::default(),
             diffs: HashMap::new(),
@@ -584,7 +586,13 @@ impl App {
                     self.connected = true;
                     self.refused = None;
                 }
-                Update::Disconnected => self.connected = false,
+                Update::Disconnected => {
+                    self.connected = false;
+                    // What was asked for is not coming; ask again.
+                    self.pictures
+                        .retain(|_, p| !matches!(p, attach::Picture::Asked));
+                }
+                Update::Attachment { name, data } => self.got_picture(name, data, cx),
                 Update::Refused { error } => self.refused = Some(error.message),
                 Update::Reset => reset = true,
                 Update::Paged { node, added } => self.paged(&node, added),
@@ -874,7 +882,7 @@ impl App {
 
     /// Enter in the overlay. A new agent's first message takes its images
     /// with it.
-    pub(super) fn submit_overlay(&mut self) -> Vec<Effect> {
+    pub(super) fn submit_overlay(&mut self, cx: &mut Context<Self>) -> Vec<Effect> {
         let typed = match &self.view.overlay {
             Some(o) if self.connected && self.attached.contains_key(&None) => {
                 matches!(&o.kind, Kind::Prompt(f) if f.schedule.is_none()).then(|| o.query.clone())
@@ -896,7 +904,7 @@ impl App {
             o.set_query(&typed);
             return effects;
         }
-        let mut uploads = self.uploads(&None);
+        let mut uploads = self.uploads(&None, cx);
         uploads.append(&mut effects);
         uploads
     }
@@ -1142,7 +1150,7 @@ impl App {
                 input.update(cx, |i, cx| i.set_value("", window, cx));
                 window.focus(&this.focus, cx);
                 if !asked {
-                    let mut uploads = this.uploads(&field);
+                    let mut uploads = this.uploads(&field, cx);
                     uploads.append(&mut effects);
                     effects = uploads;
                 }
@@ -1215,7 +1223,7 @@ impl App {
                 self.view.overlay_to_top(replica!(self));
                 Vec::new()
             } else if name == "enter" && !typing {
-                self.submit_overlay()
+                self.submit_overlay(cx)
             } else {
                 return false;
             };

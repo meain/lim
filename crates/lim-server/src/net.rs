@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::{commands, git, terminal};
+use crate::{attachment, commands, git, terminal};
 
 use crate::{Inner, content_node, error, internal};
 
@@ -484,6 +484,10 @@ async fn handle(
                 Ok(None) => {}
                 Err(e) => eprintln!("lim-server: file: {e}"),
             },
+            ClientFrame::Attachment { name } => {
+                let data = attachment::read(&inner.config.data_dir, &name);
+                reply(ServerFrame::Attachment { name, data });
+            }
             ClientFrame::Page {
                 node,
                 before,
