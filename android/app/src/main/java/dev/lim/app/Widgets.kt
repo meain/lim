@@ -20,9 +20,8 @@ import uniffi.lim_ffi.MdRich
 @Composable
 fun Widget(store: Store, node: Node) {
     val p = LocalPalette.current
-    // Buttons prompt the agent that owns the widget: the nearest one above it.
-    val owner = generateSequence(node.parent?.let(store::node)) { it.parent?.let(store::node) }
-        .firstOrNull { it.type == "agent" }
+    // Buttons prompt the agent that owns the widget.
+    val owner = widgetOwner(store.allRows, node.id)
     for (block in node.kind.optJSONArray("blocks").objects()) {
         when (block.getString("type")) {
             "markdown" -> Markdown(block.getString("text"))

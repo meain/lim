@@ -7,7 +7,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +18,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -82,15 +85,9 @@ fun AskCard(store: Store, ask: Ask, header: Boolean) {
 @Composable
 fun Home(store: Store) {
     var noting by rememberSaveable { mutableStateOf(false) }
-    var opening by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var setting by rememberSaveable { mutableStateOf(false) }
     val p = LocalPalette.current
-    store.starting?.let { asked ->
-        BackHandler { store.starting = null }
-        StartAgent(store, asked) { store.starting = null }
-        return
-    }
     if (setting) {
         BackHandler { setting = false }
         Settings(store) { setting = false }
@@ -101,12 +98,8 @@ fun Home(store: Store) {
         QuickNote(store) { noting = false }
         return
     }
-    if (opening) {
-        BackHandler { opening = false }
-        NewTerminal(store) { opening = false }
-        return
-    }
-    val list = rememberLazyListState()
+    // A search scrolls by itself, and leaves the tree where it was.
+    val list = if (store.query == null) store.homeList else rememberLazyListState()
     val scope = rememberCoroutineScope()
     // Ages and the last hour move on by themselves.
     val now by produceState(System.currentTimeMillis(), store.rows) {
@@ -115,48 +108,108 @@ fun Home(store: Store) {
             delay(30_000)
         }
     }
-    TopBar("Lim", null, trailing = { fg ->
-        if (!store.connected) Dim("Connecting…")
-        NeedsPill(store) { scope.launch { list.animateScrollToItem(0) } }
-        LinkButton({ noting = true }) { Action(R.drawable.ic_notebook_pen, "Note", fg) }
-        LinkButton({ store.starting = Starting(null, "") }) { Action(R.drawable.ic_plus, "Agent", fg) }
-        Box {
-            GlyphButton(R.drawable.ic_ellipsis_vertical, "Menu", p.ink2) { menu = true }
-            Menu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("New terminal") }, { menu = false; opening = true })
-                DropdownMenuItem({ Text("Settings for new agents") }, { menu = false; setting = true })
-                DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })
+    val query = store.query
+    if (query != null) {
+        BackHandler { store.query = null }
+        SearchBar(query, { store.query = it }) { store.query = null }
+    } else {
+        // The title makes way for the count.
+        TopBar(if (store.asks.isEmpty()) "Lim" else "", null, trailing = { fg ->
+            // There is no room for both.
+            if (!store.connected) Dim("Connecting…") else NeedsPill(store) { scope.launch { list.animateScrollToItem(0) } }
+            GlyphButton(R.drawable.ic_search, "Search", p.ink2) { store.query = "" }
+            LinkButton({ noting = true }) { Action(R.drawable.ic_notebook_pen, "Note", fg) }
+            LinkButton({ store.starting = Starting(null, "") }) { Action(R.drawable.ic_plus, "Agent", fg) }
+            Box {
+                GlyphButton(R.drawable.ic_ellipsis_vertical, "Menu", p.ink2) { menu = true }
+                Menu(menu, { menu = false }) {
+                    @Composable
+                    fun item(label: String, press: () -> Unit) = DropdownMenuItem({ Text(label) }, { menu = false; press() })
+                    item("Dashboard") { store.page = Page.Dashboard }
+                    item("Schedules") { store.page = Page.Schedules }
+                    HorizontalDivider(color = p.line)
+                    item("New note") { store.over = Over.NewNote(null) }
+                    item("New terminal") { store.shell = NewShell(null) }
+                    HorizontalDivider(color = p.line)
+                    item(if (store.showArchived) "Hide archived" else "Show archived") { store.showArchived = !store.showArchived }
+                    item("Settings for new agents") { setting = true }
+                    item("Forget this server") { store.unpair() }
+                }
             }
-        }
-    })
+        })
+    }
     val needed = store.asks.mapTo(HashSet()) { it.agent }
-    fun state(node: Node) = stateOf(node, node.id in needed, store.unread(node))
-    val parents = store.rows.mapNotNullTo(HashSet()) { it.node.parent }
-    val done = done(store.rows)
-    val visible = visible(store.rows, store.collapsed)
+    val all = if (store.showArchived) store.allRows else store.rows
+    val archived = archivedIds(store.allRows)
+    fun state(node: Node) =
+        if (node.id in archived) null else stateOf(node, node.id in needed, store.unread(node))
+    val parents = all.mapNotNullTo(HashSet()) { it.node.parent }
+    val done = done(all)
+    // A search looks into what is folded, and folds nothing.
+    val visible = if (query.isNullOrBlank()) visible(all, store.collapsed) else search(all, query)
     val tree = visible.mapIndexed { i, row ->
         val id = row.node.id
-        val folded = if (id in parents) id in store.collapsed else null
+        val searching = !query.isNullOrBlank()
+        val folded = if (id in parents && !searching) id in store.collapsed else null
         // A folded row speaks for what it hides.
-        val (hidden, inside) = if (folded == true) folded(store.rows, id, ::state) else 0 to null
+        val (hidden, inside) = if (folded == true) folded(all, id, ::state) else 0 to null
         Shown(
-            row, folded, listOfNotNull(state(row.node), inside).maxOrNull(), hidden, id in done,
+            row, folded, listOfNotNull(state(row.node), inside).maxOrNull(), hidden,
+            id in done || id in archived || searching && !matches(row.node.title, query!!),
             last = visible.getOrNull(i + 1)?.depth.let { it == null || it == 0 },
         )
     }
     LazyColumn(Modifier.fillMaxSize(), state = list) {
-        item(key = "needs") {
-            if (store.asks.isEmpty()) {
-                Dim("Nothing needs you", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                HorizontalDivider(color = p.line)
+        if (query == null) {
+            item(key = "needs") {
+                if (store.asks.isEmpty()) {
+                    Dim("Nothing needs you", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    HorizontalDivider(color = p.line)
+                }
+            }
+            items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
+            val finished = store.finished().size
+            if (finished > 0) item(key = "finished") { FinishedRow(store, finished) }
+        }
+        items(tree, key = { it.row.node.id }) { TreeRow(store, it, now) }
+        if (tree.isEmpty()) {
+            val nothing = when {
+                !query.isNullOrBlank() -> "No title matches."
+                query == null && store.allRows.isEmpty() -> "Nothing here yet."
+                else -> null
+            }
+            if (nothing != null) item { Dim(nothing, Modifier.padding(16.dp)) }
+        }
+        if (query == null && archived.isNotEmpty()) {
+            item(key = "archived") {
+                Dim(
+                    if (store.showArchived) "Archived shown" else "${archived.size} archived hidden",
+                    Modifier.fillMaxWidth().clickable { store.showArchived = !store.showArchived }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                )
             }
         }
-        items(store.asks, key = { "ask:" + it.id }) { AskCard(store, it, header = true) }
-        val finished = store.finished().size
-        if (finished > 0) item(key = "finished") { FinishedRow(store, finished) }
-        items(tree, key = { it.row.node.id }) { TreeRow(store, it, now) }
-        if (store.rows.isEmpty()) item { Dim("Nothing here yet.", Modifier.padding(16.dp)) }
     }
+}
+
+/** In place of the top bar while the tree is searched. */
+@Composable
+private fun SearchBar(query: String, type: (String) -> Unit, close: () -> Unit) {
+    val p = LocalPalette.current
+    val focus = focused()
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphButton(R.drawable.ic_chevron_left, "Back", p.ink, size = 22.dp, press = close)
+        BasicTextField(
+            query, type, focus.weight(1f).padding(horizontal = 6.dp), singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.ink), cursorBrush = SolidColor(p.here),
+            decorationBox = { field ->
+                if (query.isEmpty()) Text("Search titles", color = p.ink3, style = MaterialTheme.typography.bodyLarge)
+                field()
+            },
+        )
+        if (query.isNotEmpty()) GlyphButton(R.drawable.ic_x, "Clear", p.ink2) { type("") }
+    }
+    HorizontalDivider(color = p.line)
 }
 
 @Composable

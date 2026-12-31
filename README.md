@@ -236,6 +236,8 @@ From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim
 
 The tree reads as on the computer: project colours, the state on each row's icon, what a working agent is doing and its last hour. **N need you** shows from inside a node too; tap it to go to the next one.
 
+**⋮** on a row, or at the top of an open one, has what a right click has on the computer: rename, move, pin, marks, done, archive, delete, and new notes, agents and terminals inside. The magnifier searches titles. **Dashboard** and **Schedules** are under `⋮` at the top, with **Show archived**. A blue dot marks a page or note that is new to the phone and not yet opened on it.
+
 A terminal shows its screen with a command line and the keys a phone lacks.
 
 Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one).

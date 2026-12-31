@@ -15,17 +15,43 @@ fun App(store: Store, modifier: Modifier) {
     Column(modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
             val open = store.stack.lastOrNull()
+            val starting = store.starting
+            val shell = store.shell
+            val page = store.page
             when {
                 store.pairing == null -> Pair(store)
-                open == null -> if (store.catching) CatchUp(store) else Home(store)
-                else -> {
+                // The forms come before what they were asked from.
+                starting != null -> {
+                    BackHandler { store.starting = null }
+                    StartAgent(store, starting) { store.starting = null }
+                }
+                shell != null -> {
+                    BackHandler { store.shell = null }
+                    NewTerminal(store, shell.parent) { store.shell = null }
+                }
+                open != null -> {
                     BackHandler { store.close(open) }
                     NodeScreen(store, open)
                 }
+                store.catching -> CatchUp(store)
+                page == Page.Dashboard -> {
+                    BackHandler { store.page = null }
+                    Dashboard(store)
+                }
+                page == Page.Schedules -> {
+                    BackHandler { store.page = null }
+                    Schedules(store)
+                }
+                page is Page.One -> {
+                    BackHandler { store.page = Page.Schedules }
+                    OneSchedule(store, page.schedule)
+                }
+                else -> Home(store)
             }
         }
         UndoBar(store)
     }
+    if (store.pairing != null) Overlays(store)
     store.failure?.let {
         AlertDialog(
             onDismissRequest = { store.failure = null },

@@ -78,4 +78,68 @@ class TreeTest {
         assertEquals("a", nextNeeding(asks, "b"))
         assertNull(nextNeeding(emptyList(), "a"))
     }
+
+    private fun named(id: String, depth: Int, parent: String?, kind: String = """{"type":"note"}""", more: String = "") =
+        Row(depth, node(JSONObject("""{"id":"$id","parent":${parent?.let { "\"$it\"" }},"title":"$id","kind":$kind$more}""")))
+
+    private val tree = listOf(
+        named("Alpha", 0, null),
+        named("old", 1, "Alpha", more = ""","archived":true"""),
+        named("inside old", 2, "old", agent("running")),
+        named("page", 1, "Alpha", """{"type":"file","path":"a.html"}"""),
+        named("build agent", 1, "Alpha", agent("idle")),
+        named("Beta", 0, null),
+    )
+
+    private fun ids(rows: List<Row>) = rows.map { it.node.id }
+
+    @Test
+    fun archivedTakesWhatIsUnderIt() {
+        assertEquals(setOf("old", "inside old"), archivedIds(tree))
+        assertEquals(listOf("Alpha", "page", "build agent", "Beta"), ids(live(tree)))
+        assertEquals(true, runsSomething(tree, "Alpha"))
+        assertEquals(false, runsSomething(tree, "Beta"))
+    }
+
+    @Test
+    fun movingPassesTheSiblingThatShows() {
+        // "old" is in the way but out of sight.
+        assertNull(moveIndex(tree, "page", up = true, showArchived = false))
+        assertEquals(0, moveIndex(tree, "page", up = true, showArchived = true))
+        assertEquals(1, moveIndex(tree, "build agent", up = true, showArchived = false))
+        assertEquals(1, moveIndex(tree, "Alpha", up = false, showArchived = false))
+        assertNull(moveIndex(tree, "Beta", up = false, showArchived = false))
+        assertEquals(listOf("build agent", "Beta"), ids(moveTargets(tree, "page").drop(1)))
+        assertEquals(listOf("Beta"), ids(moveTargets(tree, "Alpha")))
+    }
+
+    @Test
+    fun aSearchKeepsWhatIsAboveAMatch() {
+        assertEquals(listOf("Alpha", "build agent"), ids(search(tree, "AGENT bui")))
+        assertEquals(listOf("Alpha", "old", "inside old"), ids(search(tree, "inside")))
+        assertEquals(emptyList<String>(), ids(search(tree, "nothing")))
+    }
+
+    @Test
+    fun whatIsNewHereIsMarkedUntilOpened() {
+        val first = notice(null, tree, null)
+        assertEquals(emptySet<String>(), first.fresh)
+        val more = tree + named("note", 1, "Beta") + named("another", 1, "Beta", agent("idle"))
+        val next = notice(first, more, null)
+        assertEquals(setOf("note"), next.fresh)
+        assertEquals(setOf("note"), notice(next, more, null).fresh)
+        assertEquals(emptySet<String>(), notice(next, more, "note").fresh)
+        assertEquals(emptySet<String>(), notice(next, tree, null).fresh)
+    }
+
+    @Test
+    fun aWidgetSpeaksToTheAgentAboveOrBeside() {
+        val widget = """{"type":"widget","blocks":[]}"""
+        val rows = listOf(
+            named("n", 0, null), named("w", 1, "n", widget), named("a", 1, "n", agent("idle")),
+            named("own", 2, "a", widget),
+        )
+        assertEquals("a", widgetOwner(rows, "w")?.id)
+        assertEquals("a", widgetOwner(rows, "own")?.id)
+    }
 }

@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -35,8 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -126,60 +121,6 @@ fun FinishedRow(store: Store, count: Int) {
     HorizontalDivider(color = p.edge)
 }
 
-/** ⋮ at the end of a row. */
-@Composable
-fun RowMenu(store: Store, node: Node) {
-    var open by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf(false) }
-    val models = node.models
-    Box {
-        Box(
-            Modifier.size(34.dp, 40.dp).clickable(onClickLabel = "Menu for ${node.title}") { open = true },
-            contentAlignment = Alignment.Center,
-        ) { Glyph(R.drawable.ic_ellipsis_vertical, LocalPalette.current.ink3, 16.dp, label = "Menu for ${node.title}") }
-        Menu(open, { open = false }) {
-            DropdownMenuItem({ Text("Archive") }, { open = false; store.archive(node) })
-            DropdownMenuItem({ Text("Rename") }, { open = false; naming = true })
-            if (models.isNotEmpty()) {
-                DropdownMenuItem({ Text("Change model") }, { open = false; choosing = true })
-            }
-        }
-    }
-    if (naming) {
-        var name by remember { mutableStateOf(TextFieldValue(node.title, TextRange(node.title.length))) }
-        AlertDialog(
-            onDismissRequest = { naming = false },
-            title = { Text("Rename") },
-            text = { OutlinedTextField(name, { name = it }, focused(), singleLine = true) },
-            confirmButton = {
-                LinkButton(
-                    { naming = false; store.send(Commands.rename(node.id, name.text.trim())) },
-                    enabled = name.text.isNotBlank(),
-                ) { Text("Save") }
-            },
-            dismissButton = { LinkButton({ naming = false }) { Text("Cancel") } },
-        )
-    }
-    if (choosing) {
-        AlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Model") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    models.forEach {
-                        LinkButton({ choosing = false; store.send(Commands.setModel(node.id, it.id)) }) {
-                            Text(it.label + if (it.id == node.model) "  ✓" else "")
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { LinkButton({ choosing = false }) { Text("Cancel") } },
-        )
-    }
-}
-
 /** At the bottom for a few seconds after archiving. */
 @Composable
 fun UndoBar(store: Store) {
@@ -224,7 +165,7 @@ fun QuickNote(store: Store, close: () -> Unit) {
 
 /** For a field that is written in as soon as it shows. */
 @Composable
-private fun focused(): Modifier {
+fun focused(): Modifier {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     return Modifier.focusRequester(focus)

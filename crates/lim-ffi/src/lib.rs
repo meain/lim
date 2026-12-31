@@ -452,7 +452,9 @@ impl LimClient {
     }
 
     /// `[{"depth": 0, "node": Node, "tint": "teal"}]`, in the order the tree
-    /// shows them. `tint` is the project's colour: a mark colour or `slate`.
+    /// shows them, archived ones included: `node.archived` says which, and
+    /// covers what is under it. `tint` is the project's colour: a mark colour
+    /// or `slate`.
     pub fn tree_json(&self) -> String {
         #[derive(Serialize)]
         struct Row<'a> {
@@ -465,7 +467,7 @@ impl LimClient {
         let tints = replica.tints();
         let mut tint = "slate";
         let rows: Vec<_> = replica
-            .live()
+            .walk()
             .map(|(depth, node)| {
                 if depth == 0 {
                     let color = tints.get(&node.id).copied().flatten();

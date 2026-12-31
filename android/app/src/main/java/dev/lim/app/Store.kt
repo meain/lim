@@ -3,6 +3,7 @@ package dev.lim.app
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -63,8 +64,37 @@ class Writing(val draft: NoteDraft) {
     var composing = false
 }
 
-/** An agent about to be started: where, and what its message begins as. */
-data class Starting(val parent: String?, val text: String)
+/**
+ * An agent about to be started: where, and what its message begins as. With
+ * [schedule] it is one that is started on a timer.
+ */
+data class Starting(val parent: String?, val text: String, val schedule: ScheduleForm? = null)
+
+/** A schedule being made, or changed when [edit] says which. */
+data class ScheduleForm(val edit: String?)
+
+/** A terminal about to be made under [parent]. */
+data class NewShell(val parent: String?)
+
+/** A screen beside the tree, reached from the home screen. */
+sealed interface Page {
+    data object Dashboard : Page
+    data object Schedules : Page
+    data class One(val schedule: String) : Page
+}
+
+/** What is asked or offered over the screen, about a node. */
+sealed interface Over {
+    data class Menu(val node: String) : Over
+    data class Rename(val node: String) : Over
+    data class Move(val node: String) : Over
+    data class Emoji(val node: String) : Over
+    data class Model(val node: String) : Over
+    data class Delete(val node: String) : Over
+    /** Asked first, as something in it is running. */
+    data class Archive(val node: String) : Over
+    data class NewNote(val parent: String?) : Over
+}
 
 class Store(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lim", 0)
@@ -80,8 +110,25 @@ class Store(app: Application) : AndroidViewModel(app) {
         private set
     /** The last failed command, until dismissed. */
     var failure by mutableStateOf<String?>(null)
+    /** The tree without what is archived. */
     var rows by mutableStateOf(emptyList<Row>())
         private set
+    /** All of it. */
+    var allRows by mutableStateOf(emptyList<Row>())
+        private set
+    var showArchived by mutableStateOf(false)
+    var schedules by mutableStateOf(emptyList<Schedule>())
+        private set
+    var page by mutableStateOf<Page?>(null)
+    /** What the tree is searched for; null when it is not. */
+    var query by mutableStateOf<String?>(null)
+    val homeList = LazyListState()
+    var over by mutableStateOf<Over?>(null)
+    var shell by mutableStateOf<NewShell?>(null)
+    /** Nodes new to this phone and not opened on it. */
+    private var seenHere by mutableStateOf(savedSeen())
+    /** Whether the server's tree has arrived, which the first look waits for. */
+    private var arrived = false
     var asks by mutableStateOf(emptyList<Ask>())
         private set
     var collapsed by mutableStateOf(prefs.getStringSet("collapsed", emptySet())!!.toSet())
@@ -97,6 +144,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         private set
     /** What to do with the node a command creates. */
     private val opening = mutableMapOf<String, (String) -> Unit>()
+    /** What to do once a command is accepted. */
+    private val accepted = mutableMapOf<String, () -> Unit>()
     /** The form for a new agent, when it is open. */
     var starting by mutableStateOf<Starting?>(null)
     /** Whether the finished agents are being gone through. */
@@ -126,6 +175,17 @@ class Store(app: Application) : AndroidViewModel(app) {
         return Pairing(url, prefs.getString("token", null) ?: return null)
     }
 
+    private fun savedSeen(): Seen? {
+        val known = prefs.getStringSet("known", null) ?: return null
+        return Seen(known.toSet(), prefs.getStringSet("fresh", emptySet())!!.toSet())
+    }
+
+    private fun remember(seen: Seen) {
+        if (seen == seenHere) return
+        seenHere = seen
+        prefs.edit().putStringSet("known", seen.known).putStringSet("fresh", seen.fresh).apply()
+    }
+
     fun pair(next: Pairing) {
         unpair()
         pairing = next
@@ -141,6 +201,16 @@ class Store(app: Application) : AndroidViewModel(app) {
         refusal = null
         failure = null
         rows = emptyList()
+        allRows = emptyList()
+        showArchived = false
+        schedules = emptyList()
+        page = null
+        query = null
+        over = null
+        shell = null
+        seenHere = null
+        arrived = false
+        accepted.clear()
         asks = emptyList()
         stack.clear()
         details.clear()
@@ -153,7 +223,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         told.clear()
         archived = null
         peeked = emptyList()
-        prefs.edit().remove("url").remove("token").apply()
+        prefs.edit().remove("url").remove("token").remove("known").remove("fresh").apply()
     }
 
     private fun connect(to: Pairing) {
@@ -188,13 +258,15 @@ class Store(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 is Update.Reset -> {
+                    arrived = true
+                    schedules = schedules(client.schedulesJson())
                     tree = true
                     inbox = true
                     reload += details.keys
                 }
                 is Update.Tree -> tree = true
                 is Update.Inbox -> inbox = true
-                is Update.Schedules -> {}
+                is Update.Schedules -> schedules = schedules(client.schedulesJson())
                 // Start options are re-read along with the tree.
                 is Update.StartOptions -> tree = true
                 is Update.SlashCommands -> slash++
@@ -208,19 +280,25 @@ class Store(app: Application) : AndroidViewModel(app) {
                 is Update.Done -> if (!saved(update.command, true)) {
                     done++
                     opening.remove(update.command)?.let { then -> update.created?.let(then) }
+                    accepted.remove(update.command)?.invoke()
                 }
                 is Update.Failed -> {
                     opening.remove(update.command)
+                    accepted.remove(update.command)
                     // One that met another change is merged and sent again.
                     if (!saved(update.command, false) || update.code != "conflict") failure = update.reason
                 }
             }
         }
         if (tree) {
-            rows = rows(client.treeJson())
-            // Removed nodes close.
-            val ids = rows.mapTo(HashSet()) { it.node.id }
-            stack.filter { it !in ids }.forEach(::close)
+            val before = rows.mapTo(HashSet()) { it.node.id }
+            allRows = rows(client.treeJson())
+            rows = live(allRows)
+            // Removed nodes close, and so does what has just been archived.
+            val all = allRows.mapTo(HashSet()) { it.node.id }
+            val shown = rows.mapTo(HashSet()) { it.node.id }
+            stack.filter { it !in all || (it in before && it !in shown) }.forEach(::close)
+            if (arrived) remember(notice(seenHere, allRows, stack.lastOrNull()))
         }
         if (inbox) asks = asks(client.asksJson())
         reload.forEach(::load)
@@ -240,7 +318,8 @@ class Store(app: Application) : AndroidViewModel(app) {
         send(Commands.markSeen(node.id, node.turnsEnded))
     }
 
-    fun unread(node: Node) = node.unread && (told[node.id] ?: 0) < node.turnsEnded
+    fun unread(node: Node) =
+        node.unread && (told[node.id] ?: 0) < node.turnsEnded || node.id in seenHere?.fresh.orEmpty()
 
     /** The finished agents nobody has looked at. */
     fun finished(): List<Node> =
@@ -256,7 +335,13 @@ class Store(app: Application) : AndroidViewModel(app) {
         later.add(node.id)
     }
 
+    /** Asks first when something in it is running. */
     fun archive(node: Node) {
+        if (runsSomething(allRows, node.id)) over = Over.Archive(node.id) else archiveNow(node)
+    }
+
+    fun archiveNow(node: Node) {
+        subtree(allRows, node.id).forEach(::close)
         // Gone from the list at once, but it stays unread in case of an undo.
         told[node.id] = node.turnsEnded
         archived = node
@@ -267,6 +352,31 @@ class Store(app: Application) : AndroidViewModel(app) {
         told.remove(node.id)
         archived = null
         send(Commands.setArchived(node.id, false))
+    }
+
+    fun delete(node: Node) {
+        for (id in subtree(allRows, node.id)) {
+            // What is not saved goes with it.
+            writings.remove(id)
+            close(id)
+        }
+        if (archived?.id == node.id) archived = null
+        send(Commands.remove(node.id))
+    }
+
+    /** One step up or down among its siblings. */
+    fun move(node: Node, up: Boolean) {
+        val to = moveIndex(allRows, node.id, up, showArchived) ?: return
+        send(Commands.move(node.id, node.parent, to))
+    }
+
+    fun moveUnder(node: Node, parent: String?) {
+        parent?.let(::unfold)
+        send(Commands.move(node.id, parent, null))
+    }
+
+    fun unfold(id: String) {
+        if (id in collapsed) toggle(id)
     }
 
     fun forgetArchived(node: Node) {
@@ -396,14 +506,15 @@ class Store(app: Application) : AndroidViewModel(app) {
     /** Read when asked for: the client announces no change to it. */
     fun startOptions() = client?.let { dev.lim.app.startOptions(it.startOptionsJson()) } ?: StartOptions()
 
-    fun node(id: String) = rows.firstOrNull { it.node.id == id }?.node
+    fun node(id: String) = allRows.firstOrNull { it.node.id == id }?.node
 
-    fun tint(id: String) = rows.firstOrNull { it.node.id == id }?.tint ?: "slate"
+    fun tint(id: String) = allRows.firstOrNull { it.node.id == id }?.tint ?: "slate"
 
     /** An open node is brought forward, never opened twice. */
     fun open(id: String) {
         if (!stack.remove(id) && id !in details) subscribe(id)
         stack.add(id)
+        seenHere?.let { remember(it.copy(fresh = it.fresh - id)) }
         look()
     }
 
@@ -437,11 +548,12 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /** Commands sent while disconnected go out on reconnecting. */
-    fun send(command: String, created: ((String) -> Unit)? = null) {
+    fun send(command: String, then: (() -> Unit)? = null, created: ((String) -> Unit)? = null) {
         val client = client ?: return
         try {
             val id = client.send(command)
             if (created != null) opening[id] = created
+            if (then != null) accepted[id] = then
         } catch (e: LimException) {
             failure = e.message
         }

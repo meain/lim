@@ -41,6 +41,7 @@ data class Shown(
     val state: State?,
     /** How many rows are folded away. */
     val hidden: Int,
+    /** Greyed: done or archived, or only there to say where a match is. */
     val done: Boolean,
     /** The last row of its project. */
     val last: Boolean,
@@ -89,7 +90,9 @@ fun TreeRow(store: Store, shown: Shown, now: Long) {
                 } else {
                     // A top-level row's colour is in its title and edge.
                     Glyph(kindIcon(node), color?.takeIf { !top } ?: p.ink3, 16.dp, Modifier.alpha(if (done) 0.5f else 1f))
-                    if (state != null) Badge(state)
+                    // What is only new has nothing to say but that.
+                    if (state == State.Unread && node.type != "agent") NewDot()
+                    else if (state != null) Badge(state)
                 }
             }
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
@@ -123,7 +126,11 @@ fun TreeRow(store: Store, shown: Shown, now: Long) {
                 if (node.status == "running") lastHour(node.history, now)?.let { Track(it, accent) }
             }
             if (emoji != null && state != null) StateDot(state)
-            RowMenu(store, node)
+            val says = "Menu for ${node.title}"
+            Box(
+                Modifier.size(34.dp, 40.dp).clickable(onClickLabel = says) { store.over = Over.Menu(node.id) },
+                contentAlignment = Alignment.Center,
+            ) { Glyph(R.drawable.ic_ellipsis_vertical, p.ink3, 16.dp, label = says) }
         }
     }
 }
@@ -146,6 +153,14 @@ private fun Badge(state: State) {
             Modifier.align(Alignment.BottomEnd).offset(5.dp, 4.dp).size(13.dp).background(p.surface, CircleShape),
             contentAlignment = Alignment.Center,
         ) { Glyph(glyph, color, 11.dp, label = says) }
+    }
+}
+
+/** On the other corner from a badge. */
+@Composable
+private fun NewDot() {
+    Box(Modifier.size(18.dp)) {
+        Box(Modifier.offset((-1).dp, (-1).dp).size(7.dp).background(LocalPalette.current.here, CircleShape))
     }
 }
 

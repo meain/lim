@@ -29,6 +29,7 @@ fun ColumnScope.NodeScreen(store: Store, id: String) = Tinted(store.tint(id)) {
         trailing = { fg ->
             if (!store.connected) Text("Connecting…", color = fg, style = MaterialTheme.typography.bodySmall)
             NeedsPill(store) { nextNeeding(store.asks, id)?.let(store::open) }
+            if (node != null) GlyphButton(R.drawable.ic_ellipsis_vertical, "Menu", fg) { store.over = Over.Menu(id) }
         },
     )
     if (node == null || detail == null) return@Tinted

@@ -32,12 +32,19 @@ data class Node(
             else -> false
         }
 
+    /** For what is read on demand, parsed once. */
+    private val json by lazy { JSONObject(raw) }
+
     /** The mark that makes the row stand out: a colour, an emoji or both. */
-    val markColor get() = JSONObject(raw).optJSONObject("mark")?.str("color")
-    val markEmoji get() = JSONObject(raw).optJSONObject("mark")?.str("emoji")
+    val markColor get() = json.optJSONObject("mark")?.str("color")
+    val markEmoji get() = json.optJSONObject("mark")?.str("emoji")
     /** Finished with: it stays in the tree, faded, with everything under it. */
-    val done get() = JSONObject(raw).optJSONObject("mark")?.optBoolean("done") == true
-    val createdAt get() = JSONObject(raw).optLong("created_at")
+    val done get() = json.optJSONObject("mark")?.optBoolean("done") == true
+    val createdAt get() = json.optLong("created_at")
+    /** On the dashboard. */
+    val pinned get() = json.optBoolean("pinned")
+    /** Itself; what is under it goes with it. */
+    val archived get() = json.optBoolean("archived")
 
     /** What a working agent is doing now. */
     val step get() = kind.str("step")
@@ -379,6 +386,23 @@ object Commands {
     fun rename(node: String, title: String) = command("rename_node", "node" to node, "title" to title)
     fun setModel(node: String, model: String) = command("set_model", "node" to node, "model" to model)
     fun markSeen(node: String, turns: Long) = command("mark_seen", "node" to node, "turns" to turns)
+    fun move(node: String, parent: String?, index: Int?) =
+        command("move_node", "node" to node, "parent" to parent, "index" to index)
+    fun remove(node: String) = command("remove_node", "node" to node)
+    fun setPinned(node: String, pinned: Boolean) = command("set_pinned", "node" to node, "pinned" to pinned)
+    /** A mark with nothing in it takes it off. */
+    fun setMark(node: String, color: String?, emoji: String?, done: Boolean) = command(
+        "set_mark", "node" to node,
+        "mark" to JSONObject().put("color", color ?: JSONObject.NULL).put("emoji", emoji ?: JSONObject.NULL)
+            .put("done", done),
+    )
+    fun newNote(parent: String?, title: String) = command(
+        "add_node", "parent" to parent, "index" to null, "title" to title,
+        "node" to JSONObject().put("type", "note").put("markdown", ""),
+    )
+    fun saveSchedule(schedule: JSONObject) = command("save_schedule", "schedule" to schedule)
+    fun removeSchedule(schedule: String) = command("remove_schedule", "schedule" to schedule)
+    fun runSchedule(schedule: String) = command("run_schedule", "schedule" to schedule)
     fun quickNote(text: String) = command("quick_note", "text" to text)
     fun openReview(node: String) = command("open_review", "node" to node)
     /** [end] is the snapshot the reader saw; [comments] the unsent ones to send. */

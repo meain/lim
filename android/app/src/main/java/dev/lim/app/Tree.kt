@@ -30,15 +30,102 @@ fun folded(rows: List<Row>, id: String, state: (Node) -> State?): Pair<Int, Stat
     return count to most
 }
 
-/** The rows marked done, and everything under them. */
-fun done(rows: List<Row>): Set<String> {
+/** The rows marked [on], and everything under them. */
+private fun under(rows: List<Row>, on: (Node) -> Boolean): Set<String> {
     val out = mutableSetOf<String>()
-    var under = Int.MAX_VALUE
+    var from = Int.MAX_VALUE
     for (row in rows) {
-        if (row.depth <= under) under = if (row.node.done) row.depth else Int.MAX_VALUE
-        if (row.depth >= under) out.add(row.node.id)
+        if (row.depth <= from) from = if (on(row.node)) row.depth else Int.MAX_VALUE
+        if (row.depth >= from) out.add(row.node.id)
     }
     return out
+}
+
+/** The rows marked done, and everything under them. */
+fun done(rows: List<Row>): Set<String> = under(rows) { it.done }
+
+/** What is archived, itself or through something above. */
+fun archivedIds(rows: List<Row>): Set<String> = under(rows) { it.archived }
+
+/** The rows without what is archived. */
+fun live(rows: List<Row>): List<Row> = archivedIds(rows).let { gone -> rows.filter { it.node.id !in gone } }
+
+/** [id] and all under it. */
+fun subtree(rows: List<Row>, id: String): Set<String> = under(rows) { it.id == id }
+
+/** Agents and notes have things inside; the rest are leaves. */
+fun holdsNodes(node: Node) = node.type == "note" || node.type == "agent"
+
+/** Whether archiving or deleting [id] would stop something. */
+fun runsSomething(rows: List<Row>, id: String): Boolean {
+    val inside = subtree(rows, id)
+    return rows.any { (_, node) ->
+        node.id in inside && node.type == "agent" &&
+            (node.status in setOf("starting", "running", "waiting") || jobs(node.kind).any { it.running })
+    }
+}
+
+/**
+ * The place among all its siblings to move [id] to, so that it passes the
+ * nearest one that shows; null when there is none that way. Siblings are in the
+ * order of [rows].
+ */
+fun moveIndex(rows: List<Row>, id: String, up: Boolean, showArchived: Boolean): Int? {
+    val node = rows.firstOrNull { it.node.id == id }?.node ?: return null
+    val siblings = rows.map { it.node }.filter { it.parent == node.parent }
+    val at = siblings.indexOfFirst { it.id == id }
+    val others = if (up) (at - 1 downTo 0) else (at + 1 until siblings.size)
+    return others.firstOrNull { showArchived || !siblings[it].archived }
+}
+
+/** Where [id] can be moved: not into itself, and only into what holds nodes. */
+fun moveTargets(rows: List<Row>, id: String): List<Row> {
+    val inside = subtree(rows, id)
+    return live(rows).filter { it.node.id !in inside && holdsNodes(it.node) }
+}
+
+/** Whether every word of [query] is in [title], whatever the case. */
+fun matches(title: String, query: String): Boolean {
+    val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+    return words.isNotEmpty() && words.all { it in title.lowercase() }
+}
+
+/** The rows whose title matches, with those above them to say where they are. */
+fun search(rows: List<Row>, query: String): List<Row> {
+    val keep = BooleanArray(rows.size)
+    // The depth of the nearest row still wanted as a parent.
+    var wanted = 0
+    for (i in rows.indices.reversed()) {
+        val hit = matches(rows[i].node.title, query)
+        keep[i] = hit || rows[i].depth < wanted
+        if (keep[i]) wanted = rows[i].depth
+    }
+    return rows.filterIndexed { i, _ -> keep[i] }
+}
+
+/** The nodes this device has [known] of, and those new to it and not yet opened. */
+data class Seen(val known: Set<String>, val fresh: Set<String>)
+
+/**
+ * Takes in the tree as it is now. What is not an agent is new when it was not
+ * there the last time; an agent tells by its turns. On the first look nothing is.
+ */
+fun notice(before: Seen?, rows: List<Row>, open: String?): Seen {
+    val known = rows.mapTo(HashSet()) { it.node.id }
+    if (before == null) return Seen(known, emptySet())
+    val new = rows.map { it.node }.filter { it.type != "agent" && it.id !in before.known }.map { it.id }
+    return Seen(known, (before.fresh + new).filterTo(HashSet()) { it in known && it != open })
+}
+
+/**
+ * Who a widget's buttons speak to: the nearest agent above it, else the first
+ * agent beside it under its note.
+ */
+fun widgetOwner(rows: List<Row>, id: String): Node? {
+    val byId = rows.associate { it.node.id to it.node }
+    val widget = byId[id] ?: return null
+    generateSequence(widget) { it.parent?.let(byId::get) }.firstOrNull { it.type == "agent" }?.let { return it }
+    return rows.map { it.node }.firstOrNull { it.parent == widget.parent && it.type == "agent" }
 }
 
 /** What an agent was doing, in the order in which one hides another. */
