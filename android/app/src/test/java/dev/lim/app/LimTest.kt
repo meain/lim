@@ -144,6 +144,19 @@ class LimTest {
     }
 
     @Test
+    fun defaultsGoBackAsTheyCame() {
+        val defaults = Defaults(
+            harness = "claude",
+            agents = mapOf("claude" to AgentDefaults(model = "m", effort = "high")),
+            spawnedUseDefaults = true,
+        )
+        val read = startOptions(JSONObject().put("defaults", defaults.json()).toString())
+        assertEquals(defaults, read.defaults)
+        val command = JSONObject(Commands.setDefaults(defaults))
+        assertEquals("set_defaults", command.getString("type"))
+    }
+
+    @Test
     fun jobsAreATreeWithTheFinishedFolded() {
         val jobs = jobs(
             JSONObject(

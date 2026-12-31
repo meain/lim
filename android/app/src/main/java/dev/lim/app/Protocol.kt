@@ -151,7 +151,40 @@ data class Harness(
     val modes: List<Option>,
     /** The mode last chosen for one of its agents. */
     val lastMode: String? = null,
+    val efforts: List<Option> = emptyList(),
 )
+
+/** What one harness's new agents get; null is unset. */
+data class AgentDefaults(val model: String? = null, val mode: String? = null, val effort: String? = null)
+
+/** What new agents get when whoever starts one does not say. */
+data class Defaults(
+    val harness: String? = null,
+    val cwd: String? = null,
+    /** The computer asks for every setting when starting one. */
+    val askAll: Boolean = false,
+    val agents: Map<String, AgentDefaults> = emptyMap(),
+    val spawnedUseDefaults: Boolean = false,
+    val reviewHarness: String? = null,
+    val reviewModel: String? = null,
+) {
+    fun of(harness: String) = agents[harness] ?: AgentDefaults()
+    fun with(harness: String, own: AgentDefaults) = copy(agents = agents + (harness to own))
+
+    fun json(): JSONObject = JSONObject()
+        .put("harness", harness ?: JSONObject.NULL).put("cwd", cwd ?: JSONObject.NULL)
+        .put("ask_all", askAll)
+        .put("agents", JSONObject().also { all ->
+            for ((id, own) in agents) all.put(
+                id,
+                JSONObject().put("model", own.model ?: JSONObject.NULL)
+                    .put("mode", own.mode ?: JSONObject.NULL).put("effort", own.effort ?: JSONObject.NULL),
+            )
+        })
+        .put("spawned_use_defaults", spawnedUseDefaults)
+        .put("review_harness", reviewHarness ?: JSONObject.NULL)
+        .put("review_model", reviewModel ?: JSONObject.NULL)
+}
 
 data class StartOptions(
     /** The server's default first. */
@@ -159,7 +192,21 @@ data class StartOptions(
     val defaultCwd: String? = null,
     /** Configured ones, then recent ones. */
     val directories: List<String> = emptyList(),
+    val defaults: Defaults = Defaults(),
 )
+
+private fun defaults(o: JSONObject?): Defaults {
+    if (o == null) return Defaults()
+    val agents = o.optJSONObject("agents")
+    return Defaults(
+        o.str("harness"), o.str("cwd"), o.optBoolean("ask_all"),
+        agents?.keys()?.asSequence()?.associateWith {
+            val own = agents.getJSONObject(it)
+            AgentDefaults(own.str("model"), own.str("mode"), own.str("effort"))
+        }.orEmpty(),
+        o.optBoolean("spawned_use_defaults"), o.str("review_harness"), o.str("review_model"),
+    )
+}
 
 private fun choices(a: JSONArray?) = a.objects().map { Option(it.getString("id"), it.getString("label")) }
 
@@ -170,11 +217,12 @@ fun startOptions(json: String): StartOptions {
             Harness(
                 it.getString("id"), it.getString("label"), it.str("unavailable"),
                 choices(it.optJSONArray("models")), choices(it.optJSONArray("modes")),
-                it.str("last_mode"),
+                it.str("last_mode"), choices(it.optJSONArray("efforts")),
             )
         },
         o.str("default_cwd"),
         (o.optJSONArray("directories").strings() + o.optJSONArray("recent").strings()).distinct(),
+        defaults(o.optJSONObject("defaults")),
     )
 }
 
@@ -354,14 +402,20 @@ object Commands {
         "node" to JSONObject().put("type", "terminal").put("cwd", "").put("command", run ?: JSONObject.NULL),
     )
 
-    /** An empty [harness] or [cwd] means the server's default. */
+    fun setDefaults(defaults: Defaults) = command("set_defaults", "defaults" to defaults.json())
+
+    /**
+     * An empty [harness] or [cwd] means the server's default. A null [model],
+     * [mode] or [effort] does too; an empty one asks for the agent's own.
+     */
     fun startAgent(
         parent: String?, title: String, harness: String, cwd: String, prompt: String?,
-        model: String? = null, mode: String? = null,
+        model: String? = null, mode: String? = null, effort: String? = null,
     ) = command(
         "add_node", "parent" to parent, "index" to null, "title" to title,
         "node" to JSONObject().put("type", "agent").put("harness", harness).put("cwd", cwd)
             .put("prompt", prompt ?: JSONObject.NULL)
-            .put("model", model ?: JSONObject.NULL).put("mode", mode ?: JSONObject.NULL),
+            .put("model", model ?: JSONObject.NULL).put("mode", mode ?: JSONObject.NULL)
+            .put("effort", effort ?: JSONObject.NULL),
     )
 }

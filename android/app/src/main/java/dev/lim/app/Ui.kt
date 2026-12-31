@@ -339,10 +339,16 @@ private fun Home(store: Store) {
     var noting by rememberSaveable { mutableStateOf(false) }
     var opening by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var setting by rememberSaveable { mutableStateOf(false) }
     val p = LocalPalette.current
     store.starting?.let { asked ->
         BackHandler { store.starting = null }
         StartAgent(store, asked) { store.starting = null }
+        return
+    }
+    if (setting) {
+        BackHandler { setting = false }
+        Settings(store) { setting = false }
         return
     }
     if (noting) {
@@ -363,6 +369,7 @@ private fun Home(store: Store) {
             TextButton({ menu = true }) { Text("⋮") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("New terminal") }, { menu = false; opening = true })
+                DropdownMenuItem({ Text("Settings for new agents") }, { menu = false; setting = true })
                 DropdownMenuItem({ Text("Forget this server") }, { menu = false; store.unpair() })
             }
         }
@@ -418,30 +425,36 @@ private fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
     var chosen by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf<String?>(null) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
+    var effort by rememberSaveable { mutableStateOf<String?>(null) }
     var cwd by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(asked.text)) }
     var parent by rememberSaveable { mutableStateOf(asked.parent) }
     val harness = options.harnesses.firstOrNull { it.id == chosen } ?: options.harnesses.firstOrNull()
-    LaunchedEffect(harness?.id) { if (mode == null) mode = harness?.lastMode }
+    // Null until picked: then the default shows, and empty is the agent's own.
+    val own = options.defaults.of(harness?.id.orEmpty())
+    val models = model ?: own.model.orEmpty()
+    val modes = mode ?: own.mode ?: harness?.lastMode.orEmpty()
+    val efforts = effort ?: own.effort.orEmpty()
     // Used when the field is left empty.
     val fallback = options.defaultCwd ?: options.directories.firstOrNull()
     TopBar("Start an agent", close)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.harnesses.forEach {
-                FilterChip(it.id == harness?.id, { chosen = it.id; model = null; mode = it.lastMode }, { Text(it.label) })
+                FilterChip(it.id == harness?.id, { chosen = it.id; model = null; mode = null; effort = null }, { Text(it.label) })
             }
         }
         harness?.unavailable?.let { Text(it, color = LocalPalette.current.bad) }
         for ((name, choices, picked, pick) in listOf(
-            Choosing("Model", harness?.models.orEmpty(), model) { model = it },
-            Choosing("Mode", harness?.modes.orEmpty(), mode) { mode = it },
+            Choosing("Model", harness?.models.orEmpty(), models) { model = it },
+            Choosing("Mode", harness?.modes.orEmpty(), modes) { mode = it },
+            Choosing("Effort", harness?.efforts.orEmpty(), efforts) { effort = it },
         )) {
             if (choices.isNotEmpty()) {
-                Fold(name + ": " + (choices.firstOrNull { it.id == picked }?.label ?: "default")) {
+                Fold(name + ": " + (choices.firstOrNull { it.id == picked }?.label ?: "agent's own")) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        choices.forEach { FilterChip(it.id == picked, { pick(it.id.takeIf { id -> id != picked }) }, { Text(it.label) }) }
+                        choices.forEach { FilterChip(it.id == picked, { pick(if (it.id == picked) "" else it.id) }, { Text(it.label) }) }
                     }
                 }
             }
@@ -467,7 +480,7 @@ private fun StartAgent(store: Store, asked: Starting, close: () -> Unit) {
                 // Left blank, the server names the agent.
                 val name = title.trim()
                 store.send(
-                    Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.text.ifBlank { null }, model, mode),
+                    Commands.startAgent(parent, name, harness?.id.orEmpty(), cwd.trim().ifEmpty { fallback.orEmpty() }, prompt.text.ifBlank { null }, models, modes, efforts),
                     store::open,
                 )
                 close()
@@ -519,6 +532,6 @@ private fun NewTerminal(store: Store, close: () -> Unit) {
 private data class Choosing(
     val name: String,
     val choices: List<Option>,
-    val picked: String?,
-    val pick: (String?) -> Unit,
+    val picked: String,
+    val pick: (String) -> Unit,
 )

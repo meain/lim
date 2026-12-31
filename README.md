@@ -227,6 +227,8 @@ In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on i
 
 Typing `/` in a message lists the agent's commands on the phone too.
 
+**Settings for new agents**, under `⋮` at the top, changes the same defaults as `Space ,` on the computer, and the form for a new agent starts from them.
+
 **Finished**, under what needs you, goes through the agents that are done and unread, one at a time: what you asked, the last message, how long it took and how many files changed. Archive it, reply, or put it off with Later, which leaves it unread. What you read on one device is read on the others.
 
 `⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **+ Note** saves a quick note, and can start an agent under it.
