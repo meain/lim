@@ -47,6 +47,7 @@ gpui-kit = { version = "=1.1.0", features = [
 ] }
 serde.workspace = true
 toml = "0.9"
+qrcode = { version = "0.14", default-features = false }
 merman = { version = "0.14", features = ["parity-svg"] }
 
 [dev-dependencies]

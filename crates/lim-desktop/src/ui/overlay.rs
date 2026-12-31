@@ -102,6 +102,12 @@ impl App {
             Kind::Delete(_) => None,
             Kind::Info => Some(
                 div()
+                    .children(
+                        o.query
+                            .lines()
+                            .find_map(|l| l.strip_prefix("link:"))
+                            .and_then(|link| qr(link.trim())),
+                    )
                     .font_family(self.mono())
                     .text_size(px(12.5))
                     .line_height(px(20.))
@@ -362,4 +368,36 @@ impl App {
                     .children(rows.chunks(half).map(column)),
             )
     }
+}
+
+/// The link as a code for a phone's camera: always dark on white, with the
+/// quiet border scanners need.
+fn qr(link: &str) -> Option<impl IntoElement + use<>> {
+    const DOT: f32 = 4.;
+    const BORDER: usize = 4;
+    let code = qrcode::QrCode::new(link).ok()?;
+    let width = code.width();
+    let dots = code.to_colors();
+    let side = px((width + 2 * BORDER) as f32 * DOT);
+    let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut gpui_kit::App| {
+        window.paint_quad(fill(bounds, white()));
+        for (i, dot) in dots.iter().enumerate() {
+            if *dot == qrcode::Color::Dark {
+                let at = point(
+                    px(((i % width) + BORDER) as f32 * DOT),
+                    px(((i / width) + BORDER) as f32 * DOT),
+                );
+                let square = size(px(DOT), px(DOT));
+                window.paint_quad(fill(Bounds::new(bounds.origin + at, square), black()));
+            }
+        }
+    };
+    Some(
+        div()
+            .id("pair-code")
+            .test_support()
+            .mb(px(8.))
+            .size(side)
+            .child(canvas(|_, _, _| (), paint).size_full()),
+    )
 }
