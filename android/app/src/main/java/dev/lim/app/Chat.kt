@@ -2,6 +2,17 @@ package dev.lim.app
 
 // An agent: its transcript and the message to it.
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +30,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,8 +66,12 @@ fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
             usage?.str("cost_usd")?.toDoubleOrNull()?.let { "$" + "%.2f".format(it) },
         ).joinToString(" · ")
         Dim(meter, Modifier.weight(1f).padding(start = 8.dp))
-        if (status == "running") LinkButton({ store.send(Commands.interrupt(node.id)) }) { Text("Stop") }
-        if (status == "interrupted") LinkButton({ store.send(Commands.resume(node.id)) }) { Text("Resume") }
+        if (status == "running") {
+            SecondaryButton({ store.send(Commands.interrupt(node.id)) }) { Labelled(R.drawable.ic_square, "Stop") }
+        }
+        if (status == "interrupted") {
+            SecondaryButton({ store.send(Commands.resume(node.id)) }) { Labelled(R.drawable.ic_play, "Resume") }
+        }
     }
     HorizontalDivider(color = LocalPalette.current.line)
     node.kind.optJSONObject("status")?.str("error")?.let {
@@ -84,7 +98,7 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
             list.scrollToItem(entries.size, Int.MAX_VALUE / 2)
         }
     }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 6.dp)) {
         item(key = "older") {
             if (detail.json.optBoolean("more_before")) LinkButton({ store.page(node.id) }) { Text("Older messages") }
             else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
@@ -95,7 +109,7 @@ private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: Lis
     // Pinned above the composer.
     store.asks.filter { it.agent == node.id }.forEach { AskCard(store, it, header = false) }
     val slash = Slash(node.harness, node.cwd)
-    MessageBox(store, slash, Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+    MessageBox(store, slash) {
         store.send(Commands.prompt(node.id, it))
     }
 }
@@ -107,7 +121,7 @@ fun Entry(entry: Entry, jobs: List<Job>, view: (String) -> Unit) {
     fun show(item: JSONObject) = Item(item, jobs.firstOrNull { it.item == item.getString("id") }, view)
     if (entry.items.size == 1) return show(entry.items[0])
     val failed = failures(entry.items, jobs)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Fold(summary(entry.items), bad = if (failed > 0) "$failed failed" else null) {
             entry.items.forEach { show(it) }
         }
@@ -119,18 +133,25 @@ fun Entry(entry: Entry, jobs: List<Job>, view: (String) -> Unit) {
 fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
     val p = LocalPalette.current
     val body = item.getJSONObject("body")
-    val pad = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    val pad = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+    // Calls and thoughts are quieter lines, closer together.
+    val quiet = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
     when (body.getString("type")) {
         "message" -> if (body.optString("role") == "user") {
-            Markdown(body.getString("text"), pad.background(p.chrome).padding(8.dp))
+            // What you said has a bar in the project's colour.
+            Markdown(
+                body.getString("text"),
+                pad.drawBehind { drawRect(p.accent, size = Size(3.dp.toPx(), size.height)) }.padding(start = 12.dp),
+                MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            )
         } else {
             Column(pad) {
                 Markdown(body.getString("text"))
                 CopyMenu(body.getString("text"))
             }
         }
-        "thought" -> Column(pad) { Fold("Thought") { Dim(body.getString("text")) } }
-        "tool" -> Column(pad) {
+        "thought" -> Column(quiet) { Fold("Thought") { Output { Dim(body.getString("text")) } } }
+        "tool" -> Column(quiet) {
             val failed = body.optString("status") == "failed"
             val running = body.optString("status") == "running"
             val mark = when {
@@ -140,13 +161,16 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
                 running -> "  …"
                 else -> ""
             }
-            Fold(body.getString("title") + mark) {
+            Fold(body.getString("title") + mark, lines = 1) {
                 for (content in body.optJSONArray("content").objects()) {
                     when (content.getString("type")) {
-                        "text" -> SelectionContainer { Text(content.getString("text"), style = Code) }
-                        "command" -> SelectionContainer {
+                        "text" -> Output { Text(content.getString("text"), style = Code, color = p.ink2) }
+                        "command" -> Output {
                             val exit = content.str("exit_code")?.let { "\nexit $it" } ?: ""
-                            Text("$ " + content.getString("command") + "\n" + content.getString("output") + exit, style = Code)
+                            Text(
+                                "$ " + content.getString("command") + "\n" + content.getString("output") + exit,
+                                style = Code, color = p.ink2,
+                            )
                         }
                         "diff" -> Diff(content)
                     }
@@ -195,22 +219,47 @@ fun SlashList(store: Store, slash: Slash, field: TextFieldValue, fill: (TextFiel
     }
 }
 
-/** The message to an agent: a [Composer] that completes `/` commands. */
+/** What a call printed or a thought said, set apart. */
+@Composable
+private fun Output(content: @Composable () -> Unit) {
+    SelectionContainer {
+        Box(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp).background(LocalPalette.current.raised, Flat)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) { content() }
+    }
+}
+
+/** The message to an agent, which completes `/` commands. It has no box, only the line above. */
 @Composable
 fun MessageBox(store: Store, slash: Slash, modifier: Modifier = Modifier, send: (String) -> Unit) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var focused by remember { mutableStateOf(false) }
+    val p = LocalPalette.current
+    val type = MaterialTheme.typography.bodyLarge
     Column(modifier) {
         SlashList(store, slash, field) { field = it }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            OutlinedTextField(
-                field, { field = it }, Modifier.weight(1f),
-                placeholder = { Text("Message, or / for commands") }, maxLines = 6,
-                textStyle = MaterialTheme.typography.bodyLarge,
+        HorizontalDivider(color = if (focused) p.accent else p.edge)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.Bottom) {
+            BasicTextField(
+                field, { field = it },
+                Modifier.weight(1f).heightIn(min = 52.dp).onFocusChanged { focused = it.isFocused },
+                textStyle = type.copy(color = p.ink), cursorBrush = SolidColor(p.ink), maxLines = 6,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                decorationBox = { text ->
+                    Box(Modifier.padding(vertical = 15.dp), contentAlignment = Alignment.CenterStart) {
+                        if (field.text.isEmpty()) Text("Message, or / for commands", color = p.ink3, style = type)
+                        text()
+                    }
+                },
             )
-            LinkButton(
-                onClick = { send(field.text.trim()); field = TextFieldValue() },
-                enabled = field.text.isNotBlank(),
-            ) { Text("Send") }
+            val ready = field.text.isNotBlank()
+            Box(
+                Modifier.padding(start = 8.dp, bottom = 6.dp).size(40.dp).clip(Flat)
+                    .background(if (ready) p.accent else p.raised)
+                    .clickable(enabled = ready) { send(field.text.trim()); field = TextFieldValue() },
+                contentAlignment = Alignment.Center,
+            ) { Glyph(R.drawable.ic_arrow_up, if (ready) p.on else p.ink3, 20.dp, label = "Send") }
         }
     }
 }

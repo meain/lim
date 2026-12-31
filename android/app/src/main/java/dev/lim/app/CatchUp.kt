@@ -88,7 +88,7 @@ private fun ColumnScope.Card(store: Store, node: Node) {
             Dim(came.about)
             came.asked?.let {
                 Text(
-                    it, Modifier.fillMaxWidth().background(p.raised).padding(10.dp),
+                    it, Modifier.fillMaxWidth().background(p.raised, Flat).padding(10.dp),
                     maxLines = 6, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -99,7 +99,7 @@ private fun ColumnScope.Card(store: Store, node: Node) {
     HorizontalDivider(color = p.edge)
     if (replying) {
         BackHandler { replying = false }
-        MessageBox(store, Slash(node.harness, node.cwd), Modifier.padding(8.dp)) {
+        MessageBox(store, Slash(node.harness, node.cwd)) {
             store.send(Commands.prompt(node.id, it))
             store.seen(node)
         }

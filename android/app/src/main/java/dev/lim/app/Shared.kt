@@ -46,7 +46,10 @@ fun Dim(text: String, modifier: Modifier = Modifier) =
 
 /** A line that folds something away. */
 @Composable
-fun Fold(title: String, start: Boolean = false, bad: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Fold(
+    title: String, start: Boolean = false, bad: String? = null, lines: Int = Int.MAX_VALUE,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     var open by rememberSaveable(title) { mutableStateOf(start) }
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -55,7 +58,10 @@ fun Fold(title: String, start: Boolean = false, bad: String? = null, content: @C
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Twisty(open, LocalPalette.current.ink3)
-            Dim(title, Modifier.weight(1f, fill = false))
+            Text(
+                title, Modifier.weight(1f, fill = false), maxLines = lines, overflow = TextOverflow.Ellipsis,
+                color = LocalPalette.current.ink3, style = MaterialTheme.typography.bodySmall,
+            )
             if (bad != null) Text(bad, color = LocalPalette.current.bad, style = MaterialTheme.typography.bodySmall)
         }
         if (open) content()

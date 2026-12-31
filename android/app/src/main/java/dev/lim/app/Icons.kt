@@ -2,6 +2,9 @@ package dev.lim.app
 
 // The Lucide icons the desktop uses, as drawables.
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -27,6 +30,13 @@ fun GlyphButton(
     Box(contentAlignment = Alignment.Center) {
         Glyph(id, if (enabled) tint else tint.copy(alpha = 0.4f), size, label = label)
     }
+}
+
+/** An icon and a word, inside a button. */
+@Composable
+fun Labelled(id: Int, label: String) {
+    Glyph(id, LocalContentColor.current, 14.dp)
+    Text(label, Modifier.padding(start = 6.dp))
 }
 
 /** The folded or unfolded mark in front of a line. */

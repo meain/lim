@@ -59,10 +59,13 @@ fun JobsBar(store: Store, node: Node, jobs: List<Job>, view: (String) -> Unit) {
     var unfolded by remember(node.id) { mutableStateOf(emptySet<String?>()) }
     Column(Modifier.fillMaxWidth().background(p.chrome)) {
         HorizontalDivider(color = p.line)
-        Text(
-            (if (open) "▾ " else "▸ ") + jobSummary(jobs),
-            Modifier.fillMaxWidth().clickable { open = !open }.padding(12.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Twisty(open, p.ink3)
+            Text(jobSummary(jobs), Modifier.padding(start = 6.dp))
+        }
         if (!open) return@Column
         Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
             for (row in jobRows(jobs, shut, unfolded)) {

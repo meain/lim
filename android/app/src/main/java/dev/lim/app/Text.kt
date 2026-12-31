@@ -43,13 +43,13 @@ fun Markup(text: String, modifier: Modifier = Modifier, style: TextStyle = Mater
 }
 
 @Composable
-fun BlockView(block: Block, modifier: Modifier = Modifier) {
+fun BlockView(block: Block, modifier: Modifier = Modifier, body: TextStyle = MaterialTheme.typography.bodyLarge) {
     val p = LocalPalette.current
     val type = MaterialTheme.typography
     when (block.kind) {
         BlockKind.Code -> if (block.isLetter) LetterView(block, modifier) else Text(
             block.text,
-            modifier.fillMaxWidth().background(p.raised).padding(8.dp),
+            modifier.fillMaxWidth().background(p.raised, Flat).padding(horizontal = 10.dp, vertical = 6.dp),
             style = Code,
         )
         BlockKind.Heading -> Markup(
@@ -60,15 +60,15 @@ fun BlockView(block: Block, modifier: Modifier = Modifier) {
                 else -> type.titleSmall
             },
         )
-        BlockKind.Bullet -> Markup(block.text, modifier.padding(start = (block.level * 16).dp))
-        BlockKind.Paragraph -> Markup(block.text, modifier)
+        BlockKind.Bullet -> Markup(block.text, modifier.padding(start = (block.level * 16).dp), body)
+        BlockKind.Paragraph -> Markup(block.text, modifier, body)
     }
 }
 
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier) {
+fun Markdown(text: String, modifier: Modifier = Modifier, body: TextStyle = MaterialTheme.typography.bodyLarge) {
     val parsed = remember(text) { blocks(text) }
     SelectionContainer(modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { parsed.forEach { BlockView(it) } }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { parsed.forEach { BlockView(it, body = body) } }
     }
 }

@@ -2,6 +2,7 @@ package dev.lim.app
 
 // Text an agent has drafted to be sent elsewhere: a block fenced as `draft`.
 
+import androidx.compose.foundation.layout.size
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -49,7 +50,7 @@ fun CopyMenu(markdown: String) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        LinkButton({ open = true }) { Text("Copy…") }
+        GlyphButton(R.drawable.ic_copy, "Copy", LocalPalette.current.ink3, Modifier.size(32.dp), size = 14.dp) { open = true }
         Menu(open, { open = false }) {
             DropdownMenuItem({ Text("Copy") }, { copyMarkdown(context, markdown); open = false })
             DropdownMenuItem({ Text("Copy formatted") }, { copyFormatted(context, markdown); open = false })
