@@ -52,7 +52,7 @@ actions! {
     Settings "settings" ["space ,"] [] "Settings for new agents";
     MoveNode "move_node" ["space m"] [] "Move to...";
     Rename "rename" ["space n", "R"] [] "Rename";
-    Delete "delete" ["space backspace", "D"] [] "Delete";
+    Delete "delete" ["space D"] [] "Delete";
     Archive "archive" ["space A"] [] "Archive";
     UndoArchive "undo_archive" ["u"] [] "Undo archive";
     Archived "archived" ["space Z"] [] "Show or hide archived";

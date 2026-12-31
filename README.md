@@ -92,6 +92,7 @@ make stop
 | `<` `>` `=` `q` | move, widen, close a column |
 | `Space b` | the agent's subagents and background commands: `j` `k` move, `Enter` opens one read only, `x` stops it and what is under it, `h` `l` fold |
 | blue dot or tick | on a row's icon. Dot: new. Tick on an agent: it finished a turn, and you have not opened it since, here or on the phone |
+| `Space D` | delete a row and all under it, after asking |
 | `Space k d` | mark done or not: the row and all under it stay in the tree, faded. Nothing is stopped |
 | `Space A` / `u` / `Space Z` | archive (stops its agents, asking first if something is running) or restore; undo the last archive; show archived rows, greyed, where they were |
 | `n` `N` | next, previous that needs you |

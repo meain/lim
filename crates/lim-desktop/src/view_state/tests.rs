@@ -243,11 +243,11 @@ fn create_rename_move_and_delete() {
     s.enter("research: event");
     assert_eq!(s.node("Notes").parent, Some("research".into()));
 
-    s.press("D");
+    s.press("space D");
     let effects = s.view.submit(&s.replica, &s.keymap);
     s.run(effects);
     assert!(s.replica.node(&id).is_some(), "the default is to keep it");
-    s.press("D");
+    s.press("space D");
     s.enter("delete");
     assert!(s.replica.node(&id).is_none());
 }
