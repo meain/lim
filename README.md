@@ -49,11 +49,14 @@ lim-cli schedule "day-plan" --prompt - < prompt.md
 lim-cli done <node>                   # also rename, move, mark, pin, edit
 lim-cli send <agent> "see this" --image shot.png
 lim-cli review <agent>                # then accept, or send-back with a note
+lim-cli comment <note> "why?" --quote "per workspace" --to <agent>  # without --to, a draft
+lim-cli comments <node>               # also reply [--to], resolve, reopen
+lim-cli send-comments <node> --to <agent>   # every draft, in one message
 ```
 
 A node is named by its id, the start of it, or its title. `--json` is there for scripts and agents, and `lim-cli --help` lists the rest. The exit status is 0 when done, 1 on failure and 2 when the agent is waiting for an answer.
 
-`lim-cli answer`, `accept` and `send-back` refuse to run inside an agent, so that one does not approve its own requests or changes by accident. What cannot be undone asks for `--yes`. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
+`lim-cli answer`, `accept`, `send-back`, `comment`, `reply`, `resolve`, `reopen` and `send-comments` refuse to run inside an agent, so that one does not approve its own requests or changes, or speak as you, by accident. What cannot be undone asks for `--yes`. It is not a security boundary: an agent with a shell can unset the mark or read the token. For a server run from source, pass `--data-dir ~/.local/share/lim-dev --port 7341`.
 
 ## Run from source
 
@@ -102,7 +105,7 @@ make stop
 | paste or drop an image | attach it to the message, or to a new agent's first; `×` on its thumbnail takes it off |
 | `/` at the start of a message | the agent's commands: `↑` `↓` move, `Tab` or `Enter` fills one in, `Esc` closes the list |
 | `Y` | copy the draft in this column |
-| `c` | comment on a paragraph, list item or line |
+| `c` | comment on the selected words, else the paragraph, list item or line; see Comments |
 | `i` / `Enter` / `e`, or a click | in a note: write there. `Esc` stops, `↑` `↓` go on to the next piece, `Enter` starts a new one, `Tab` `Shift-Tab` indent a list item |
 | `⌘z` / `⇧⌘z` | undo, redo your changes to the note |
 | `t`, or click its box | in a note: tick or untick a step |
@@ -125,11 +128,35 @@ In a review:
 | `c` / `a` | add a comment to the review / ask the agent now |
 | `V` | select lines, then `c` or `a` (shift-click also works) |
 | `⌘Enter` | in the comment box: ask now |
-| `r` / `v` | reply to, resolve a comment |
+| `r` / `v` | reply to, resolve or reopen a comment |
 | `}` `{` | next, previous comment |
 | `y` / `x` | accept / send back, choosing which comments go |
 
-Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review. Agents answer in a comment's thread with the `reply_comment` MCP tool; what they say in chat stays in the chat.
+Comments stay with the review until you send it back or accept; asking now sends one at once and leaves the change up for review.
+
+## Comments
+
+Comment on a note, on a markdown artifact (drawn like a note, but read only) or on an HTML artifact. Select some words first to comment on just those; they stay highlighted. Each comment is a thread with its own replies, and agents answer in it, not in their chat.
+
+| Keys | Action |
+|---|---|
+| `c` | comment on the selection, else the piece under the cursor |
+| `Tab` / `Shift-Tab` | in the comment or reply box: change who it goes to (or click the name) |
+| `Enter` / `Esc` | send or save, drop |
+| `r` / `v` | in a note: reply to the thread, resolve or reopen it |
+| `}` `{` | next, previous thread |
+| `S` | list who the drafts can go to, then `Enter` sends them |
+| `z` | show or hide resolved threads |
+
+**Who it goes to** is shown in the box: an agent, a new agent (you are asked how to start it) or nobody yet, which saves it as a draft. The one offered is whoever the newest comment there was for, "nobody" included; else the agent that wrote the note, one under it, its parent if that is an agent, or one beside it. A reply goes to the thread's agent; picking another hands the thread over, and the first one can no longer reply.
+
+**Drafts** wait under a bar at the top, where **Send** gives all of them to one agent in one message. A comment is queued while its agent is busy, and goes back to being a draft if the agent is stopped or fails to start before getting to it. A thread then says whether it waits on the agent or on you.
+
+**On an HTML artifact** the threads are in a rail beside the page: select words and press **Comment** there (or `c`, once `Esc` has taken the keyboard back from the page), and click a thread's reply box to answer. This needs the page drawn in its column, so it is macOS only. Files read from disk take no comments.
+
+**Agents** see the open threads of a note or artifact, drafts too, when they read it. They can start a thread on any of them, reply in threads they started or were sent, and resolve any thread. They can also edit the text and title of any note.
+
+**In a terminal**, select output and press `⌘Enter` (or **Send to an agent**, or `c` when not typing) to send it with a note. It goes as an ordinary message, with no thread.
 
 ## What the colours say
 
@@ -193,7 +220,7 @@ The shell runs on the server, so it survives closing the window. Stopping the se
 
 ## Pages
 
-Agents publish HTML pages (reports, mock-ups, dashboards) under their node with the `add_artifact` MCP tool, and replace them with `update_artifact`. A page opens rendered, with JavaScript; it may load from https URLs. In its column, `s` shows the source, `r` reloads, `b` opens it in the browser, and Esc takes the keyboard back after clicking in the page. Rendering inside the column is macOS and Android only.
+Agents publish HTML pages (reports, mock-ups, dashboards) under their node with the `add_artifact` MCP tool, and replace them with `update_artifact`. A markdown artifact opens as a read only note. A page opens rendered, with JavaScript; it may load from https URLs. In its column, `s` shows the source, `r` reloads, `b` opens it in the browser, and Esc takes the keyboard back after clicking in the page. See Comments for commenting on one. Rendering inside the column is macOS and Android only.
 
 ## Configure
 
@@ -237,7 +264,7 @@ From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim
 
 A terminal shows its screen with a command line and the keys a phone lacks.
 
-In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
+In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. The phone does not yet comment on selected words or on pages, show a thread's state, or send drafts.
 
 Typing `/` in a message lists the agent's commands on the phone too.
 
