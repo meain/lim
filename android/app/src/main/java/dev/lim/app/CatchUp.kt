@@ -51,7 +51,7 @@ fun ColumnScope.CatchUp(store: Store) {
     DisposableEffect(Unit) { onDispose { store.peek(emptyList()) } }
     val node = left.firstOrNull()
     if (node == null) {
-        val busy = store.rows.count { it.node.status == "running" }
+        val busy = working(store.rows)
         val working = when (busy) {
             0 -> ""
             1 -> " One agent is still working."

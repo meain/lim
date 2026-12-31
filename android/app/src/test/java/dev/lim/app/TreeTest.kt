@@ -14,6 +14,13 @@ class TreeTest {
     private fun agent(state: String) = """{"type":"agent","status":{"state":"$state"}}"""
 
     @Test
+    fun aRunningTerminalIsNotAnAgentAtWork() {
+        val terminal = """{"type":"terminal","status":{"state":"running"}}"""
+        assertEquals(0, working(listOf(row("t", 0, terminal), row("a", 0, agent("idle")))))
+        assertEquals(1, working(listOf(row("t", 0, terminal), row("a", 0, agent("running")))))
+    }
+
+    @Test
     fun aFoldedRowTellsTheMostUrgentOfWhatIsInIt() {
         val rows = listOf(
             row("a", 0), row("b", 1, agent("running")), row("c", 2, agent("failed")), row("d", 1),

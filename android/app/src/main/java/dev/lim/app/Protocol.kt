@@ -118,6 +118,9 @@ fun finished(rows: List<Row>, needed: Set<String>, later: List<String>): List<No
     .filter { it.unread && it.id !in needed && it.status !in setOf("running", "starting", "waiting") }
     .sortedBy { later.indexOf(it.id) }
 
+/** The agents at work; a terminal that runs something is not one. */
+fun working(rows: List<Row>) = rows.count { it.node.type == "agent" && it.node.status == "running" }
+
 /** What came of an agent's last turn. */
 data class Outcome(val asked: String?, val said: String?, val about: String)
 
