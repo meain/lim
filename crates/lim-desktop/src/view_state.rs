@@ -246,6 +246,8 @@ pub struct ViewState {
     pub settings: Option<usize>,
     /// Archived runs that were opened, whose columns stay.
     kept: HashSet<NodeId>,
+    /// What was archived from here, the newest last, for undoing.
+    archived: Vec<NodeId>,
     pub writing: Option<Writing>,
     /// The note being written in.
     pub editing: Option<NodeId>,
@@ -592,6 +594,37 @@ impl ViewState {
             self.opened = true;
             self.writing = None;
         }
+    }
+
+    /// Whether archiving `id` would stop something.
+    fn runs_something(replica: &Replica, id: &NodeId) -> bool {
+        let inside = |n: &Node| replica.path(&n.id).iter().any(|p| p.id == *id);
+        replica.walk().into_iter().any(|(_, n)| {
+            let busy = match &n.kind {
+                NodeKind::Agent(a) => matches!(
+                    a.status,
+                    AgentStatus::Starting | AgentStatus::Running | AgentStatus::Waiting
+                ),
+                _ => false,
+            };
+            (busy || replica.jobs(&n.id).iter().any(Job::running)) && inside(n)
+        })
+    }
+
+    fn archive(&mut self, node: NodeId, replica: &Replica, keymap: &Keymap) -> Vec<Effect> {
+        // Its columns close even while archived rows show.
+        self.keep_columns(|c| !replica.path(&c.node).iter().any(|p| p.id == node));
+        self.archived.push(node.clone());
+        let said = format!(
+            "Archived. {} undoes it, {} shows it.",
+            keymap.shown(Act::UndoArchive),
+            keymap.shown(Act::Archived)
+        );
+        let set = Command::SetArchived {
+            node,
+            archived: true,
+        };
+        vec![send(set), Effect::Toast(said)]
     }
 
     fn open_overlay(&mut self, overlay: Overlay) -> Vec<Effect> {
@@ -1800,10 +1833,36 @@ impl ViewState {
                 if let Some(above) = path.iter().rev().find(|p| p.archived) {
                     return Self::toast(format!("Restore \"{}\" to bring this back", above.title));
                 }
-                // Its columns close even while archived rows show.
-                self.keep_columns(|c| !replica.path(&c.node).iter().any(|p| p.id == n.id));
-                let said = format!("Archived. {} shows it.", keymap.shown(Archived));
-                return vec![set(true), Effect::Toast(said)];
+                let id = n.id.clone();
+                if Self::runs_something(replica, &id) {
+                    let title = Self::title_of(replica, Some(&id));
+                    let title = format!("Archive \"{title}\" and stop what is running?");
+                    return self.open_overlay(
+                        Overlay::new(Kind::Archive(id), title)
+                            .items(vec![
+                                Item_::new("", "Keep it"),
+                                Item_::new("archive", "Archive"),
+                            ])
+                            .hint("Undo brings it back, but does not start it again."),
+                    );
+                }
+                return self.archive(id, replica, keymap);
+            }
+            UndoArchive => {
+                // Skipping what has since been restored or deleted.
+                while let Some(id) = self.archived.pop() {
+                    if replica.node(&id).is_some_and(|n| n.archived) {
+                        let title = Self::title_of(replica, Some(&id));
+                        return vec![
+                            send(Command::SetArchived {
+                                node: id,
+                                archived: false,
+                            }),
+                            Effect::Toast(format!("Restored \"{title}\"")),
+                        ];
+                    }
+                }
+                return Self::toast("Nothing to undo".to_owned());
             }
             Archived => {
                 self.show_archived = !self.show_archived;
@@ -2401,6 +2460,13 @@ impl ViewState {
             Kind::Delete(node) => {
                 if value.as_deref() == Some("delete") {
                     vec![send(Command::RemoveNode { node })]
+                } else {
+                    Vec::new()
+                }
+            }
+            Kind::Archive(node) => {
+                if value.as_deref() == Some("archive") {
+                    self.archive(node, replica, keymap)
                 } else {
                     Vec::new()
                 }

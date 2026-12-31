@@ -566,7 +566,10 @@ fn archived_rows_hide_and_show_where_they_were() {
     };
     let all = rows(&s);
     s.view.put_cursor(&"ship".into(), &s.replica);
-    s.press("A");
+    s.press("space A");
+    if s.view.overlay.is_some() {
+        s.enter("archive");
+    }
     assert!(
         s.replica.node(&"ship".into()).is_some(),
         "nothing is deleted"
@@ -577,7 +580,7 @@ fn archived_rows_hide_and_show_where_they_were() {
     assert_eq!(rows(&s), all);
     // The same key on the archived row brings it back.
     s.view.put_cursor(&"ship".into(), &s.replica);
-    s.press("A");
+    s.press("space A");
     assert!(!s.replica.is_archived(&"ship".into()));
     s.press("space Z");
     assert_eq!(rows(&s), all);
@@ -589,7 +592,7 @@ fn an_archived_node_opens_only_while_archived_rows_show() {
     s.view.act = None;
     s.view.closed.clear();
     s.view.put_cursor(&"plan".into(), &s.replica);
-    s.press("A");
+    s.press("space A");
     assert!(!s.cols().contains(&"plan"));
     s.press("space Z");
     s.view.put_cursor(&"plan".into(), &s.replica);
@@ -1225,4 +1228,29 @@ fn hits_need_every_word_and_merge() {
     assert_eq!(hits("Ship v1", "ship v2"), None);
     assert_eq!(hits("İstanbul", "i"), Some(vec![0..2]));
     assert_eq!(hits("Ship", "  "), None);
+}
+
+#[test]
+fn archiving_what_runs_is_asked_about_and_undone_with_u() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+    let rows = s.view.visible(&s.replica);
+    let running = rows
+        .iter()
+        .find(|(_, n)| n.agent().is_some_and(|a| a.status == AgentStatus::Running));
+    let id = running.expect("an agent at work").1.id.clone();
+    s.view.put_cursor(&id, &s.replica);
+    s.press("space A");
+    assert!(matches!(
+        s.view.overlay.as_ref().unwrap().kind,
+        Kind::Archive(_)
+    ));
+    assert!(!s.replica.is_archived(&id));
+    s.enter("archive");
+    assert!(s.replica.is_archived(&id));
+    s.press("u");
+    assert!(!s.replica.is_archived(&id));
+    s.press("u");
+    assert_eq!(s.toasts.last().unwrap(), "Nothing to undo");
 }

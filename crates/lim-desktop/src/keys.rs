@@ -53,7 +53,8 @@ actions! {
     MoveNode "move_node" ["space m"] [] "Move to...";
     Rename "rename" ["space n", "R"] [] "Rename";
     Delete "delete" ["space backspace", "D"] [] "Delete";
-    Archive "archive" ["space z", "A"] [] "Archive";
+    Archive "archive" ["space A"] [] "Archive";
+    UndoArchive "undo_archive" ["u"] [] "Undo archive";
     Archived "archived" ["space Z"] [] "Show or hide archived";
     Pin "pin" ["space p"] [] "Pin to dashboard";
     MarkRed "mark_red" ["space k r"] [] "Mark red";

@@ -42,6 +42,8 @@ pub enum Kind {
     /// Typed or picked from the list.
     Emoji(NodeId),
     Delete(NodeId),
+    /// Asked before archiving what has something running in it.
+    Archive(NodeId),
     QuickNote,
     Harness(AgentFlow),
     Dir(AgentFlow),
