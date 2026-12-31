@@ -44,7 +44,7 @@ impl App {
             ThreadState::Draft => ("draft".into(), p.need),
             ThreadState::Queued => (format!("queued for {name}"), p.ink3),
             ThreadState::Waiting => (format!("waiting on {name}"), p.need),
-            ThreadState::Answered => ("answered".into(), p.plus),
+            ThreadState::Answered => (for_you(c).into(), p.plus),
             ThreadState::Resolved => match &c.resolved_by {
                 Some(by) => (format!("resolved by {}", self.who(by)), p.ink3),
                 None => ("resolved".into(), p.ink3),
@@ -532,5 +532,51 @@ impl App {
         }
         cx.notify();
         true
+    }
+}
+
+/// The state of a thread that waits on the user. One an agent has just started
+/// has had no answer from anyone.
+fn for_you(c: &Comment) -> &'static str {
+    match c.replies.is_empty() {
+        true => "for you",
+        false => "answered",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lim_proto::{Actor, Anchor, Comment, Delivery, Reply, ThreadState, Timestamp};
+
+    #[test]
+    fn a_thread_an_agent_has_just_started_is_not_called_answered() {
+        let agent = Actor::Agent { node: "a".into() };
+        let mut c = Comment {
+            id: "c".into(),
+            node: "n".into(),
+            anchor: Anchor::Text {
+                revision: 1,
+                start: 0,
+                end: 1,
+                quote: "x".into(),
+            },
+            author: agent.clone(),
+            text: "Keep it?".into(),
+            at: Timestamp(0),
+            replies: Vec::new(),
+            resolved: false,
+            sent: true,
+            delivery: Delivery::Delivered,
+            to: Some("a".into()),
+            resolved_by: None,
+        };
+        assert_eq!(c.state(), ThreadState::Answered);
+        assert_eq!(super::for_you(&c), "for you");
+        c.replies.push(Reply {
+            author: agent,
+            text: "Yes".into(),
+            at: Timestamp(0),
+        });
+        assert_eq!(super::for_you(&c), "answered");
     }
 }
