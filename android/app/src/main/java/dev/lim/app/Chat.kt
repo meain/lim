@@ -45,6 +45,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import uniffi.lim_ffi.markdownInline
+import uniffi.lim_ffi.messageText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.derivedStateOf
 
 @Composable
 fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
@@ -66,48 +71,109 @@ fun ColumnScope.Agent(store: Store, node: Node, detail: Detail) {
             usage?.str("cost_usd")?.toDoubleOrNull()?.let { "$" + "%.2f".format(it) },
         ).joinToString(" · ")
         Dim(meter, Modifier.weight(1f).padding(start = 8.dp))
-        if (status == "running") {
-            SecondaryButton({ store.send(Commands.interrupt(node.id)) }) { Labelled(R.drawable.ic_square, "Stop") }
-        }
-        if (status == "interrupted") {
-            SecondaryButton({ store.send(Commands.resume(node.id)) }) { Labelled(R.drawable.ic_play, "Resume") }
-        }
     }
     HorizontalDivider(color = LocalPalette.current.line)
-    node.kind.optJSONObject("status")?.str("error")?.let {
-        Text(it, Modifier.padding(12.dp), color = LocalPalette.current.bad)
-    }
     val job = jobs.firstOrNull { it.id == viewing }
     when {
         job != null -> JobView(store, node, detail, jobs, job) { viewing = it }
         reviewing -> Review(store, node, detail)
-        else -> Chat(store, node, detail, jobs) { viewing = it }
+        else -> Chat(store, node, detail, jobs, review = { reviewing = true }) { viewing = it }
+    }
+    // The chat has it above its message box.
+    if (job != null || reviewing) ActivityLine(store, node)
+}
+
+/** What the agent is doing, or why it is not, with the way to stop or go on. */
+@Composable
+private fun ActivityLine(store: Store, node: Node) {
+    val p = LocalPalette.current
+    val status = node.status
+    val says = when (status) {
+        "starting" -> "Starting…"
+        "running" -> node.step?.let { markdownInline(it).text } ?: "Working"
+        "waiting" -> "Waiting for you"
+        "failed" -> "Failed: " + node.error.orEmpty()
+        "interrupted" -> "Interrupted"
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            says, Modifier.weight(1f), color = if (status == "failed") p.bad else p.ink3,
+            style = MaterialTheme.typography.bodySmall, maxLines = if (status == "failed") 6 else 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (canStop(status)) LinkButton({ store.send(Commands.interrupt(node.id)) }) { Labelled(R.drawable.ic_square, "Stop") }
+        if (canResume(status)) LinkButton({ store.send(Commands.resume(node.id)) }) { Labelled(R.drawable.ic_play, "Resume") }
+    }
+}
+
+/** Under the last thing of a turn: what it changed, and the way to its review. */
+@Composable
+private fun TurnFootRow(foot: TurnFoot, review: () -> Unit) {
+    val p = LocalPalette.current
+    val small = MaterialTheme.typography.bodySmall
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(if (foot.files == 1) "1 file changed" else "${foot.files} files changed", color = p.ink2, style = small)
+        if (foot.added > 0) Text("+${foot.added}", color = p.plus, style = small)
+        if (foot.removed > 0) Text("\u2212${foot.removed}", color = p.bad, style = small)
+        Text(took(foot.took), Modifier.weight(1f), color = p.ink2, style = small)
+        LinkButton(review) { Text("Review") }
     }
 }
 
 @Composable
-private fun ColumnScope.Chat(store: Store, node: Node, detail: Detail, jobs: List<Job>, view: (String) -> Unit) {
+private fun ColumnScope.Chat(
+    store: Store, node: Node, detail: Detail, jobs: List<Job>, review: () -> Unit, view: (String) -> Unit,
+) {
     val list = rememberLazyListState()
-    val entries = entries(detail.items.map { it.second }, jobs)
+    val items = detail.items.map { it.second }
+    val entries = entries(items, jobs)
+    val foots = turnFoots(detail.json.optJSONArray("turns").objects(), items)
     val newest = detail.items.lastOrNull()?.let { it.first to it.second.getJSONObject("body").optString("text").length }
+    // Whether it has been taken to its end, which comes before looking further back.
+    var settled by remember { mutableStateOf(false) }
     // Follow the stream, unless the reader has scrolled back.
-    LaunchedEffect(newest) {
+    LaunchedEffect(newest, foots.size, store.arrivals) {
+        if (entries.isEmpty()) return@LaunchedEffect
         val info = list.layoutInfo
         val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-        if (detail.items.isNotEmpty() && (last >= info.totalItemsCount - 3 || info.totalItemsCount == 0)) {
-            list.scrollToItem(entries.size, Int.MAX_VALUE / 2)
-        }
+        if (!settled || last >= info.totalItemsCount - 3) list.scrollToItem(entries.size - 1, Int.MAX_VALUE / 2)
+        settled = true
+    }
+    // Reaching the top asks for what came before. What was in view stays there.
+    val atTop by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    val more = detail.json.optBoolean("more_before")
+    LaunchedEffect(atTop, more, settled, detail.items.firstOrNull()?.first, store.connected) {
+        // Everything loaded so far may be a subagent's.
+        if (more && atTop && (settled || entries.isEmpty())) store.page(node.id)
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 6.dp)) {
-        item(key = "older") {
-            if (detail.json.optBoolean("more_before")) LinkButton({ store.page(node.id) }) { Text("Older messages") }
-            else if (!detail.loaded) Dim("Loading…", Modifier.padding(12.dp))
+        if (entries.isEmpty()) item(key = "empty") {
+            Dim(if (!detail.loaded || more) "Loading…" else "No messages yet.", Modifier.padding(16.dp))
         }
-        items(entries, key = { it.key }) { Entry(it, jobs, view) }
+        items(entries, key = { it.key }) { entry ->
+            Column {
+                Entry(entry, jobs, view)
+                entry.items.forEach { item -> foots[item.getString("id")]?.let { TurnFootRow(it, review) } }
+            }
+        }
     }
     if (jobs.isNotEmpty()) JobsBar(store, node, jobs, view)
+    ActivityLine(store, node)
     // Pinned above the composer.
-    store.asks.filter { it.agent == node.id }.forEach { AskCard(store, it, header = false) }
+    val asks = store.asks.filter { it.agent == node.id }
+    if (asks.isNotEmpty()) {
+        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            asks.forEach { AskCard(store, it, header = false) }
+        }
+    }
     val slash = Slash(node.harness, node.cwd)
     MessageBox(store, node.id, slash) { store.prompt(node.id, it) }
 }
@@ -136,12 +202,19 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
     val quiet = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
     when (body.getString("type")) {
         "message" -> if (body.optString("role") == "user") {
-            // What you said has a bar in the project's colour.
-            Markdown(
-                body.getString("text"),
-                pad.drawBehind { drawRect(p.accent, size = Size(3.dp.toPx(), size.height)) }.padding(start = 12.dp),
-                MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-            )
+            val text = body.getString("text")
+            Column(pad) {
+                // What you said has a bar in the project's colour.
+                Markdown(
+                    text,
+                    Modifier.fillMaxWidth()
+                        .drawBehind { drawRect(p.accent, size = Size(3.dp.toPx(), size.height)) }.padding(start = 12.dp),
+                    MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                )
+                // Without the links to its images.
+                val said = remember(text) { messageText(text) }
+                if (said.isNotBlank()) CopyMenu(said)
+            }
         } else {
             Column(pad) {
                 Markdown(body.getString("text"))

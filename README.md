@@ -244,6 +244,8 @@ Markdown draws as on the computer: tables and code scroll sideways, links open, 
 
 In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
 
+Under a chat is what the agent is doing, with **Stop**, or why it is not, with **Resume**. A turn that changed files ends with how much, how long it took and **Review**. Scrolling to the top loads what came before.
+
 The paperclip on a message, or on a new agent's first one, attaches photos or takes one with the camera; images can also be shared into Lim from another app. A large one is scaled down first. Sent images show in the chat, and a tap shows one whole. What you type to an agent is kept until you send it.
 
 Typing `/` in a message lists the agent's commands on the phone too.

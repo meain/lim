@@ -135,6 +135,42 @@ fun lasted(ms: Long): String {
     }
 }
 
+/** What a turn changed and how long it took. */
+data class TurnFoot(val files: Int, val added: Int, val removed: Int, val took: Long)
+
+/**
+ * The footers of a transcript, by the item each goes under: the last one of its
+ * turn. Only turns that have ended and changed something have one.
+ */
+fun turnFoots(turns: List<JSONObject>, items: List<JSONObject>): Map<String, TurnFoot> {
+    val last = mutableMapOf<String, String>()
+    for (item in items) item.str("turn")?.let { last[it] = item.getString("id") }
+    return turns.mapNotNull { turn ->
+        val under = last[turn.getString("id")] ?: return@mapNotNull null
+        val files = turn.optJSONArray("files").objects()
+        if (turn.isNull("ended_at") || files.isEmpty()) return@mapNotNull null
+        val lines = files.flatMap { it.optJSONArray("hunks").objects() }.flatMap { it.optJSONArray("lines").objects() }
+        fun count(kind: String) = lines.count { it.getString("kind") == kind }
+        under to TurnFoot(files.size, count("add"), count("remove"), turn.getLong("ended_at") - turn.getLong("started_at"))
+    }.toMap()
+}
+
+/** As the desktop writes how long a turn took. */
+fun took(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return when {
+        s < 60 -> "${s}s"
+        s < 3600 && s % 60 == 0L -> "${s / 60}m"
+        s < 3600 -> "${s / 60}m ${s % 60}s"
+        else -> "${s / 3600}h ${s / 60 % 60}m"
+    }
+}
+
+/** Whether an agent in this state is at something that can be stopped. */
+fun canStop(status: String?) = status == "starting" || status == "running" || status == "waiting"
+
+fun canResume(status: String?) = status == "failed" || status == "interrupted"
+
 data class Option(val id: String, val label: String, val kind: String = "")
 
 data class Ask(

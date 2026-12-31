@@ -208,14 +208,12 @@ private fun NodeSheet(store: Store, node: Node, close: () -> Unit) {
                 store.shell = NewShell(id)
             })
         }
-        val running = node.status == "starting" || node.status == "running" || node.status == "waiting"
-        val stopped = node.status == "failed" || node.status == "interrupted"
         val ended = node.type == "terminal" && endedTag(node) != null
         if (node.type == "agent" && !archived || ended) {
             Divide()
             if (node.type == "agent") {
-                if (running) Entry("Stop the agent", R.drawable.ic_square, press = then { store.send(Commands.interrupt(id)) })
-                if (stopped) Entry("Resume the agent", R.drawable.ic_play, press = then { store.send(Commands.resume(id)) })
+                if (canStop(node.status)) Entry("Stop the agent", R.drawable.ic_square, press = then { store.send(Commands.interrupt(id)) })
+                if (canResume(node.status)) Entry("Resume the agent", R.drawable.ic_play, press = then { store.send(Commands.resume(id)) })
                 if (node.models.isNotEmpty()) Entry("Change model", R.drawable.ic_cpu, press = ask(Over.Model(id)))
             }
             if (ended) Entry("Start again", R.drawable.ic_refresh_cw, press = then { store.send(Commands.restartTerminal(id)) })
