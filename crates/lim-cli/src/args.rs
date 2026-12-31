@@ -17,6 +17,7 @@ Rows
   archive NODE              hide it and all under it, stopping its agents
   restore NODE              bring an archived node back
   done NODE, undone NODE    fade it in the tree, or not
+  snooze NODE [HOURS]       out of the tree for that long, or until `wake NODE`
   pin NODE, unpin NODE      show it on the dashboard, or not
   mark NODE                 with --color or --emoji
 

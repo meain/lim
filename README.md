@@ -94,6 +94,7 @@ make stop
 | blue dot or tick | on a row's icon. Dot: new. Tick on an agent: it finished a turn, and you have not opened it since, here or on the phone |
 | `Space D` | delete a row and all under it, after asking |
 | `Space k d` | mark done or not: the row and all under it stay in the tree, faded. Nothing is stopped |
+| `Space k s` / `Space k z` | snooze a row at any depth, or wake a snoozed one; list what is snoozed under the tree. It and all under it leave the tree until then, its agents keep running and their questions still reach the inbox |
 | `Space A` / `u` / `Space Z` | archive (stops its agents, asking first if something is running) or restore; undo the last archive; show archived rows, greyed, where they were |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |

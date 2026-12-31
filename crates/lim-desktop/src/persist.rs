@@ -23,6 +23,9 @@ pub struct Saved {
     collapsed: Vec<NodeId>,
     details: bool,
     show_archived: bool,
+    show_snoozed: bool,
+    asleep: HashSet<NodeId>,
+    woken: HashSet<NodeId>,
     tree_width: Option<u32>,
     /// Kept, so that what happens while the window is closed is marked too.
     known: Option<HashMap<NodeId, u64>>,
@@ -60,6 +63,9 @@ impl Saved {
             collapsed,
             details: view.details,
             show_archived: view.show_archived,
+            show_snoozed: view.show_snoozed,
+            asleep: view.asleep.clone(),
+            woken: view.woken.clone(),
             tree_width: view.tree_width,
             known: view.known.clone(),
             unseen: view.unseen.clone(),
@@ -90,6 +96,9 @@ impl Saved {
             .collect();
         view.details = self.details;
         view.show_archived = self.show_archived;
+        view.show_snoozed = self.show_snoozed;
+        view.asleep.clone_from(&self.asleep);
+        view.woken.clone_from(&self.woken);
         view.tree_width = self.tree_width;
         view.known.clone_from(&self.known);
         view.unseen.clone_from(&self.unseen);

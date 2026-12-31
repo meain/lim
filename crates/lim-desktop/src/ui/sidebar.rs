@@ -15,6 +15,7 @@ use crate::notify::plain;
 use crate::project::{self, State, Tint};
 use crate::theme::Palette;
 use crate::view_state::find::hits;
+use crate::view_state::snooze::when;
 use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
 
 /// A tree row being dragged; also what follows the pointer.
@@ -405,6 +406,113 @@ impl App {
             }))
     }
 
+    /// Under the rows, when anything is snoozed: how much, and on demand what,
+    /// with the parent each is under. `first` is the cursor's index of the first.
+    fn snoozed_list(&self, first: usize, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.palette;
+        let replica = replica!(self);
+        let all = ViewState::snoozed(replica);
+        if all.is_empty() {
+            return None;
+        }
+        let open = self.view.show_snoozed;
+        let head = div()
+            .id("snoozed")
+            .test_support()
+            .debug_selector(|| "snoozed".into())
+            .px(px(16.))
+            .py(px(8.))
+            .text_size(px(12.))
+            .text_color(p.ink3)
+            .cursor_pointer()
+            .hover(move |d| d.bg(p.sel))
+            .child(format!(
+                "{} {} snoozed",
+                if open { "▾" } else { "▸" },
+                all.len()
+            ))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let effects = this.view.run(Act::Snoozed, replica!(this), &this.keymap);
+                this.run(effects, window, cx);
+                cx.notify();
+            }));
+        let rows = self
+            .view
+            .listed_snoozed(replica)
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let path = replica.path(&n.id);
+                let above: Vec<_> = path[..path.len() - 1]
+                    .iter()
+                    .map(|p| p.title.as_str())
+                    .collect();
+                let under = match above.is_empty() {
+                    true => "top level".to_owned(),
+                    false => format!("in {}", above.join(" › ")),
+                };
+                let until = n.mark.snoozed.and_then(|s| s.until);
+                let (id, woken) = (n.id.clone(), n.id.clone());
+                div()
+                    .id(("snoozed-row", i))
+                    .test_support()
+                    .debug_selector(move || format!("snoozed-{i}"))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(16.))
+                    .py(px(3.))
+                    .cursor_pointer()
+                    .when(first + i == self.view.cur, |d| d.bg(p.sel))
+                    .hover(move |d| d.bg(p.sel))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_color(p.ink2).child(n.title.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(p.ink3)
+                                    .child(format!("{} · {under}", when(until))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("wake", i))
+                            .test_support()
+                            .debug_selector(move || format!("wake-{i}"))
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(p.accent)
+                            .child("wake")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                let Some(node) = replica!(this).node(&woken) else {
+                                    return;
+                                };
+                                let effects = ViewState::wake(node);
+                                this.run(effects, window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.view.show(id.clone());
+                        this.run(Vec::new(), window, cx);
+                        cx.notify();
+                    }))
+            });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(head)
+                .children(rows),
+        )
+    }
+
     /// Under the rows, when anything is archived: how much is out of sight,
     /// and the switch for it.
     fn archived_foot(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -543,7 +651,10 @@ impl App {
                 let p = p.of(tint);
                 let index = first + row;
                 let cur = index == self.view.cur;
-                let parent = !replica.children(Some(&n.id)).is_empty();
+                let parent = replica
+                    .children(Some(&n.id))
+                    .iter()
+                    .any(|c| replica.node(c).is_some_and(|c| c.mark.snoozed.is_none()));
                 let closed = self.view.closed.contains(&n.id);
                 let twisty = match (parent, closed) {
                     (false, _) => "",
@@ -843,6 +954,7 @@ impl App {
                     .child(line)
             })
             .collect();
+        let snoozed = self.snoozed_list(first + rows.len(), cx);
         let archived = self.archived_foot(cx);
         let settings = div()
             .id("settings-foot")
@@ -885,6 +997,7 @@ impl App {
             )
             .child(inbox)
             .children(rows)
+            .children(snoozed)
             .children(archived);
         div()
             .flex()

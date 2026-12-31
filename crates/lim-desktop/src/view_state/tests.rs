@@ -1273,3 +1273,31 @@ fn done_is_toggled_and_outlives_other_marks() {
     s.press("space k d");
     assert!(!mark(&s).done);
 }
+
+#[test]
+fn a_snoozed_row_leaves_the_tree_and_comes_back_as_new() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.closed.clear();
+    let id = NodeId::new("plan");
+    s.view.notice(&s.replica);
+    s.view.put_cursor(&id, &s.replica);
+    let listed = |s: &Sim| s.view.visible(&s.replica).iter().any(|(_, n)| n.id == id);
+    assert!(listed(&s));
+    // For an hour, the first choice.
+    s.press("space k s");
+    s.enter("");
+    assert!(!listed(&s) && s.replica.is_snoozed(&id));
+    s.view.notice(&s.replica);
+    s.press("space k z");
+    assert!(
+        s.view.items(&s.replica).contains(&id),
+        "listed under the tree"
+    );
+    s.view.put_cursor(&id, &s.replica);
+    s.press("space k s");
+    assert!(listed(&s), "woken");
+    s.view.notice(&s.replica);
+    s.view.notice(&s.replica);
+    assert!(s.view.unseen.contains(&id));
+}

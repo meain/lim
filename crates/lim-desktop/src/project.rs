@@ -90,7 +90,7 @@ pub fn folded(
         let Some(node) = replica.node(&id) else {
             continue;
         };
-        if !archived_shown && replica.is_archived(&id) {
+        if node.mark.snoozed.is_some() || !archived_shown && replica.is_archived(&id) {
             continue;
         }
         count += 1;

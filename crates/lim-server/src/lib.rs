@@ -436,6 +436,7 @@ impl Server {
     /// Starts the schedules that are due at `at`.
     pub fn tick(&self, at: Timestamp) {
         schedule::tick(&self.inner, at);
+        commands::wake(&self.inner, at);
     }
 
     /// Stops every thread without recording anything, as a killed process
@@ -483,7 +484,9 @@ fn ticker(inner: Weak<Inner>) -> JoinHandle<()> {
             drop(state);
             if last_schedule.elapsed() >= Duration::from_secs(1) {
                 last_schedule = std::time::Instant::now();
-                schedule::tick(&inner, now());
+                let at = now();
+                schedule::tick(&inner, at);
+                commands::wake(&inner, at);
             }
         }
     })

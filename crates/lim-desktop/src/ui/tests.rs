@@ -1448,3 +1448,23 @@ fn a_new_agents_first_message_takes_images(cx: &mut TestAppContext) {
         assert!(app.attached.is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn what_is_snoozed_is_listed_under_the_tree_and_woken_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    assert!(cx.debug_bounds("snoozed").is_none());
+    keys(cx, "space k s");
+    keys(cx, "enter");
+    frame(cx);
+    assert!(cx.debug_bounds("snoozed").is_some());
+    assert!(cx.debug_bounds("wake-0").is_none());
+    click(cx, "snoozed");
+    frame(cx);
+    click(cx, "wake-0");
+    frame(cx);
+    assert!(cx.debug_bounds("snoozed").is_none());
+    view.read_with(cx, |app, _| {
+        let replica = app.backend.replica().unwrap();
+        assert!(crate::view_state::ViewState::snoozed(replica).is_empty());
+    });
+}

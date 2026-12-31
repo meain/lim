@@ -1387,8 +1387,11 @@ impl App {
     fn reveal_row(&self) {
         let inbox = ViewState::inbox_len(replica!(self));
         // Child 0 of the tree is the inbox, the rows follow.
+        // What is snoozed is listed in one child after the rows.
+        let rows = self.view.visible(replica!(self)).len();
+        let at = self.view.cur.checked_sub(inbox);
         self.tree_scroll
-            .scroll_to_item(self.view.cur.checked_sub(inbox).map_or(0, |r| r + 1));
+            .scroll_to_item(at.map_or(0, |r| r.min(rows) + 1));
     }
 
     /// Keeps whatever the keyboard just moved to on screen.

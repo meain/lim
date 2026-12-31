@@ -89,6 +89,7 @@ fn the_tree_and_notes_survive_a_restart() {
                 done: false,
                 color: Some(MarkColor::Teal),
                 emoji: None,
+                snoozed: None,
             },
         },
     );
@@ -635,4 +636,28 @@ fn defaults_fill_what_a_new_agent_leaves_unsaid() {
     server.shutdown();
     let (server, _) = w.open(Vec::new());
     assert_eq!(server.replica().start_options().defaults, defaults);
+}
+
+#[test]
+fn a_snooze_ends_when_its_time_comes() {
+    let w = world();
+    let (server, _) = w.open(Vec::new());
+    let a = note(&server, None, "a");
+    let b = note(&server, Some(&a), "b");
+    let snoozed = |until| Command::SetMark {
+        node: b.clone(),
+        mark: Mark {
+            snoozed: Some(Snooze { until }),
+            ..Mark::default()
+        },
+    };
+    let asleep = |server: &Server| server.replica().is_snoozed(&b);
+    run(&server, snoozed(None));
+    server.tick(Timestamp(i64::MAX));
+    assert!(asleep(&server), "only by hand");
+    run(&server, snoozed(Some(Timestamp(5_000_000_000_000))));
+    server.tick(Timestamp(4_999_999_999_999));
+    assert!(asleep(&server));
+    server.tick(Timestamp(5_000_000_000_000));
+    assert!(!asleep(&server));
 }

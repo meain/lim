@@ -120,6 +120,23 @@ pub fn set_done(args: &Args, name: &str, is: bool) -> Result<u8, String> {
     marked(args, name, |mark| mark.done = is)
 }
 
+/// Takes a row out of the tree for `hours`, or until woken.
+pub fn snooze(args: &Args, name: &str, hours: Option<&str>) -> Result<u8, String> {
+    let until = hours
+        .map(|h| {
+            let hours: f64 = h.parse().map_err(|_| format!("{h} is not hours"))?;
+            let now = std::time::UNIX_EPOCH.elapsed().map_err(|e| e.to_string())?;
+            let ms = now.as_millis() as i64 + (hours * 3_600_000.) as i64;
+            Ok::<_, String>(Timestamp(ms))
+        })
+        .transpose()?;
+    marked(args, name, |mark| mark.snoozed = Some(Snooze { until }))
+}
+
+pub fn wake(args: &Args, name: &str) -> Result<u8, String> {
+    marked(args, name, |mark| mark.snoozed = None)
+}
+
 pub fn mark(args: &Args, name: &str) -> Result<u8, String> {
     let color = match args.color.as_deref() {
         None => None,

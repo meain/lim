@@ -622,6 +622,11 @@ impl Replica {
         })
     }
 
+    /// Whether `id` or anything above it is snoozed.
+    pub fn is_snoozed(&self, id: &NodeId) -> bool {
+        self.path(id).iter().any(|n| n.mark.snoozed.is_some())
+    }
+
     /// Whether `id` or anything above it is archived.
     pub fn is_archived(&self, id: &NodeId) -> bool {
         self.path(id).iter().any(|n| n.archived)

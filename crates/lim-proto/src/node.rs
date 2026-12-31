@@ -35,11 +35,22 @@ pub struct Mark {
     /// Kept in the tree, faded, with everything under it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+    /// Out of the tree, with everything under it, for a while. Nothing is
+    /// stopped. The server takes it off when its time comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<Snooze>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Snooze {
+    /// `None` until woken by hand.
+    #[serde(default)]
+    pub until: Option<Timestamp>,
 }
 
 impl Mark {
     pub fn is_empty(&self) -> bool {
-        self.color.is_none() && self.emoji.is_none() && !self.done
+        self.color.is_none() && self.emoji.is_none() && !self.done && self.snoozed.is_none()
     }
 
     /// Whether `text` is short and holds no words, so that it fits an icon's place.

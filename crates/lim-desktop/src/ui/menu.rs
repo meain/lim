@@ -163,6 +163,15 @@ impl App {
                 entry(Act::MarkDone, label, IconName::Check)
             })
         };
+        let snooze = |id: &NodeId| {
+            replica.node(id).map(|n| {
+                let label = match n.mark.snoozed {
+                    Some(_) => "Wake",
+                    None => "Snooze…",
+                };
+                entry(Act::Snooze, label, IconName::Bell)
+            })
+        };
         let delete = entry(Act::Delete, "Delete", IconName::Trash);
         // What only this kind of node can do.
         let own = |id: &NodeId| match replica.node(id).map(|n| &n.kind) {
@@ -190,6 +199,7 @@ impl App {
                 own(id),
                 done(id)
                     .into_iter()
+                    .chain(snooze(id))
                     .chain(archive(id))
                     .chain([delete])
                     .collect(),
@@ -287,6 +297,7 @@ impl App {
                     [pin(&col.node), rename, move_node]
                         .into_iter()
                         .chain(done(&col.node))
+                        .chain(snooze(&col.node))
                         .chain(archive(&col.node))
                         .chain([delete])
                         .collect()
@@ -404,6 +415,7 @@ impl App {
                         | MarkEmoji
                         | MarkClear
                         | MarkDone
+                        | Snooze
                 ) {
                     let effects =
                         self.view

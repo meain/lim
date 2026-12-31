@@ -730,6 +730,7 @@ fn tree(state: &State, own: &NodeId) -> String {
             .into_iter()
             .chain(color)
             .chain(node.mark.done.then_some("done"))
+            .chain(node.mark.snoozed.map(|_| "snoozed"))
             .collect();
         let marked = match marks.is_empty() {
             true => String::new(),

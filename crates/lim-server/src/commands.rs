@@ -37,6 +37,31 @@ pub(crate) enum After {
     },
 }
 
+/// Ends the snoozes whose time has come.
+pub(crate) fn wake(inner: &Arc<Inner>, at: Timestamp) {
+    let mut state = inner.state();
+    let over = |mark: &Mark| {
+        let until = mark.snoozed.and_then(|s| s.until);
+        until.is_some_and(|until| until <= at)
+    };
+    let mut out = Outcome::default();
+    for (_, node) in state.replica.walk() {
+        if over(&node.mark) {
+            let mark = Mark {
+                snoozed: None,
+                ..node.mark.clone()
+            };
+            let node = node.id.clone();
+            out.events.push(Event::NodeMarked { node, mark });
+        }
+    }
+    if !out.events.is_empty()
+        && let Err(e) = finish(inner, &mut state, None, out)
+    {
+        eprintln!("lim-server: snooze: {}", e.message);
+    }
+}
+
 /// Stores the outcome and starts its work.
 pub(crate) fn finish(
     inner: &Arc<Inner>,

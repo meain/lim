@@ -44,6 +44,7 @@ pub enum Kind {
     Delete(NodeId),
     /// Asked before archiving what has something running in it.
     Archive(NodeId),
+    Snooze(NodeId),
     QuickNote,
     Harness(AgentFlow),
     Dir(AgentFlow),

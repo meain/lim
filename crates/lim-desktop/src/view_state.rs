@@ -14,6 +14,7 @@ pub mod find;
 pub mod jobs;
 pub mod schedules;
 pub mod settings;
+pub mod snooze;
 
 use crate::keys::{Act, Ctx, Keymap, Match};
 use crate::margin::Margin;
@@ -255,6 +256,12 @@ pub struct ViewState {
     pub details: bool,
     /// Archived rows are in the tree, greyed, where they were.
     pub show_archived: bool,
+    /// What is snoozed is listed under the tree.
+    pub show_snoozed: bool,
+    /// Snoozed as of the last [`ViewState::notice`], to tell what has woken.
+    pub asleep: HashSet<NodeId>,
+    /// Woken and not opened since.
+    pub woken: HashSet<NodeId>,
     /// The tree's width in points, once dragged.
     pub tree_width: Option<u32>,
     pub dashboard: bool,
@@ -352,7 +359,7 @@ impl ViewState {
             if depth > hidden {
                 continue;
             }
-            hidden = if n.archived && !self.show_archived {
+            hidden = if (n.archived && !self.show_archived) || n.mark.snoozed.is_some() {
                 depth
             } else {
                 usize::MAX
@@ -381,6 +388,7 @@ impl ViewState {
             .take(INBOX)
             .map(|a| a.agent.clone())
             .chain(self.visible(replica).iter().map(|(_, n)| n.id.clone()))
+            .chain(self.listed_snoozed(replica).iter().map(|n| n.id.clone()))
             .collect()
     }
 
@@ -513,6 +521,7 @@ impl ViewState {
                 self.unseen.insert(id.clone());
             }
         }
+        self.notice_woken(replica);
         self.unseen.retain(|id| known.contains_key(id));
         self.told.retain(|id, _| known.contains_key(id));
         self.known = Some(known);
@@ -525,6 +534,7 @@ impl ViewState {
             return None;
         }
         let node = self.act.and_then(|a| self.cols.get(a))?.node.clone();
+        self.woken.remove(&node);
         if !self.unseen.remove(&node) {
             return None;
         }
@@ -1517,10 +1527,10 @@ impl ViewState {
     /// Puts the tree cursor on a node's row.
     pub fn put_cursor(&mut self, node: &NodeId, replica: &Replica) {
         let inbox = Self::inbox_len(replica);
-        if let Some(i) = self
-            .visible(replica)
-            .iter()
-            .position(|(_, n)| n.id == *node)
+        let rows = self.visible(replica).into_iter().map(|(_, n)| n);
+        if let Some(i) = rows
+            .chain(self.listed_snoozed(replica))
+            .position(|n| n.id == *node)
         {
             self.cur = inbox + i;
         }
@@ -1874,6 +1884,19 @@ impl ViewState {
                     self.put_cursor(&id, replica);
                 }
             }
+            Snooze => {
+                let Some(n) = node else { return none };
+                return self.snooze(n, replica);
+            }
+            Snoozed => {
+                self.show_snoozed = !self.show_snoozed;
+                self.clamp(replica);
+                if self.act.is_none()
+                    && let Some(id) = focused
+                {
+                    self.put_cursor(&id, replica);
+                }
+            }
             MarkDone => {
                 let Some(n) = node else { return none };
                 let mark = Mark {
@@ -1892,6 +1915,7 @@ impl ViewState {
                 let mark = match act {
                     MarkClear => Mark {
                         done: n.mark.done,
+                        snoozed: n.mark.snoozed,
                         ..Mark::default()
                     },
                     _ => Mark {
@@ -2485,6 +2509,10 @@ impl ViewState {
                 } else {
                     Vec::new()
                 }
+            }
+            Kind::Snooze(node) => {
+                let choice = value.unwrap_or_default();
+                self.snooze_for(node, &choice, replica, keymap)
             }
             Kind::QuickNote => vec![
                 send(Command::QuickNote { text }),
