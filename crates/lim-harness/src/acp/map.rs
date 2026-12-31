@@ -442,6 +442,11 @@ impl Mapper {
         (tool.item.id.clone(), render(tool), out)
     }
 
+    /// The agent's own title of a call: for a command, the command itself.
+    pub(super) fn tool_title(&self, id: &str) -> Option<String> {
+        self.tools.get(id).map(|tool| tool.call.title.clone())
+    }
+
     pub(super) fn tool_input(&self, id: &str) -> Option<&Value> {
         self.tools.get(id)?.call.raw_input.as_ref()
     }
@@ -673,12 +678,22 @@ fn render(tool: &Tool) -> ToolCall {
             _ => {}
         }
     }
-    let command = call
-        .raw_input
-        .as_ref()
-        .and_then(|input| input["command"].as_str());
+    let input = |key: &str| {
+        call.raw_input
+            .as_ref()
+            .and_then(|input| input[key].as_str())
+    };
+    let command = input("command").filter(|_| call.kind == acp::ToolKind::Execute);
+    // What the agent says a command is for, which reads better than the command.
+    let about = command
+        .and_then(|_| input("description"))
+        .filter(|about| !about.trim().is_empty());
+    // Claude's adapter also sends it as the call's content, which is not output.
+    if about == Some(text.as_str()) {
+        text.clear();
+    }
     match command {
-        Some(command) if call.kind == acp::ToolKind::Execute => {
+        Some(command) => {
             let raw = call.raw_output.as_ref();
             let output = if tool.background || !tool.output.is_empty() {
                 tool.output.clone()
@@ -704,7 +719,11 @@ fn render(tool: &Tool) -> ToolCall {
         _ => {}
     }
     ToolCall {
-        title: tool.label.clone().unwrap_or_else(|| call.title.clone()),
+        title: tool
+            .label
+            .clone()
+            .or_else(|| about.map(str::to_owned))
+            .unwrap_or_else(|| call.title.clone()),
         kind: kind(call.kind),
         status,
         content,
@@ -748,5 +767,40 @@ fn file_diff(diff: &acp::Diff) -> FileDiff {
             FileChange::Modified
         },
         hunks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_described_command_is_named_by_its_description() {
+        let call = json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t", "title": "cargo test",
+            "kind": "execute", "status": "in_progress",
+            "rawInput": { "command": "cargo test", "description": "Run the tests" },
+            "content": [{ "type": "content",
+                "content": { "type": "text", "text": "Run the tests" } }],
+        });
+        let mut mapper = Mapper::new();
+        let events = mapper.apply(serde_json::from_value(call).unwrap());
+        let Some(HarnessEvent::ItemStarted(item)) = events.first() else {
+            panic!("{events:?}");
+        };
+        let ItemBody::Tool(call) = &item.body else {
+            panic!("{item:?}");
+        };
+        assert_eq!(call.title, "Run the tests");
+        assert_eq!(
+            call.content,
+            [ToolContent::Command {
+                command: "cargo test".into(),
+                exit_code: None,
+                output: String::new(),
+            }]
+        );
+        assert_eq!(mapper.tool_title("t").as_deref(), Some("cargo test"));
     }
 }

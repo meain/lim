@@ -1558,6 +1558,8 @@ fn permission(
     };
     let (item, call, events) = mapper.ensure_tool(request.tool_call);
     let input = mapper.tool_input(&key).cloned();
+    // A permission is asked about the command, not what it is said to do.
+    let title = mapper.tool_title(&key).unwrap_or(call.title);
     shared.emit(events);
     let detail = input.as_ref().and_then(|input| {
         [
@@ -1587,7 +1589,7 @@ fn permission(
         })
         .collect();
     let kind = AskKind::Permission {
-        title: call.title,
+        title,
         detail,
         tool: Some(item),
         options,
@@ -2110,7 +2112,10 @@ mod job_tests {
             inside[0].starts_with("First write the sentence"),
             "{inside:?}"
         );
-        assert!(inside.contains(&"sleep 20".to_owned()), "{inside:?}");
+        assert!(
+            inside.contains(&"Sleep for 20 seconds".to_owned()),
+            "{inside:?}"
+        );
         assert!(
             inside.contains(&"Subagent: inner probe".to_owned()),
             "{inside:?}"
@@ -2119,7 +2124,7 @@ mod job_tests {
         // said itself.
         let own = lane(None);
         assert_eq!(own[0], "Subagent: Logging test probe");
-        assert!(!own.iter().any(|t| t.contains("sleep 20")), "{own:?}");
+        assert!(!own.iter().any(|t| t.contains("Sleep for 20")), "{own:?}");
     }
 
     #[test]
