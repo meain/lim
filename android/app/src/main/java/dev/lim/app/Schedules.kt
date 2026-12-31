@@ -105,10 +105,10 @@ fun whenWords(cron: String): String {
     if (fields.size != 5 || fields[2] != "*" || fields[3] != "*") return cron
     val (minute, hour) = fields
     val day = fields[4]
-    fun number(text: String) = text.toIntOrNull()?.takeIf { it in 0..255 }
-    val m = number(minute) ?: return cron
+    fun number(text: String, max: Int) = text.toIntOrNull()?.takeIf { it in 0..max }
+    val m = number(minute, 59) ?: return cron
     if (hour == "*" && day == "*") return if (m == 0) "Every hour" else "Every hour at :%02d".format(m)
-    val h = number(hour) ?: return cron
+    val h = number(hour, 23) ?: return cron
     val days = when (day) {
         "*" -> "Every day"
         "1-5" -> "Weekdays"

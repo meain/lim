@@ -17,6 +17,8 @@ class ScheduleTest {
             "0 9 1 * *" to "0 9 1 * *",
             "0 9 * * 1,3" to "0 9 * * 1,3",
             "0 */2 * * *" to "0 */2 * * *",
+            "99 9 * * *" to "99 9 * * *",
+            "0 24 * * *" to "0 24 * * *",
         )) assertEquals(words, whenWords(cron))
         assertEquals(true, isCron(" 0 9 * * * "))
         assertEquals(false, isCron("0 9 * *"))
