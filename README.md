@@ -83,7 +83,7 @@ make stop
 | right click, or `+` `⋯` on a tree row | menu for a row, the tree, an inbox entry, a column header, a paragraph or a diff line |
 | `<` `>` `=` `q` | move, widen, close a column |
 | `Space b` | the agent's subagents and background commands: `j` `k` move, `Enter` opens one read only, `x` stops it and what is under it, `h` `l` fold |
-| blue dot | on a row's icon: new; in place of an agent's: it finished a turn, and you have not opened it since, here or on the phone |
+| blue dot or tick | on a row's icon. Dot: new. Tick on an agent: it finished a turn, and you have not opened it since, here or on the phone |
 | `A` / `Space Z` | archive (stops its agents) or restore; show archived rows, greyed, where they were |
 | `n` `N` | next, previous that needs you |
 | `y` `x` `1`-`9` | approve, reject, pick an answer |
@@ -123,7 +123,9 @@ Comments stay with the review until you send it back or accept; asking now sends
 
 Each top-level row has a colour, worn by everything under it and by the headers of its columns: the full colour on the column you are in, a tint on the rest. Mark the row (`Space k`) to choose it; others take turns.
 
-An agent's icon is its state: an amber dot needs you, a ring is working, a cross failed, a small dot is idle. Under a working agent's name is what it is doing. The bars beside it are its last hour, five minutes each: coloured for working, amber for waiting on you, red for failed.
+Every row has the icon of its kind. A small mark on its corner is its state: an amber question needs you, a blue spinner is working, a red cross failed, a blue tick finished unread; an idle one has none. A row marked with an emoji shows its state as a dot at the right instead. Folded, a row shows the most urgent state inside it and how many rows it hides. Waiting and unread rows are bold.
+
+Under a working agent's name is what it is doing. The bars beside a working or selected agent are its last hour, five minutes each: coloured for working, amber for waiting on you, red for failed. An idle agent says how long ago it last did something.
 
 ## Schedules
 

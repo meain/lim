@@ -5,13 +5,13 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{AgentInfo, AgentStatus, NodeId, NodeKind, Phase, TerminalStatus};
+use lim_proto::{AgentInfo, AgentStatus, NodeId, NodeKind, Phase, TerminalStatus, Timestamp};
 
 use super::menu::Target;
 use super::{App, age, icon, kind_icon, replica};
 use crate::keys::Act;
 use crate::notify::plain;
-use crate::project::{self, Tint};
+use crate::project::{self, State, Tint};
 use crate::theme::Palette;
 use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
 
@@ -89,6 +89,48 @@ pub(super) fn dot(
         .justify_center()
         .size(px(14.))
         .child(shape)
+}
+
+/// The dot of a row whose emoji leaves no icon to put a glyph on.
+fn state_dot(state: State, p: Palette) -> Div {
+    let (status, unread) = match state {
+        State::NeedsYou => (AgentStatus::Waiting, false),
+        State::Failed => (AgentStatus::Interrupted, false),
+        State::Working => (AgentStatus::Running, false),
+        State::Unread => (AgentStatus::Idle, true),
+    };
+    dot(&status, false, unread, None, p)
+}
+
+/// A state as a small icon on the corner of a row's own, ringed by the row's
+/// background so that the two stay apart.
+fn badge(state: State, bg: Option<Hsla>, p: Palette) -> Div {
+    let (glyph, color) = match state {
+        State::NeedsYou => (IconName::MessageCircleQuestionMark, p.needdot),
+        State::Failed => (IconName::CircleX, p.bad),
+        State::Working => (IconName::LoaderCircle, p.here),
+        State::Unread => (IconName::CircleCheck, p.here),
+    };
+    div()
+        .absolute()
+        .right(px(-4.))
+        .bottom(px(-4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(13.))
+        .rounded_full()
+        .bg(bg.unwrap_or(p.surface))
+        // The row under the pointer washes; the ring goes with it.
+        .when(bg.is_none(), |d| {
+            d.group_hover("row", move |s| s.bg(p.wash(0.07)))
+        })
+        .child(icon(glyph, color).size(px(11.)))
+}
+
+/// When an agent at rest last did something.
+fn rested(info: &AgentInfo, created: Timestamp) -> Timestamp {
+    info.history.last().map_or(created, |stint| stint.from)
 }
 
 /// The last hour of an agent, if it did anything in it.
@@ -420,7 +462,8 @@ impl App {
                 let index = first + row;
                 let cur = index == self.view.cur;
                 let parent = !replica.children(Some(&n.id)).is_empty();
-                let twisty = match (parent, self.view.closed.contains(&n.id)) {
+                let closed = self.view.closed.contains(&n.id);
+                let twisty = match (parent, closed) {
                     (false, _) => "",
                     (true, true) => "▸",
                     (true, false) => "▾",
@@ -432,7 +475,6 @@ impl App {
                     p,
                 };
                 let fold = n.id.clone();
-                let waiting = replica.ask_of(&n.id).is_some();
                 // Greyed with everything under what is archived.
                 let faded = replica.is_archived(&n.id);
                 let menu_on = matches!(
@@ -446,49 +488,81 @@ impl App {
                     color => color.map(|c| p.mark(c)),
                 };
                 let unseen = !faded && self.view.unseen.contains(&n.id);
-                let state = agent.map(|a| match faded {
-                    // Archiving is what stopped it, so that says nothing.
-                    true => dot(&AgentStatus::Idle, false, false, None, p),
-                    false => dot(&a.status, waiting, unseen, None, p),
-                });
-                // An emoji takes the icon's place, so the state goes to the end.
-                let (state, tail) = match n.mark.emoji {
-                    Some(_) => (None, state.filter(|_| !faded)),
-                    None => (state, None),
+                let own = project::state(replica, n, &self.view.unseen);
+                // A folded row speaks for what it hides.
+                let (hidden, inside) = if parent && closed {
+                    let shown = self.view.show_archived;
+                    project::folded(replica, &n.id, &self.view.unseen, shown)
+                } else {
+                    (0, None)
                 };
-                let own = state.is_some();
-                let kind = |color: Option<Hsla>| match state {
-                    Some(state) => state.into_any_element(),
-                    None => icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)).into_any_element(),
+                let state = own.max(inside);
+                // What is only new has nothing to say but that.
+                let new = unseen && agent.is_none() && state == Some(State::Unread);
+                let lit = (cur || menu_on).then(|| p.wash(0.15));
+                let corner = match (&n.mark.emoji, state) {
+                    _ if new => Some(
+                        div()
+                            .absolute()
+                            .right(px(-1.))
+                            .bottom(px(-1.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(p.here),
+                    ),
+                    (None, Some(state)) => Some(badge(state, lit, p)),
+                    _ => None,
+                };
+                // An emoji takes the icon's place, so the state goes to the end.
+                let tail = match &n.mark.emoji {
+                    Some(_) if !new => state.map(|state| state_dot(state, p)),
+                    _ => None,
                 };
                 let glyph = match &n.mark.emoji {
                     Some(emoji) => div()
-                        .flex_none()
-                        .w(px(14.))
-                        .text_center()
                         .text_size(px(12.))
                         .when(faded, |d| d.opacity(0.4))
                         .child(emoji.clone())
                         .into_any_element(),
-                    None => div()
-                        .flex_none()
-                        .when(faded, |d| d.opacity(0.5))
-                        .child(kind(color.filter(|_| !faded)))
-                        .into_any_element(),
-                };
-                // On the corner of the icon; an agent's own dot says it by itself.
-                let glyph = div().relative().flex_none().child(glyph).when(unseen, |d| {
-                    d.child(
+                    None => {
+                        // A top-level row's colour is in its title and edge.
+                        let color = color.filter(|_| depth > 0 && !faded);
                         div()
-                            .id(("unseen", row))
-                            .test_support()
-                            .debug_selector(move || format!("unseen-{row}"))
-                            .absolute()
-                            .top(px(-3.))
-                            .right(px(-3.))
-                            .size(px(7.))
-                            .when(!own, |d| d.rounded_full().bg(p.here)),
-                    )
+                            .when(faded, |d| d.opacity(0.5))
+                            .child(icon(kind_icon(&n.kind), color.unwrap_or(p.ink3)))
+                            .into_any_element()
+                    }
+                };
+                let glyph = div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(18.))
+                    .child(glyph)
+                    .children(corner)
+                    .when(unseen, |d| {
+                        d.child(
+                            div()
+                                .id(("unseen", row))
+                                .test_support()
+                                .debug_selector(move || format!("unseen-{row}"))
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .size(px(7.)),
+                        )
+                    });
+                // One under each row this one is inside of.
+                let guides = (0..depth).map(|level| {
+                    div()
+                        .absolute()
+                        .left(px(10. + 14. * level as f32))
+                        .top(px(-1.))
+                        .bottom(px(-1.))
+                        .w(px(1.))
+                        .bg(p.line)
                 });
                 let tools = self.row_tools(row, &n.id, holds_nodes(n), p, cx);
                 let zones = dragging.then(|| self.drop_zones(row, &n.id, holds_nodes(n), cx));
@@ -539,6 +613,7 @@ impl App {
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_row(index, window, cx)),
                     )
+                    .children(guides)
                     .child(
                         div()
                             .id(("fold", row))
@@ -557,10 +632,7 @@ impl App {
                             })
                             .child(twisty),
                     )
-                    .when(
-                        depth > 0 || agent.is_some() || n.mark.emoji.is_some(),
-                        |d| d.child(glyph),
-                    )
+                    .child(glyph)
                     .child(
                         div()
                             .flex_1()
@@ -569,9 +641,15 @@ impl App {
                                 div()
                                     .truncate()
                                     .line_height(px(17.))
-                                    .when(depth == 0, |d| {
-                                        d.text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
-                                    })
+                                    .when(depth == 0, |d| d.text_size(px(14.)))
+                                    .when(
+                                        depth == 0
+                                            || matches!(
+                                                state,
+                                                Some(State::Unread | State::NeedsYou)
+                                            ),
+                                        |d| d.font_weight(FontWeight::SEMIBOLD),
+                                    )
                                     .when_some(color, |d, c| d.text_color(c))
                                     .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
                                     .child(n.title.clone()),
@@ -586,15 +664,31 @@ impl App {
                             .group_hover("row", |s| s.invisible())
                             .child(how)
                     }))
-                    .when(n.kind.is_page() || (cur && self.view.details), |d| {
-                        d.child(
+                    .children((hidden > 0).then(|| {
+                        div()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .text_color(p.ink3)
+                            .group_hover("row", |s| s.invisible())
+                            .child(hidden.to_string())
+                    }))
+                    .children({
+                        let asked = n.kind.is_page() || (cur && self.view.details);
+                        // Tells a fresh result from an old one.
+                        let idle = agent.filter(|_| !faded && state.is_none());
+                        let since = match idle {
+                            _ if asked => Some(n.created_at),
+                            idle => idle.map(|a| rested(a, n.created_at)),
+                        };
+                        since.map(|since| {
                             div()
+                                .flex_none()
                                 .text_size(px(12.))
                                 .text_color(p.ink2)
                                 // The row's buttons take its place.
                                 .group_hover("row", |s| s.invisible())
-                                .child(age(n.created_at)),
-                        )
+                                .child(age(since))
+                        })
                     })
                     // What the agent has running beside it.
                     .children(
@@ -614,10 +708,14 @@ impl App {
                                     .child(icon(IconName::RefreshCw, p.ink3).size(px(10.)))
                             }),
                     )
-                    .children(agent.filter(|_| !faded).and_then(|a| track(a, p)).map(|t| {
-                        // The row's buttons take its place.
-                        t.group_hover("row", |s| s.invisible())
-                    }))
+                    .children(
+                        agent
+                            // Elsewhere it takes room from the title.
+                            .filter(|a| !faded && (cur || a.status == AgentStatus::Running))
+                            .and_then(|a| track(a, p))
+                            // The row's buttons take its place.
+                            .map(|t| t.group_hover("row", |s| s.invisible())),
+                    )
                     .children(tail)
                     .children(zones.into_iter().flatten())
                     // Over the drop zones, so that they take their clicks.
