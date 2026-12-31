@@ -144,6 +144,8 @@ pub struct App {
     slash: slash::Slash,
     comment: Entity<InputState>,
     line: Entity<InputState>,
+    /// The search field of the tree.
+    find: Entity<InputState>,
     area: Entity<TextareaState>,
     editor: Entity<TextareaState>,
     /// The draft being changed, what the agent wrote, and the field for it.
@@ -180,6 +182,7 @@ impl App {
         let line = cx.new(|cx| InputState::new(window, cx));
         let comment = cx
             .new(|cx| InputState::new(window, cx).placeholder("Comment, then Enter. Esc drops it"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in the tree"));
         let area = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 12)
@@ -207,6 +210,24 @@ impl App {
                 let value = input.read(cx).value();
                 this.overlay_input(event, &value, window, cx);
             }),
+            cx.subscribe_in(
+                &find,
+                window,
+                |this, input, event, window, cx| match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value();
+                        this.view.find_typed(&query, replica!(this));
+                        this.run(Vec::new(), window, cx);
+                        this.reveal_row();
+                    }
+                    // A click elsewhere ends it; another window taking over does not.
+                    InputEvent::Blur if window.is_window_active() => {
+                        this.view.find = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(&editor, window, |this, _, event, window, cx| {
                 this.editor_event(event, window, cx);
             }),
@@ -297,6 +318,7 @@ impl App {
             slash: slash::Slash::default(),
             comment,
             line,
+            find,
             area,
             editor,
             letter: None,
@@ -874,6 +896,10 @@ impl App {
                     });
                 }
                 Effect::Overlay => self.show_overlay(window, cx),
+                Effect::FocusFind => self.find.update(cx, |i, cx| {
+                    i.set_value("", window, cx);
+                    i.focus(window, cx)
+                }),
                 Effect::Write(node, unit) => self.write(&node, unit, None, window, cx),
                 Effect::Tick(node, task) => self.tick(&node, task, window, cx),
                 Effect::ToggleTheme => {
@@ -1079,6 +1105,7 @@ impl App {
                 .any(|i| i.focus_handle(cx).is_focused(window))
             || self.comment.focus_handle(cx).is_focused(window)
             || self.line.focus_handle(cx).is_focused(window)
+            || self.find.focus_handle(cx).is_focused(window)
     }
 
     /// Keys that mean something while a text field or the overlay has the
@@ -1137,6 +1164,9 @@ impl App {
             self.run(effects, window, cx);
             return true;
         }
+        if self.find.focus_handle(cx).is_focused(window) {
+            return self.find_key(key, window, cx);
+        }
         if self.view.settings.is_some() {
             return false;
         }
@@ -1170,6 +1200,29 @@ impl App {
         false
     }
 
+    /// The keys of the tree's search field that are not typing.
+    fn find_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = key.modifiers;
+        let down = match key.key.as_str() {
+            "escape" => {
+                self.view.find = None;
+                window.focus(&self.focus, cx);
+                cx.notify();
+                return true;
+            }
+            "enter" => !m.shift,
+            "down" => true,
+            "up" => false,
+            "n" | "j" if m.control => true,
+            "p" | "k" if m.control => false,
+            _ => return false,
+        };
+        self.view.find_step(down, replica!(self));
+        self.run(Vec::new(), window, cx);
+        self.reveal_row();
+        true
+    }
+
     /// Whether an input method is in the middle of a word.
     fn composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let focused = self
@@ -1181,7 +1234,7 @@ impl App {
         if let Some(area) = focused {
             return area.update(cx, |i, cx| i.marked_text_range(window, cx).is_some());
         }
-        [self.comment.clone(), self.line.clone()]
+        [self.comment.clone(), self.line.clone(), self.find.clone()]
             .iter()
             .find(|i| i.focus_handle(cx).is_focused(window))
             .is_some_and(|i| i.update(cx, |i, cx| i.marked_text_range(window, cx).is_some()))

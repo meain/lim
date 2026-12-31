@@ -76,6 +76,7 @@ make stop
 | Keys | Action |
 |---|---|
 | `j` `k` `h` `l` `Enter` | move around the tree, open |
+| `/` in the tree, or click its header | find by title: the cursor jumps between matches and the rest dim. `Enter` `↓` next, `Shift-Enter` `↑` before, `Esc` closes |
 | `H` `L` | column left, right |
 | mouse wheel over a column header, or `Shift` and the wheel | move along the columns, one a notch |
 | click `▸` `▾`, drag a row | fold; move above, below or into another row |

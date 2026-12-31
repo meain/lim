@@ -1190,3 +1190,39 @@ fn settings_are_changed_from_their_window() {
     s.press("escape");
     assert!(s.view.settings.is_none());
 }
+
+#[test]
+fn find_jumps_between_matches_and_unfolds_to_them() {
+    let mut s = Sim::new();
+    s.view.act = None;
+    s.view.open_find(&s.replica);
+    s.view.find_typed("RESEARCH stor", &s.replica);
+    let on = |s: &Sim| s.view.focused_id(&s.replica).unwrap();
+    assert_eq!(on(&s), "research".into());
+    assert_eq!(s.view.find_count(&s.replica), (Some(1), 1));
+
+    // Inside a folded row.
+    s.view.closed = s.replica.walk().map(|(_, n)| n.id.clone()).collect();
+    s.view.find_typed("e", &s.replica);
+    let (first, total) = (on(&s), s.view.find_count(&s.replica).1);
+    assert!(total > 1);
+    for _ in 0..total {
+        s.view.find_step(true, &s.replica);
+        assert!(s.view.find_count(&s.replica).0.is_some());
+    }
+    assert_eq!(on(&s), first);
+
+    s.view.find_typed("no such row", &s.replica);
+    assert_eq!(s.view.find_count(&s.replica), (None, 0));
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn hits_need_every_word_and_merge() {
+    use find::hits;
+    assert_eq!(hits("Ship v1", "v1 shi"), Some(vec![0..3, 5..7]));
+    assert_eq!(hits("aaa", "aa a"), Some(vec![0..3]));
+    assert_eq!(hits("Ship v1", "ship v2"), None);
+    assert_eq!(hits("İstanbul", "i"), Some(vec![0..2]));
+    assert_eq!(hits("Ship", "  "), None);
+}

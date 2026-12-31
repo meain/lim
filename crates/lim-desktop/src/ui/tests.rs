@@ -1332,3 +1332,28 @@ fn a_command_opens_on_its_output_and_can_be_stopped_there(cx: &mut TestAppContex
     assert_eq!(job_states(&view, cx)[1], "cmd Stopped");
     assert!(cx.debug_bounds("stop-job-1").is_none());
 }
+
+#[gpui_kit::test]
+fn slash_searches_the_tree_and_escape_leaves_the_cursor_there(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let found = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            app.view.focused_id(app.backend.replica().unwrap())
+        })
+    };
+    cx.simulate_keystrokes("/");
+    frame(cx);
+    cx.simulate_input("research");
+    frame(cx);
+    assert_eq!(found(cx), Some("research".into()));
+    cx.simulate_keystrokes("enter down up escape");
+    frame(cx);
+    view.read_with(cx, |app, _| assert!(app.view.find.is_none()));
+    assert_eq!(found(cx), Some("research".into()));
+
+    // The header opens it too, and the tree's keys are back afterwards.
+    click(cx, "tree-find");
+    view.read_with(cx, |app, _| assert!(app.view.find.is_some()));
+    cx.simulate_keystrokes("escape j");
+    assert_ne!(found(cx), Some("research".into()));
+}

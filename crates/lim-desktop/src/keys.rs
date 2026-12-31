@@ -74,6 +74,8 @@ actions! {
     Reconnect "reconnect" ["space R"] [] "Reconnect";
     Help "help" ["space ?", "?"] [] "All keys";
 
+    Find "find" ["/"] [Tree] "Find in the tree";
+
     Down "down" ["j", "down"] [] "Down";
     Up "up" ["k", "up"] [] "Up";
     Out "out" ["h", "left"] [] "Out, or column to the left";

@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -13,6 +14,7 @@ use crate::keys::Act;
 use crate::notify::plain;
 use crate::project::{self, State, Tint};
 use crate::theme::Palette;
+use crate::view_state::find::hits;
 use crate::view_state::{INBOX, Place, ViewState, holds_nodes};
 
 /// A tree row being dragged; also what follows the pointer.
@@ -437,6 +439,86 @@ impl App {
         )
     }
 
+    /// Above the tree: the way into its search, and the field once in it. Both
+    /// are as tall, so that no row moves.
+    fn tree_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(38.))
+            .px(px(8.))
+            .border_b_1()
+            .border_color(p.line);
+        if self.view.find.is_some() {
+            return head.child(
+                div()
+                    .id("find-field")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.find)),
+            );
+        }
+        head.child(
+            div()
+                .id("tree-find")
+                .test_support()
+                .debug_selector(|| "tree-find".into())
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_between()
+                .h(px(28.))
+                .px(px(8.))
+                .rounded(px(5.))
+                .text_color(p.ink3)
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.sel))
+                .child("Tree")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon(IconName::Search, p.ink3))
+                        .child("/"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let effects = this.view.run(Act::Find, replica!(this), &this.keymap);
+                    this.run(effects, window, cx);
+                    cx.notify();
+                })),
+        )
+    }
+
+    /// Under the tree while searching: where in the matches the cursor is.
+    fn find_foot(&self) -> Option<impl IntoElement + use<>> {
+        let p = self.palette;
+        let find = self.view.find.as_ref()?;
+        let said = match self.view.find_count(replica!(self)) {
+            _ if find.query.trim().is_empty() => "Esc closes".to_owned(),
+            (_, 0) => "No matches · Esc closes".to_owned(),
+            (Some(at), of) => format!("{at} of {of} · Enter next · Esc closes"),
+            (None, of) => format!("{of} matches · Enter next · Esc closes"),
+        };
+        Some(
+            div()
+                .id("find-count")
+                .test_support()
+                .flex_none()
+                .px(px(16.))
+                .py(px(6.))
+                .border_t_1()
+                .border_color(p.line)
+                .text_size(px(12.))
+                .text_color(p.ink2)
+                .truncate()
+                .child(said),
+        )
+    }
+
     pub(super) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = self.palette;
         let inbox = self.inbox(cx);
@@ -475,6 +557,21 @@ impl App {
                     p,
                 };
                 let fold = n.id.clone();
+                // While searching, what matches is marked and the rest dimmed.
+                let query = self.view.find.as_ref().map(|f| f.query.trim());
+                let query = query.filter(|q| !q.is_empty());
+                let found = query.and_then(|q| hits(&n.title, q));
+                let dimmed = query.is_some() && found.is_none();
+                let title = SharedString::from(n.title.clone());
+                let title = StyledText::new(title).with_highlights(
+                    found.into_iter().flatten().map(|range| {
+                        let style = HighlightStyle {
+                            background_color: Some(p.needdot.opacity(0.3)),
+                            ..Default::default()
+                        };
+                        (range, style)
+                    }),
+                );
                 // Greyed with everything under what is archived.
                 let faded = replica.is_archived(&n.id);
                 let menu_on = matches!(
@@ -593,6 +690,7 @@ impl App {
                     .pr(px(6.))
                     .rounded(px(5.))
                     .border_1()
+                    .when(dimmed, |d| d.opacity(0.4))
                     // The keyboard is here, not just in the column it opened.
                     .border_color(if cur && in_tree {
                         p.accent
@@ -652,7 +750,7 @@ impl App {
                                     )
                                     .when_some(color, |d, c| d.text_color(c))
                                     .when(faded, |d| d.text_color(p.ink3).opacity(0.6))
-                                    .child(n.title.clone()),
+                                    .child(title),
                             )
                             .children(live),
                     )
@@ -790,7 +888,9 @@ impl App {
             .flex()
             .flex_col()
             .size_full()
+            .child(self.tree_head(cx))
             .child(tree)
+            .children(self.find_foot())
             .child(settings)
     }
 }

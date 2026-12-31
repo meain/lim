@@ -10,6 +10,7 @@ use lim_core::units;
 use lim_proto::*;
 
 pub mod diff;
+pub mod find;
 pub mod jobs;
 pub mod schedules;
 pub mod settings;
@@ -160,6 +161,8 @@ pub enum Effect {
     ScrollEnd(bool),
     FocusInput,
     FocusComment,
+    /// The search field of the tree, emptied.
+    FocusFind,
     /// The overlay changed kind: reset its field to its query.
     Overlay,
     /// Write in a unit of a note.
@@ -231,6 +234,8 @@ pub struct ViewState {
     /// Cursor in the inbox followed by the visible tree rows.
     pub cur: usize,
     pub closed: HashSet<NodeId>,
+    /// The search at the top of the tree, while it is open.
+    pub find: Option<find::Find>,
     /// Keys of an unfinished sequence.
     pub pending: Vec<String>,
     pub states: HashMap<Col, ColState>,
@@ -1675,6 +1680,10 @@ impl ViewState {
                 return self.start_flow(flow, replica);
             }
             Settings => self.settings = Some(0),
+            Find => {
+                self.open_find(replica);
+                return vec![Effect::FocusFind];
+            }
             NewSchedule => {
                 let flow = AgentFlow {
                     parent: self.new_parent(replica),
