@@ -185,7 +185,8 @@ private fun Changes(store: Store, node: Node, detail: Detail, changes: JSONObjec
                 { store.send(Commands.setViewed(node.id, path, if (it) file.getString("hash") else null)) },
                 enabled = file.optString("hash").isNotEmpty(),
             )
-            Column(Modifier.weight(1f)) {
+            // Level with the box, which is taller than a line.
+            Column(Modifier.weight(1f).padding(top = 10.dp)) {
                 Fold("$path  +$added −$removed" + if (here.isEmpty()) "" else "  · ${here.size} comments") {
                     if (hunks.isEmpty()) Dim("Binary file")
                     FileLines(store, node.id, path, hunks, at.groupBy({ it.first }, { it.second }))

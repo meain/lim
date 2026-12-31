@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
@@ -50,7 +51,7 @@ fun CopyMenu(markdown: String) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Box {
-        GlyphButton(R.drawable.ic_copy, "Copy", LocalPalette.current.ink3, Modifier.size(32.dp), size = 14.dp) { open = true }
+        GlyphButton(R.drawable.ic_copy, "Copy", LocalPalette.current.ink3, Modifier.offset(x = (-9).dp).size(32.dp), size = 14.dp) { open = true }
         Menu(open, { open = false }) {
             DropdownMenuItem({ Text("Copy") }, { copyMarkdown(context, markdown); open = false })
             DropdownMenuItem({ Text("Copy formatted") }, { copyFormatted(context, markdown); open = false })

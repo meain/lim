@@ -234,6 +234,8 @@ $server pair
 
 From source, use `target/release/lim-server` with `--data-dir ~/.local/share/lim-dev --port 7341`.
 
+The tree reads as on the computer: project colours, the state on each row's icon, what a working agent is doing and its last hour. **N need you** shows from inside a node too; tap it to go to the next one.
+
 A terminal shows its screen with a command line and the keys a phone lacks.
 
 In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
@@ -244,7 +246,7 @@ Typing `/` in a message lists the agent's commands on the phone too.
 
 **Finished**, under what needs you, goes through the agents that are done and unread, one at a time: what you asked, the last message, how long it took and how many files changed. Archive it, reply, or put it off with Later, which leaves it unread. What you read on one device is read on the others.
 
-`⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **+ Note** saves a quick note, and can start an agent under it.
+`⋮` on a row archives, renames or changes the model; archiving can be undone for a few seconds. **Note**, at the top, saves a quick note, and can start an agent under it.
 
 In a review the phone lists the changed files with a viewed checkbox; tap a line to add a comment or ask the agent now.
 
