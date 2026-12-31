@@ -238,7 +238,7 @@ The tree reads as on the computer: project colours, the state on each row's icon
 
 **⋮** on a row, or at the top of an open one, has what a right click has on the computer: rename, move, pin, marks, done, archive, delete, and new notes, agents and terminals inside. The magnifier searches titles. **Dashboard** and **Schedules** are under `⋮` at the top, with **Show archived**. A blue dot marks a page or note that is new to the phone and not yet opened on it.
 
-A terminal shows its screen with a command line and the keys a phone lacks.
+A terminal shows its screen with a command line and the keys a phone lacks, scrolled sideways for more. **Paste** types the clipboard, and **Copy…** shows the screen as text to select from.
 
 Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one).
 
