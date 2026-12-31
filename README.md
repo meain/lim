@@ -172,7 +172,7 @@ We can keep events in **SQLite**.
 ```
 ````
 
-A right click on a message or a piece of a note copies that, or the selection, with its formatting (on the phone, "Copy…"). On Linux formatted copies are markdown.
+A right click on a message or a piece of a note copies that, or the selection, with its formatting (on the phone, tap it for the copy button). On Linux formatted copies are markdown.
 
 ## Terminals
 

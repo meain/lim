@@ -202,6 +202,15 @@ fun Entry(entry: Entry, jobs: List<Job>, view: (String) -> Unit) {
     }
 }
 
+/** A message. A tap on it shows what can be done with it, and another hides that. */
+@Composable
+private fun Tapped(modifier: Modifier, content: @Composable ColumnScope.(Boolean) -> Unit) {
+    var picked by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.clickable(indication = null, interactionSource = null) { picked = !picked }.then(modifier)) {
+        content(picked)
+    }
+}
+
 /** [job] is what this line started, and [view] opens it. */
 @Composable
 fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
@@ -213,7 +222,7 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
     when (body.getString("type")) {
         "message" -> if (body.optString("role") == "user") {
             val text = body.getString("text")
-            Column(pad) {
+            Tapped(pad) { picked ->
                 // What you said has a bar in the project's colour.
                 Markdown(
                     text,
@@ -223,12 +232,12 @@ fun Item(item: JSONObject, job: Job?, view: (String) -> Unit) {
                 )
                 // Without the links to its images.
                 val said = remember(text) { messageText(text) }
-                if (said.isNotBlank()) CopyMenu(said)
+                if (picked && said.isNotBlank()) CopyMenu(said)
             }
         } else {
-            Column(pad) {
+            Tapped(pad) { picked ->
                 Markdown(body.getString("text"))
-                CopyMenu(body.getString("text"))
+                if (picked) CopyMenu(body.getString("text"))
             }
         }
         "thought" -> Column(quiet) { Fold("Thought") { Output { Dim(body.getString("text")) } } }
