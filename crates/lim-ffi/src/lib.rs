@@ -375,6 +375,27 @@ impl NoteDraft {
         self.lock().undo()
     }
 
+    pub fn redo(&self) -> bool {
+        self.lock().redo()
+    }
+
+    /// Backspace at `caret`: at the start of a unit it joins the one above.
+    /// False if it deletes as usual.
+    pub fn backspace(&self, caret: u32) -> bool {
+        let mut draft = self.lock();
+        let at = byte(draft.value(), caret);
+        draft.moved(at..at);
+        draft.backspace()
+    }
+
+    /// Indents a list item with what is in it, or takes it out a level.
+    pub fn indent(&self, caret: u32, out: bool) -> bool {
+        let mut draft = self.lock();
+        let at = byte(draft.value(), caret);
+        draft.moved(at..at);
+        draft.tab(out)
+    }
+
     pub fn dirty(&self) -> bool {
         self.lock().dirty()
     }
@@ -700,6 +721,21 @@ mod tests {
         assert_eq!((draft.value(), draft.caret()), ("b".into(), 0));
         assert_eq!(draft.view().at, Some(1));
         assert_eq!(draft.save().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn a_draft_indents_joins_and_takes_back() {
+        let draft = NoteDraft::new(1, "- a\n- b\n".into());
+        draft.begin(1);
+        assert!(draft.indent(draft.caret(), false));
+        assert_eq!(draft.text(), "- a\n  - b\n");
+        assert!(draft.indent(draft.caret(), true));
+        assert!(draft.undo());
+        assert_eq!(draft.text(), "- a\n  - b\n");
+        assert!(draft.redo());
+        assert_eq!(draft.text(), "- a\n- b\n");
+        assert!(draft.backspace(0));
+        assert_eq!(draft.text(), "- ab\n");
     }
 
     #[test]

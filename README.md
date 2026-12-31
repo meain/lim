@@ -242,7 +242,7 @@ A terminal shows its screen with a command line and the keys a phone lacks.
 
 Markdown draws as on the computer: tables and code scroll sideways, links open, and `mermaid` blocks are drawn (**Full size** on a wide one).
 
-In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it.
+In a note, tap a checkbox to tick it, and a paragraph to edit it or comment on it. Under the field are undo, redo, indent and outdent for a list item, and joining with the paragraph above.
 
 Under a chat is what the agent is doing, with **Stop**, or why it is not, with **Resume**. A turn that changed files ends with how much, how long it took and **Review**. Scrolling to the top loads what came before. The line beside **Chat** and **Review** shows the mode, context and cost; tap it for the details and to change the model or mode.
 

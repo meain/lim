@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -167,6 +173,14 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
     val raw = unit.kind is UnitKind.Fence || unit.kind is UnitKind.Table || unit.kind is UnitKind.Code
     val type = MaterialTheme.typography
     val level = (unit.kind as? UnitKind.Heading)?.level?.toInt()
+    /** A change made by a button: the field takes the draft's text and caret. */
+    fun press(change: () -> Unit) {
+        change()
+        writing.composing = false
+        writing.version++
+        typed()
+    }
+    fun caret() = field.selection.end.toUInt()
     val style = when {
         raw -> Code
         level == 1 -> type.titleLarge
@@ -195,10 +209,28 @@ private fun UnitField(writing: Writing, unit: NoteUnit, typed: () -> Unit, done:
                     typed()
                 }
             },
-            Modifier.fillMaxWidth().focusRequester(focus),
+            Modifier.fillMaxWidth().focusRequester(focus)
+                // Of a keyboard that sends keys; the button below is for the rest.
+                .onPreviewKeyEvent {
+                    val join = it.type == KeyEventType.KeyDown && it.key == Key.Backspace &&
+                        field.selection.collapsed && field.selection.start == 0
+                    if (join) press { draft.backspace(0u) }
+                    join
+                },
             textStyle = style,
         )
-        FlatButton(done) { Text("Done") }
+        val tint = LocalPalette.current.ink2
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlyphButton(R.drawable.ic_undo_2, "Undo", tint) { press { draft.undo() } }
+            GlyphButton(R.drawable.ic_redo_2, "Redo", tint) { press { draft.redo() } }
+            if (unit.kind is UnitKind.Item) {
+                GlyphButton(R.drawable.ic_list_indent_decrease, "Outdent", tint) { press { draft.indent(caret(), true) } }
+                GlyphButton(R.drawable.ic_list_indent_increase, "Indent", tint) { press { draft.indent(caret(), false) } }
+            }
+            GlyphButton(R.drawable.ic_delete, "Join with the one above", tint) { press { draft.backspace(0u) } }
+            Spacer(Modifier.weight(1f))
+            FlatButton(done) { Text("Done") }
+        }
     }
 }
 
