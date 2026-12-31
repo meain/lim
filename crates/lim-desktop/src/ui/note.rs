@@ -295,10 +295,9 @@ impl App {
             .min_w_0()
             .max_w(px(480.))
             .ml(px(-8.))
-            .px(px(6.))
+            .pl(px(8.))
+            .pr(px(6.))
             .rounded(px(4.))
-            .border_l_2()
-            .border_color(if cur { p.here } else { transparent_black() })
             .when(cur && !writing, |d| d.bg(p.sel))
             .on_mouse_down(
                 MouseButton::Left,
