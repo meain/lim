@@ -185,6 +185,15 @@ impl Demo {
             })
             .into();
         harnesses[0].last_mode = Some("auto".into());
+        let choices = |all: &[(&str, &str)]| {
+            let choice = |(id, label): &(&str, &str)| lim_proto::Choice {
+                id: (*id).into(),
+                label: (*label).into(),
+            };
+            all.iter().map(choice).collect::<Vec<_>>()
+        };
+        harnesses[0].models = choices(&[("opus", "Opus"), ("sonnet", "Sonnet")]);
+        harnesses[0].efforts = choices(&[("medium", "Medium"), ("high", "High")]);
         StartOptions {
             harnesses,
             ..StartOptions::default()

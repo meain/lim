@@ -646,11 +646,34 @@ impl App {
             })
             .collect();
         let archived = self.archived_foot(cx);
-        div()
+        let settings = div()
+            .id("settings-foot")
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(30.))
+            .px(px(16.))
+            .border_t_1()
+            .border_color(p.line)
+            .text_color(p.ink2)
+            .cursor_pointer()
+            .hover(|d| d.bg(p.sel))
+            .child(icon(IconName::Settings, p.ink3))
+            .child(div().flex_1().child("Settings"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let act = crate::keys::Act::Settings;
+                let effects = this.view.run(act, replica!(this), &this.keymap);
+                this.run(effects, window, cx);
+                cx.notify();
+            }));
+        let tree = div()
             .id("tree")
             .flex()
             .flex_col()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .pb(px(8.))
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
@@ -664,6 +687,12 @@ impl App {
             )
             .child(inbox)
             .children(rows)
-            .children(archived)
+            .children(archived);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(tree)
+            .child(settings)
     }
 }

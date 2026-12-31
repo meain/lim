@@ -12,10 +12,11 @@ use lim_proto::*;
 pub mod diff;
 pub mod jobs;
 pub mod schedules;
+pub mod settings;
 
 use crate::keys::{Act, Ctx, Keymap, Match};
 use crate::margin::Margin;
-use crate::overlay::{AgentFlow, Choice as Item_, Kind, Overlay};
+use crate::overlay::{AgentFlow, Choice as Item_, DefaultField, Kind, Overlay};
 use diff::{At, Doc, Row, Shape};
 
 /// Offered for marking; any other can be typed.
@@ -236,6 +237,8 @@ pub struct ViewState {
     pub overlay: Option<Overlay>,
     pub jobs_menu: Option<jobs::JobsMenu>,
     pub schedules: Option<schedules::Schedules>,
+    /// The settings window, and the row it is on.
+    pub settings: Option<usize>,
     /// Archived runs that were opened, whose columns stay.
     kept: HashSet<NodeId>,
     pub writing: Option<Writing>,
@@ -601,6 +604,9 @@ impl ViewState {
         if self.jobs_menu.is_some() {
             return Some(self.press_jobs(key, replica));
         }
+        if self.settings.is_some() {
+            return Some(self.press_settings(key, replica));
+        }
         if self.schedules.is_some() {
             return Some(self.press_schedules(key, replica, keymap));
         }
@@ -717,12 +723,20 @@ impl ViewState {
         } else {
             "Start an agent"
         };
-        Overlay::new(Kind::Harness(flow), title)
+        let now = self
+            .start
+            .harnesses
+            .iter()
+            .position(|h| h.id == flow.harness);
+        let mut overlay = Overlay::new(Kind::Harness(flow), title)
             .items(items)
-            .hint("Enter picks. Tab puts it at the top level.")
+            .hint("Enter picks. Tab puts it at the top level.");
+        overlay.sel = now.unwrap_or(0);
+        overlay
     }
 
-    fn dir_overlay(&self, replica: &Replica, flow: AgentFlow) -> Overlay {
+    /// Where an agent might work, the likeliest first.
+    fn directories(&self, replica: &Replica, parent: Option<&NodeId>) -> Vec<String> {
         let mut dirs: Vec<String> = Vec::new();
         let offered = self.start.default_cwd.iter().chain(&self.start.recent);
         for d in offered.chain(&self.start.directories) {
@@ -731,7 +745,7 @@ impl ViewState {
             }
         }
         // The nearest agents first: the ones in the same branch.
-        let near = flow.parent.as_ref().map(|p| replica.children(Some(p)));
+        let near = parent.map(|p| replica.children(Some(p)));
         let near = near.into_iter().flatten();
         let all = replica.walk().map(|(_, n)| &n.id);
         for id in near.chain(all) {
@@ -751,6 +765,11 @@ impl ViewState {
                 dirs.push(here);
             }
         }
+        dirs
+    }
+
+    fn dir_overlay(&self, replica: &Replica, flow: AgentFlow) -> Overlay {
+        let dirs = self.directories(replica, flow.parent.as_ref());
         let home = std::env::var("HOME").unwrap_or_default();
         let items = dirs
             .into_iter()
@@ -767,7 +786,7 @@ impl ViewState {
 
     /// `choices` under a way to leave it to the agent, with `now` highlighted.
     fn choice_overlay(kind: Kind, what: &str, choices: &[Choice], now: Option<&str>) -> Overlay {
-        let items = std::iter::once(Item_::new("", format!("Default {what}")))
+        let items = std::iter::once(Item_::new("", format!("Agent's own {what}")))
             .chain(choices.iter().map(|c| Item_::new(&*c.id, &*c.label)))
             .collect();
         let at = choices.iter().position(|c| Some(&*c.id) == now);
@@ -790,7 +809,7 @@ impl ViewState {
         let last = harness.and_then(|h| h.last_mode.clone());
         let now = match flow.edit {
             Some(_) => flow.mode.clone(),
-            None => last,
+            None => flow.mode.clone().or(last),
         };
         let modes = harness.map_or(&[][..], |h| &h.modes);
         let hint = match flow.schedule {
@@ -800,11 +819,114 @@ impl ViewState {
         Self::choice_overlay(Kind::Mode(flow), "mode", modes, now.as_deref()).hint(hint)
     }
 
+    fn effort_overlay(&self, flow: AgentFlow) -> Overlay {
+        let (harness, now) = (self.harness(&flow.harness), flow.effort.clone());
+        let efforts = harness.map_or(&[][..], |h| &h.efforts);
+        Self::choice_overlay(Kind::Effort(flow), "effort", efforts, now.as_deref())
+    }
+
+    /// Puts in what the settings say a new agent of this harness gets.
+    fn fill_defaults(&self, flow: &mut AgentFlow) {
+        let own = self.start.defaults.agents.get(&flow.harness).cloned();
+        let own = own.unwrap_or_default();
+        let last = self
+            .harness(&flow.harness)
+            .and_then(|h| h.last_mode.clone());
+        flow.model = own.model;
+        flow.mode = own.mode.or(last);
+        flow.effort = own.effort;
+    }
+
+    /// The first step of starting an agent: only its folder, unless the
+    /// settings say to ask for everything or there is no usual agent to take.
+    fn start_flow(&mut self, mut flow: AgentFlow, replica: &Replica) -> Vec<Effect> {
+        if !self.start.defaults.ask_all {
+            flow.quick = true;
+            flow.harness = self.default_harness();
+            let found = self.harness(&flow.harness);
+            if found.is_some_and(|h| h.unavailable.is_none()) {
+                self.fill_defaults(&mut flow);
+                let next = self.dir_overlay(replica, flow);
+                return self.open_overlay(next);
+            }
+        }
+        let next = self.harness_overlay(flow);
+        self.open_overlay(next)
+    }
+
+    /// What can still be changed beside the first message, in the order of
+    /// their keys: which one, and what it is.
+    pub fn chips(&self, flow: &AgentFlow) -> Vec<(usize, String)> {
+        let Some(h) = self.harness(&flow.harness) else {
+            return Vec::new();
+        };
+        let label = |choices: &[Choice], id: &Option<String>, what: &str| {
+            let found = choices.iter().find(|c| Some(&c.id) == id.as_ref());
+            match (found, id.as_deref()) {
+                (Some(c), _) => c.label.clone(),
+                (None, Some(id)) if !id.is_empty() => id.to_owned(),
+                _ => format!("Agent's own {what}"),
+            }
+        };
+        let mut chips = vec![(0, h.label.clone())];
+        if !h.models.is_empty() {
+            chips.push((1, label(&h.models, &flow.model, "model")));
+        }
+        if !h.modes.is_empty() {
+            chips.push((2, label(&h.modes, &flow.mode, "mode")));
+        }
+        if !h.efforts.is_empty() {
+            chips.push((3, label(&h.efforts, &flow.effort, "effort")));
+        }
+        chips
+    }
+
+    /// Picks another for the chip `at`, keeping what is typed.
+    pub fn open_chip(&mut self, at: usize) -> Vec<Effect> {
+        let Some(o) = &self.overlay else {
+            return Vec::new();
+        };
+        let Kind::Prompt(flow) = &o.kind else {
+            return Vec::new();
+        };
+        if !flow.quick || !self.chips(flow).iter().any(|(i, _)| *i == at) {
+            return Vec::new();
+        }
+        let mut flow = flow.clone();
+        flow.prompt = o.query.clone();
+        flow.chip = true;
+        let next = match at {
+            0 => self.harness_overlay(flow),
+            1 => self.model_overlay(flow),
+            2 => self.mode_overlay(flow),
+            _ => self.effort_overlay(flow),
+        };
+        self.open_overlay(next)
+    }
+
+    /// Escape in the overlay: back to the message from one of its chips, else
+    /// shut.
+    pub fn close_overlay(&mut self) -> Vec<Effect> {
+        let flow = self.overlay.take().and_then(|o| o.kind.flow().cloned());
+        match flow.filter(|f| f.chip) {
+            Some(flow) => self.message_again(flow),
+            None => Vec::new(),
+        }
+    }
+
+    fn message_again(&mut self, mut flow: AgentFlow) -> Vec<Effect> {
+        flow.chip = false;
+        self.open_overlay(Self::prompt_overlay(flow))
+    }
+
     /// The step after the one `flow` just came from, skipping those with
     /// nothing to choose from. A change to a schedule is over after one.
     fn next_step(&mut self, flow: AgentFlow, asked: u8, replica: &Replica) -> Vec<Effect> {
         if flow.edit.is_some() {
             return self.finish_flow(flow, replica);
+        }
+        if flow.quick {
+            return self.message_again(flow);
         }
         let harness = self.harness(&flow.harness);
         let some =
@@ -813,6 +935,8 @@ impl ViewState {
             self.model_overlay(flow)
         } else if asked < 2 && some(|h| &h.modes) {
             self.mode_overlay(flow)
+        } else if asked < 3 && some(|h| &h.efforts) {
+            self.effort_overlay(flow)
         } else {
             Self::prompt_overlay(flow)
         };
@@ -1548,8 +1672,9 @@ impl ViewState {
                     parent: self.new_parent(replica),
                     ..AgentFlow::default()
                 };
-                return self.open_overlay(self.harness_overlay(flow));
+                return self.start_flow(flow, replica);
             }
+            Settings => self.settings = Some(0),
             NewSchedule => {
                 let flow = AgentFlow {
                     parent: self.new_parent(replica),
@@ -2171,6 +2296,12 @@ impl ViewState {
                 next.title += " (top level)";
                 next
             }
+            Kind::Dir(mut flow) if flow.quick => {
+                flow.parent = None;
+                let mut next = self.dir_overlay(replica, flow).query(o.query);
+                next.title += " (top level)";
+                next
+            }
             _ => o,
         });
     }
@@ -2272,19 +2403,31 @@ impl ViewState {
             Kind::Harness(mut flow) => {
                 let harness = value.unwrap_or_default();
                 let found = self.harness(&harness);
-                if let Some(why) = found.and_then(|h| h.unavailable.as_ref()) {
-                    return vec![Effect::Toast(format!("!{why}"))];
+                if let Some(why) = found.and_then(|h| h.unavailable.clone()) {
+                    let mut effects = vec![Effect::Toast(format!("!{why}"))];
+                    if flow.chip {
+                        effects.extend(self.message_again(flow));
+                    }
+                    return effects;
                 }
                 if flow.edit.is_some() {
                     // The other one's models and modes mean nothing to it.
                     if flow.harness != harness {
                         flow.model = None;
                         flow.mode = found.and_then(|h| h.last_mode.clone());
+                        flow.effort = None;
                         flow.harness = harness;
                     }
                     return self.finish_flow(flow, replica);
                 }
-                flow.harness = harness;
+                // Picking the same one again keeps what was changed.
+                if flow.harness != harness {
+                    flow.harness = harness;
+                    self.fill_defaults(&mut flow);
+                }
+                if flow.chip {
+                    return self.message_again(flow);
+                }
                 self.open_overlay(self.dir_overlay(replica, flow))
             }
             Kind::Dir(mut flow) => {
@@ -2296,12 +2439,35 @@ impl ViewState {
                 self.next_step(flow, 0, replica)
             }
             Kind::Model(mut flow) => {
-                flow.model = value.filter(|v| !v.is_empty());
+                // Empty asks for the agent's own, over any default.
+                flow.model = value;
+                if flow.chip {
+                    return self.message_again(flow);
+                }
                 self.next_step(flow, 1, replica)
             }
             Kind::Mode(mut flow) => {
-                flow.mode = value.filter(|v| !v.is_empty());
+                flow.mode = value;
+                if flow.chip {
+                    return self.message_again(flow);
+                }
                 self.next_step(flow, 2, replica)
+            }
+            Kind::Effort(mut flow) => {
+                flow.effort = value;
+                if flow.chip {
+                    return self.message_again(flow);
+                }
+                self.next_step(flow, 3, replica)
+            }
+            Kind::Default(field) => {
+                // A folder may be typed rather than picked.
+                let typed = text.starts_with('/') || text.starts_with('~') || text.is_empty();
+                let value = match value {
+                    Some(v) if !(field == DefaultField::Folder && typed && !text.is_empty()) => v,
+                    _ => text,
+                };
+                self.set_default(&field, value)
             }
             Kind::Prompt(mut flow) => {
                 flow.prompt = text;

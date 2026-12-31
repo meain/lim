@@ -147,9 +147,8 @@ fn a_task_is_made_and_an_agent_started_from_the_keyboard(cx: &mut TestAppContext
     cx.simulate_input("Ship the thing");
     keys(cx, "enter");
     assert_eq!(cols(&view, cx).len(), 1);
-    // Harness, directory, message.
+    // Directory, message.
     keys(cx, "space c a");
-    keys(cx, "down enter");
     cx.simulate_input("/tmp");
     keys(cx, "enter");
     cx.simulate_input("Build it");
@@ -350,10 +349,11 @@ fn slash_commands_wait_for_the_input_method(cx: &mut TestAppContext) {
 fn a_new_agent_can_begin_with_a_slash_command(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     keys(cx, "space c a");
-    // OpenCode has no reviewable.
-    keys(cx, "down enter");
     cx.simulate_input("/tmp");
     keys(cx, "enter");
+    // OpenCode has no reviewable.
+    keys(cx, "secondary-1");
+    keys(cx, "down enter");
     cx.simulate_input("/rev");
     frame(cx);
     assert!(cx.debug_bounds("slash-list").is_some());
@@ -639,7 +639,7 @@ fn every_view_renders(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_key_is_lost_between_starting_an_agent_and_typing_to_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
-    cx.simulate_keystrokes("space c a enter enter enter");
+    cx.simulate_keystrokes("space c a enter");
     cx.simulate_input("write");
     frame(cx);
     view.read_with(cx, |app, cx| {

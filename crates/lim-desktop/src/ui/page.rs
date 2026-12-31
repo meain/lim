@@ -86,6 +86,7 @@ impl App {
     pub(super) fn arrange_pages(&mut self, blank: bool, cx: &mut Context<Self>) {
         let covered = self.view.overlay.is_some()
             || self.view.schedules.is_some()
+            || self.view.settings.is_some()
             || self.menu.is_some()
             || (!self.view.pending.is_empty() && self.which_key)
             || cx.has_active_drag();

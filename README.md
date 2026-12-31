@@ -139,7 +139,13 @@ A schedule starts an agent at set times (`Space c s`). `Space s` lists them, wit
 
 The agent ends a run by saying whether it found something, found the same as before, or found nothing. The last two are archived without a mark. One that does not say stays in the tree, and so does one that failed; a red dot in the list means the last run failed. Each run is told what the last finding was. If a run is still going when the next is due, the next is skipped. The newest 50 are kept.
 
-Starting an agent or a schedule asks for the mode, with the one you last chose for that agent highlighted. For a schedule, choose one that does not stop to ask.
+Scheduling an agent asks for the mode, with the one you last chose for that agent highlighted. Choose one that does not stop to ask.
+
+## New agents
+
+Starting an agent asks for its folder and first message. The agent, model, mode and effort beside the message are your defaults; click one or press `⌘1`–`⌘4` to change it for that agent. An agent's lists are known once one of its sessions has been up.
+
+`Space ,` (or **Settings** under the tree) sets those defaults, whether to be asked for every setting instead, what agents started by agents get (their parent's model, mode and effort, or your defaults), and who writes reviews. The server keeps them, over what `server.toml` says. Running agents are not changed.
 
 ## Drafts
 

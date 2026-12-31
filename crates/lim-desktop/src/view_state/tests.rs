@@ -258,6 +258,7 @@ fn starting_an_agent_asks_harness_directory_and_message() {
     s.view.start = crate::backend::Demo::start_options();
     s.view.act = None;
     s.view.put_cursor(&"a1".into(), &s.replica);
+    s.view.start.defaults.ask_all = true;
     s.press("space c a");
     s.enter("open");
     assert!(matches!(
@@ -400,14 +401,17 @@ fn a_run_opens_its_agent_even_when_archived() {
 fn the_mode_last_used_is_offered_first() {
     let mut s = Sim::new();
     s.view.start = crate::backend::Demo::start_options();
+    s.view.start.defaults.ask_all = true;
     s.press("space c a");
     s.enter("claude");
     s.enter("/tmp");
+    s.enter("Opus");
     let overlay = s.view.overlay.as_ref().unwrap();
     assert!(matches!(overlay.kind, Kind::Mode(_)));
     assert_eq!(overlay.selected().unwrap().value, "auto");
     let effects = s.view.submit(&s.replica, &s.keymap);
     s.run(effects);
+    s.enter("High");
     s.enter("go");
     let Some(Command::AddNode {
         node: NewNode::Agent(agent),
@@ -1125,4 +1129,64 @@ fn a_diff_is_built_again_only_when_it_changed() {
         },
     );
     assert!(!Rc::ptr_eq(&folded, &doc(&s)));
+}
+
+#[test]
+fn starting_asks_for_the_folder_and_message_only() {
+    let mut s = Sim::new();
+    s.view.start = crate::backend::Demo::start_options();
+    s.view.start.defaults.agents.insert(
+        "claude-code".into(),
+        lim_proto::AgentDefaults {
+            model: Some("opus".into()),
+            ..Default::default()
+        },
+    );
+    s.press("space c a");
+    s.enter("/tmp");
+    // A chip keeps the message, and Escape brings it back.
+    s.view.overlay.as_mut().unwrap().set_query("Fix it");
+    let effects = s.view.open_chip(1);
+    s.run(effects);
+    let effects = s.view.close_overlay();
+    s.run(effects);
+    assert_eq!(s.view.overlay.as_ref().unwrap().query, "Fix it");
+    let effects = s.view.open_chip(3);
+    s.run(effects);
+    s.enter("high");
+    s.enter("Fix it");
+    let Some(Command::AddNode {
+        node: NewNode::Agent(agent),
+        ..
+    }) = s.sent.last()
+    else {
+        panic!("{:?}", s.sent.last());
+    };
+    assert_eq!(agent.harness, "claude-code");
+    assert_eq!(agent.model.as_deref(), Some("opus"));
+    assert_eq!(agent.mode.as_deref(), Some("auto"));
+    assert_eq!(agent.effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn settings_are_changed_from_their_window() {
+    let mut s = Sim::new();
+    s.view.start = crate::backend::Demo::start_options();
+    s.view.act = None;
+    s.press("space ,");
+    // Ask me, then the agent.
+    s.press("l");
+    assert!(s.view.start.defaults.ask_all);
+    s.press("j l");
+    assert_eq!(s.view.start.defaults.harness.as_deref(), Some("opencode"));
+    assert!(matches!(s.sent.last(), Some(Command::SetDefaults { .. })));
+    s.press("j enter");
+    s.enter("/srv/code");
+    assert_eq!(s.view.start.defaults.cwd.as_deref(), Some("/srv/code"));
+    s.press("j enter");
+    s.enter("Sonnet");
+    let claude = &s.view.start.defaults.agents["claude-code"];
+    assert_eq!(claude.model.as_deref(), Some("sonnet"));
+    s.press("escape");
+    assert!(s.view.settings.is_none());
 }

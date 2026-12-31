@@ -13,6 +13,12 @@ pub struct AgentFlow {
     pub cwd: String,
     pub model: Option<String>,
     pub mode: Option<String>,
+    pub effort: Option<String>,
+    /// Only the folder and first message are asked for; the rest can be
+    /// changed beside the message.
+    pub quick: bool,
+    /// Picking one of those, after which the message comes back.
+    pub chip: bool,
     pub prompt: String,
     /// Title and cron, when this is for a schedule.
     pub schedule: Option<(String, String)>,
@@ -41,6 +47,7 @@ pub enum Kind {
     Dir(AgentFlow),
     Model(AgentFlow),
     Mode(AgentFlow),
+    Effort(AgentFlow),
     Prompt(AgentFlow),
     ScheduleTitle(AgentFlow),
     Cron(AgentFlow),
@@ -55,6 +62,33 @@ pub enum Kind {
     Accept(NodeId, Option<String>, Vec<CommentId>),
     FindFile(NodeId),
     Info,
+    /// What one of the settings for new agents should be.
+    Default(DefaultField),
+}
+
+impl Kind {
+    /// The start this is a step of.
+    pub fn flow(&self) -> Option<&AgentFlow> {
+        use Kind::*;
+        match self {
+            Harness(f) | Dir(f) | Model(f) | Mode(f) | Effort(f) | Prompt(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+/// A setting for new agents; the harness's id where it is one harness's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum DefaultField {
+    Ask,
+    Harness,
+    Folder,
+    Model(String),
+    Mode(String),
+    Effort(String),
+    Spawned,
+    Reviewer,
+    ReviewModel,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -141,6 +175,7 @@ impl Overlay {
                 | Emoji(_)
                 | QuickNote
                 | Dir(_)
+                | Default(DefaultField::Folder)
                 | Prompt(_)
                 | ScheduleTitle(_)
                 | Cron(_)

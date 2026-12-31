@@ -49,6 +49,7 @@ actions! {
     Dashboard "dashboard" ["space d"] [] "Dashboard";
     Review "review" ["space r"] [] "Review the change";
     Schedules "schedules" ["space s"] [] "Schedules";
+    Settings "settings" ["space ,"] [] "Settings for new agents";
     MoveNode "move_node" ["space m"] [] "Move to...";
     Rename "rename" ["space n", "R"] [] "Rename";
     Delete "delete" ["space backspace", "D"] [] "Delete";

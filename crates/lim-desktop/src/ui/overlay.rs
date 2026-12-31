@@ -51,8 +51,15 @@ impl App {
     ) {
         match event {
             InputEvent::Change => {
+                // The field of the step before reports once more after the
+                // next one is up.
+                let shown = match &self.view.overlay {
+                    Some(o) if o.multiline() => self.area.read(cx).value(),
+                    _ => self.line.read(cx).value(),
+                };
                 if let Some(o) = &mut self.view.overlay
                     && o.kind != Kind::Info
+                    && shown.as_ref() == value
                 {
                     o.set_query(value);
                     self.overlay_scroll.scroll_to_item(o.sel);
@@ -160,6 +167,7 @@ impl App {
                     )
             })
             .collect();
+        let chips = self.chips(cx);
         let none = rows.is_empty() && !o.takes_text() && !info;
         let panel = div()
             .w(px(580.))
@@ -182,6 +190,7 @@ impl App {
             )
             .children(field)
             .children(commands)
+            .children(chips)
             .when(!rows.is_empty(), |d| {
                 d.child(
                     div()
@@ -224,13 +233,59 @@ impl App {
                         .size_full()
                         .occlude()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.view.overlay = None;
-                            window.focus(&this.focus, cx);
-                            this.run(Vec::<Effect>::new(), window, cx);
+                            let effects: Vec<Effect> = this.view.close_overlay();
+                            if this.view.overlay.is_none() {
+                                window.focus(&this.focus, cx);
+                            }
+                            this.run(effects, window, cx);
                         })),
                 )
                 .child(panel),
         )
+    }
+
+    /// What the agent will be started with, beside its first message.
+    fn chips(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.palette;
+        let Kind::Prompt(flow) = &self.view.overlay.as_ref()?.kind else {
+            return None;
+        };
+        if !flow.quick {
+            return None;
+        }
+        let held = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl "
+        };
+        let chips = self.view.chips(flow).into_iter().map(|(at, label)| {
+            div()
+                .id(("chip", at))
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded_full()
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.raised)
+                .cursor_pointer()
+                .hover(|d| d.bg(p.sel))
+                .child(label)
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.ink3)
+                        .child(format!("{held}{}", at + 1)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let effects = this.view.open_chip(at);
+                    this.run(effects, window, cx);
+                }))
+        });
+        Some(div().flex().flex_wrap().gap(px(6.)).children(chips))
     }
 
     pub(super) fn which_key(&self) -> Div {

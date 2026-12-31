@@ -213,7 +213,7 @@ impl ViewState {
             .iter()
             .find(|h| h.id == s.agent.harness);
         let label = |id: &Option<String>, choices: Option<&Vec<lim_proto::Choice>>| {
-            let Some(id) = id else {
+            let Some(id) = id.as_ref().filter(|id| !id.is_empty()) else {
                 return "default".to_owned();
             };
             let found = choices.into_iter().flatten().find(|c| c.id == *id);
@@ -227,6 +227,8 @@ impl ViewState {
             Choice::new("when", "When").detail(when(&s.cron)),
             Choice::new("mode", "Mode").detail(label(&s.agent.mode, harness.map(|h| &h.modes))),
             Choice::new("model", "Model").detail(label(&s.agent.model, harness.map(|h| &h.models))),
+            Choice::new("effort", "Effort")
+                .detail(label(&s.agent.effort, harness.map(|h| &h.efforts))),
             Choice::new("title", "Name").detail(s.title.clone()),
             Choice::new("dir", "Working directory").detail(short_path(&s.agent.cwd, &home)),
             Choice::new("harness", "Agent").detail(agent),
@@ -235,6 +237,7 @@ impl ViewState {
         items.retain(|c| match c.value.as_str() {
             "mode" => harness.is_some_and(|h| !h.modes.is_empty()),
             "model" => harness.is_some_and(|h| !h.models.is_empty()),
+            "effort" => harness.is_some_and(|h| !h.efforts.is_empty()),
             _ => true,
         });
         let title = format!("Change {}", s.title);
@@ -244,9 +247,11 @@ impl ViewState {
             cwd: s.agent.cwd,
             model: s.agent.model,
             mode: s.agent.mode,
+            effort: s.agent.effort,
             prompt,
             schedule: Some((s.title, s.cron)),
             edit: Some(s.id),
+            ..AgentFlow::default()
         };
         self.open_overlay(Overlay::new(Kind::Edit(flow), title).items(items))
     }
@@ -263,6 +268,7 @@ impl ViewState {
             "when" => Self::cron_overlay(flow).query(cron),
             "mode" => self.mode_overlay(flow),
             "model" => self.model_overlay(flow),
+            "effort" => self.effort_overlay(flow),
             "title" => Overlay::new(Kind::ScheduleTitle(flow), "Name of the schedule").query(title),
             "dir" => {
                 let cwd = flow.cwd.clone();
@@ -282,7 +288,7 @@ impl ViewState {
             prompt: (!prompt.is_empty()).then(|| prompt.to_owned()),
             model: flow.model,
             mode: flow.mode,
-            effort: None,
+            effort: flow.effort,
         };
         if let Some(p) = &flow.parent {
             self.closed.remove(p);

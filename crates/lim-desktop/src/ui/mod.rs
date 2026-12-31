@@ -12,6 +12,7 @@ mod page;
 mod pane;
 mod review;
 mod schedules;
+mod settings;
 mod sidebar;
 mod slash;
 mod terminal;
@@ -1113,9 +1114,13 @@ impl App {
                 }
                 Vec::new()
             } else if name == "escape" {
-                self.view.overlay = None;
-                window.focus(&self.focus, cx);
-                Vec::new()
+                let effects = self.view.close_overlay();
+                if self.view.overlay.is_none() {
+                    window.focus(&self.focus, cx);
+                }
+                effects
+            } else if let Some(chip) = chip_key(name, &m) {
+                self.view.open_chip(chip)
             } else if name == "tab" && self.view.overlay.as_ref().is_some_and(|o| o.ticks()) {
                 if let Some(o) = &mut self.view.overlay {
                     o.tick();
@@ -1131,6 +1136,9 @@ impl App {
             };
             self.run(effects, window, cx);
             return true;
+        }
+        if self.view.settings.is_some() {
+            return false;
         }
         if self.view.schedules.is_some() {
             if name == "d" && m.control {
@@ -1689,6 +1697,17 @@ pub fn kbd(key: impl Into<SharedString>, p: Palette) -> Div {
         .child(key.into())
 }
 
+/// ⌘1 to ⌘4 (Ctrl elsewhere) beside a first message.
+fn chip_key(name: &str, m: &Modifiers) -> Option<usize> {
+    let held = if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
+    };
+    let at: usize = name.parse().ok()?;
+    (held && (1..=4).contains(&at)).then(|| at - 1)
+}
+
 /// A key and what it does, muted.
 pub fn hint(key: impl Into<SharedString>, label: impl Into<SharedString>, p: Palette) -> Div {
     div()
@@ -1771,6 +1790,7 @@ impl Render for App {
         let which_key = (!self.view.pending.is_empty() && self.which_key).then(|| self.which_key());
         let overlay = self
             .overlay(window, cx)
+            .or_else(|| self.settings_window(cx))
             .or_else(|| self.schedules_window(cx));
         div()
             .size_full()
