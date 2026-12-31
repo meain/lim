@@ -190,7 +190,7 @@ fn title_from(prompt: &str) -> String {
 }
 
 /// Where a line comment is: `path:12`, or `path:12-14`.
-fn place(anchor: &Anchor) -> String {
+pub(crate) fn place(anchor: &Anchor) -> String {
     match anchor {
         Anchor::Line {
             path,
@@ -226,7 +226,7 @@ fn thread_text(state: &State, comment: &Comment, to: &NodeId) -> Result<String, 
     };
     let mut text = format!(
         "{}:\n> {}\n\n",
-        heading(&comment.id, title, &comment.anchor),
+        heading(&comment.id, title, &comment.node, &comment.anchor),
         quoted(comment.anchor.quote())
     );
     if comment.author != Actor::User {
@@ -244,11 +244,11 @@ fn thread_text(state: &State, comment: &Comment, to: &NodeId) -> Result<String, 
 }
 
 /// The line that names a comment and where it is.
-fn heading(comment: &CommentId, title: &str, anchor: &Anchor) -> String {
+fn heading(comment: &CommentId, title: &str, on: &NodeId, anchor: &Anchor) -> String {
     let tag = tag(comment);
     match anchor {
-        Anchor::Line { .. } => format!("{tag} on {}", place(anchor)),
-        Anchor::Text { .. } | Anchor::Page { .. } => format!("{tag} on \"{title}\""),
+        Anchor::Line { .. } => format!("{tag} on {} (node {on})", place(anchor)),
+        Anchor::Text { .. } | Anchor::Page { .. } => format!("{tag} on \"{title}\" (node {on})"),
     }
 }
 
@@ -576,7 +576,7 @@ fn run(
             };
             let message = format!(
                 "{ask}{}:\n> {}\n\n{text}\n\n{HOW_TO_REPLY}",
-                heading(&comment, &title, &anchor),
+                heading(&comment, &title, &id, &anchor),
                 quoted(anchor.quote())
             );
             out.events.push(Event::CommentAdded {
@@ -704,7 +704,7 @@ fn reply_comment(
     // An agent that has not had the thread is told it from the start.
     let message = if state.store.has_received(&comment, &to).map_err(internal)? {
         format!(
-            "Reply on {} about \"{}\":\n> {}\n\n{text}",
+            "Reply on {} (node {id}) about \"{}\":\n> {}\n\n{text}",
             tag(&comment),
             quoted(found.anchor.quote()),
             quoted(&found.text)

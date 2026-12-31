@@ -362,6 +362,18 @@ impl Store {
         Ok(self.delivered_to(id, agent)?.is_some())
     }
 
+    pub(crate) fn comment_node(&self, id: &CommentId) -> rusqlite::Result<Option<NodeId>> {
+        let node: Option<String> = self
+            .db
+            .query_row(
+                "SELECT node FROM comments WHERE id = ?",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(node.map(NodeId::new))
+    }
+
     pub(crate) fn comment_target(&self, id: &CommentId) -> rusqlite::Result<Option<NodeId>> {
         let to: Option<Option<String>> = self
             .db

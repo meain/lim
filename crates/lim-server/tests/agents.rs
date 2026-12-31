@@ -791,7 +791,7 @@ fn agents_write_only_below_their_own_node() {
             "add_node",
             json!({"kind": "note", "title": "x", "parent": other.as_str()}),
         ),
-        ("edit_node", json!({"node": other.as_str(), "title": "x"})),
+        ("edit_node", json!({"node": other.as_str(), "color": "red"})),
         ("edit_node", json!({"node": node.as_str(), "title": "x"})),
         (
             "post_widget",
@@ -834,7 +834,7 @@ fn agents_write_only_below_their_own_node() {
     .unwrap();
     assert!(server.replica().node(&node).unwrap().mark.is_empty());
 
-    // Moved away, a node stops being the agent's.
+    // Moved away, a node stops being the agent's to mark.
     run(
         &server,
         Command::MoveNode {
@@ -843,7 +843,7 @@ fn agents_write_only_below_their_own_node() {
             index: None,
         },
     );
-    assert!(call("edit_node", json!({"node": child.as_str(), "title": "x"})).is_err());
+    assert!(call("edit_node", json!({"node": child.as_str(), "color": "red"})).is_err());
 
     let widget = made(
         call(
@@ -900,7 +900,7 @@ fn agents_write_only_below_their_own_node() {
 }
 
 #[test]
-fn agents_edit_notes_above_their_own_node() {
+fn agents_edit_any_note() {
     let w = world();
     let (server, harness) = w.open(Vec::new());
     let journal = note(&server, None, "Journal");
@@ -934,13 +934,13 @@ fn agents_edit_notes_above_their_own_node() {
         "robot thoughts"
     );
     assert_eq!(detail(&server, &other).note.unwrap().markdown, "");
-    assert!(
-        call(
-            "edit_node",
-            json!({"node": other.as_str(), "markdown": "x", "base_revision": 1})
-        )
-        .is_err()
-    );
+    // Also one that is neither above nor below it.
+    call(
+        "edit_node",
+        json!({"node": other.as_str(), "markdown": "x", "base_revision": 1}),
+    )
+    .unwrap();
+    assert_eq!(detail(&server, &other).note.unwrap().markdown, "x");
 }
 
 #[test]
@@ -1666,6 +1666,130 @@ fn drafts_go_in_one_prompt_and_can_be_handed_over() {
     );
     let thread = detail(&server, &plan).comments.remove(0);
     assert!(!thread.resolved && thread.resolved_by.is_none());
+}
+
+#[test]
+fn an_agent_comments_resolves_and_edits_outside_its_own_nodes() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let plan = plan(&server);
+    let other = agent(&server, &w.work, None);
+    wait_status(&server, &other, AgentStatus::Idle);
+    let node = agent(&server, &w.work, None);
+    wait_status(&server, &node, AgentStatus::Idle);
+    let specs = harness.specs.lock().unwrap().clone();
+    let [theirs, mine] = &specs[..] else {
+        panic!("two sessions");
+    };
+    let call = |tool, args| mcp(mine, Some(tool), args);
+    run(&server, on_plan(&plan, "why?", None));
+    let draft = detail(&server, &plan).comments[0].id.clone();
+
+    let on = plan.as_str();
+    let missing = json!({"node": on, "quote": "nowhere", "text": "?"});
+    assert!(call("add_comment", missing).is_err());
+    let asked = json!({"node": on, "quote": "workspace", "text": "which one?"});
+    call("add_comment", asked).unwrap();
+    let thread = detail(&server, &plan).comments.remove(1);
+    assert_eq!(thread.author, Actor::Agent { node: node.clone() });
+    assert_eq!(thread.to.as_ref(), Some(&node));
+    assert_eq!(thread.state(), ThreadState::Answered);
+    assert!(messages(&server, &node).is_empty(), "it prompts nobody");
+
+    let read = call("read_node", json!({"node": on})).unwrap().to_string();
+    assert!(
+        read.contains("why?") && read.contains("which one?"),
+        "{read}"
+    );
+
+    // It resolves any thread, but replies only to those it has.
+    assert!(reply(mine, &draft, "I know").is_err());
+    call("resolve_comment", json!({"comment": draft.as_str()})).unwrap();
+    let resolved = detail(&server, &plan).comments.remove(0);
+    let by = Some(Actor::Agent { node: node.clone() });
+    assert_eq!(resolved.resolved_by, by);
+    let read = call("read_node", json!({"node": on})).unwrap().to_string();
+    assert!(!read.contains("why?"), "{read}");
+    assert!(reply(theirs, &thread.id, "me").is_err());
+
+    // The user's reply reaches the agent that asked.
+    run(
+        &server,
+        Command::ReplyComment {
+            node: plan.clone(),
+            comment: thread.id.clone(),
+            text: "the first".into(),
+            to: None,
+        },
+    );
+    turns(&server, &node, 1);
+    let told = &messages(&server, &node)[0].1;
+    assert!(told.contains("the first") && told.contains(on), "{told}");
+
+    let edit = json!({"node": on, "title": "Plan 2", "markdown": "per user",
+        "base_revision": 1});
+    call("edit_node", edit).unwrap();
+    assert_eq!(detail(&server, &plan).note.unwrap().markdown, "per user");
+    let marked = json!({"node": on, "color": "red"});
+    assert!(call("edit_node", marked).is_err(), "marks stay close by");
+    let row = json!({"node": other.as_str(), "title": "mine"});
+    assert!(call("edit_node", row).is_err(), "not a note");
+}
+
+#[test]
+fn an_agent_updates_an_artifact_it_was_sent_a_comment_on() {
+    let w = world();
+    let (server, harness) = w.open(Vec::new());
+    let owner = agent(&server, &w.work, None);
+    wait_status(&server, &owner, AgentStatus::Idle);
+    let node = agent(&server, &w.work, None);
+    wait_status(&server, &node, AgentStatus::Idle);
+    let specs = harness.specs.lock().unwrap().clone();
+    let [theirs, mine] = &specs[..] else {
+        panic!("two sessions");
+    };
+    let page = "<html><style>p { x }</style><p>Twenty an <b>hour</b> each</p></html>";
+    let added = mcp(
+        theirs,
+        Some("add_artifact"),
+        json!({"title": "Report", "content": page}),
+    )
+    .unwrap();
+    let id = added.as_str().unwrap().rsplit(' ').next().unwrap();
+    let report = NodeId::new(id);
+    assert_eq!(server.replica().node(&report).unwrap().author, Some(owner));
+    let update = |text: &str| {
+        let args = json!({"node": id, "content": text});
+        mcp(mine, Some("update_artifact"), args)
+    };
+    assert!(update("<p>no</p>").is_err());
+    let asked = json!({"node": id, "quote": "an  hour", "text": "why?"});
+    mcp(mine, Some("add_comment"), asked).unwrap();
+    assert!(
+        update("<p>no</p>").is_err(),
+        "starting a thread is not enough"
+    );
+    let thread = detail(&server, &report).comments.remove(0);
+    assert_eq!(
+        thread.anchor,
+        Anchor::Page {
+            revision: 1,
+            quote: "an hour".into(),
+            prefix: "Twenty ".into(),
+            suffix: " each".into(),
+        }
+    );
+    run(
+        &server,
+        Command::AddComment {
+            node: report.clone(),
+            anchor: thread.anchor,
+            text: "say so".into(),
+            to: Some(node.clone()),
+        },
+    );
+    turns(&server, &node, 1);
+    update("<p>an hour</p>").unwrap();
 }
 
 fn job(id: &str, parent: Option<&str>, kind: JobKind) -> Job {

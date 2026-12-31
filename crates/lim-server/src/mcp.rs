@@ -1,7 +1,7 @@
 //! MCP for agents. `lim-server mcp` is a stdio shim; it forwards tool calls,
 //! with its session's token, to a loopback port of the server, which enforces
-//! what an agent may touch: it reads the tree, and writes only under its own
-//! node.
+//! what an agent may touch: it reads the tree, edits any note, comments on
+//! notes and artifacts, and otherwise writes under its own node.
 
 use std::io::{BufRead, BufReader, Read as _, Write};
 use std::net::{TcpListener, TcpStream};
@@ -144,7 +144,8 @@ fn agent_tools(run: bool) -> Value {
         ),
         tool_spec(
             "read_node",
-            "A node's note, the recent messages of an agent, or the last lines of a terminal.",
+            "A node's note with its open comment threads, the recent messages of an agent, \
+            or the last lines of a terminal.",
             schema(&["node"], json!({"node": node}))
         ),
         tool_spec(
@@ -158,10 +159,9 @@ fn agent_tools(run: bool) -> Value {
         ),
         tool_spec(
             "edit_node",
-            "Change a node below your own: title or markdown. \
-            Notes you live under can be edited too. \
-            color and emoji mark a row in the tree so that the user notices it; \
-            these two also work on your own node. \
+            "Change the title or markdown of any note, or the title of a node below your own. \
+            color and emoji mark a row in the tree so that the user notices it; these two \
+            work on your own node, those below it and the notes you live under. \
             Editing markdown needs the revision from read_node.",
             schema(
                 &["node"],
@@ -212,7 +212,8 @@ fn agent_tools(run: bool) -> Value {
         ),
         tool_spec(
             "update_artifact",
-            "Replace the content of an artifact below your own node. Give either content or path.",
+            "Replace the content of an artifact below your own node, or of one you were sent \
+            a comment on. Give either content or path.",
             schema(
                 &["node"],
                 json!({"node": node, "title": text, "content": text,
@@ -230,11 +231,33 @@ fn agent_tools(run: bool) -> Value {
         ),
         tool_spec(
             "reply_comment",
-            "Reply in the thread of a comment you were sent. Chat messages do not reach it.",
+            "Reply in the thread of a comment you were sent or started. \
+            Chat messages do not reach it.",
             schema(
                 &["comment", "text"],
                 json!({"comment": {"type": "string",
                 "description": "the id in [comment <id>]"}, "text": text})
+            )
+        ),
+        tool_spec(
+            "add_comment",
+            "Start a comment thread on some text of a note or artifact, such as a question \
+            for the user. Their reply is sent to you.",
+            schema(
+                &["node", "quote", "text"],
+                json!({"node": node,
+                "quote": {"type": "string",
+                "description": "the text to comment on, exactly as it is there"},
+                "text": text})
+            )
+        ),
+        tool_spec(
+            "resolve_comment",
+            "Resolve a comment thread once it is dealt with.",
+            schema(
+                &["comment"],
+                json!({"comment": {"type": "string",
+                "description": "the id in [comment <id>], or from read_node"}})
             )
         ),
         tool_spec(
@@ -291,6 +314,7 @@ struct Args {
     cwd: Option<String>,
     text: Option<String>,
     comment: Option<CommentId>,
+    quote: Option<String>,
     outcome: Option<String>,
     summary: Option<String>,
 }
@@ -378,12 +402,10 @@ fn call(
             let node = need(args.node, "node")?;
             let marking = args.color.is_some() || args.emoji.is_some();
             let only_mark = marking && args.title.is_none() && args.markdown.is_none();
-            let above = state
-                .replica
-                .path(own)
-                .iter()
-                .any(|n| n.id == node && matches!(n.kind, NodeKind::Note));
-            if !above {
+            let is_note = commands::node(state, &node).map_err(fail)?.kind == NodeKind::Note;
+            let above = is_note && state.replica.path(own).iter().any(|n| n.id == node);
+            // Any note may be written in; the rest, and marks, stay close by.
+            if !above && (marking || !is_note) {
                 under(state, own, &node, only_mark)?;
             }
             if marking {
@@ -526,7 +548,9 @@ fn call(
         }
         "update_artifact" => {
             let node = need(args.node, "node")?;
-            under(state, own, &node, false)?;
+            if !sent_a_thread(state, &node, own)? {
+                under(state, own, &node, false)?;
+            }
             if !matches!(
                 state.replica.node(&node).map(|n| &n.kind),
                 Some(NodeKind::Artifact { .. })
@@ -619,6 +643,43 @@ fn call(
             });
             "Replied"
         }
+        "add_comment" => {
+            let node = need(args.node, "node")?;
+            let text = need(args.text, "text")?;
+            if text.trim().is_empty() {
+                return Err("text is empty".into());
+            }
+            let anchor = anchor(state, &node, need(args.quote, "quote")?)?;
+            let comment = CommentId::new(new_id());
+            out.events.push(Event::CommentAdded {
+                comment: Comment {
+                    id: comment.clone(),
+                    node,
+                    anchor,
+                    author: by.clone(),
+                    text,
+                    at: now(),
+                    replies: Vec::new(),
+                    resolved: false,
+                    sent: true,
+                    delivery: Delivery::Delivered,
+                    to: Some(own.clone()),
+                    resolved_by: None,
+                },
+            });
+            commands::finish(inner, state, None, out).map_err(fail)?;
+            return Ok(json!(format!("Commented: {comment}")));
+        }
+        "resolve_comment" => {
+            let comment = need(args.comment, "comment")?;
+            let node = state
+                .store
+                .comment_node(&comment)
+                .map_err(|e| e.to_string())?
+                .ok_or("no such comment")?;
+            commands::resolve_comment(state, &mut out, node, comment, &by).map_err(fail)?;
+            "Resolved"
+        }
         "finish_run" => {
             let outcome = need(args.outcome, "outcome")?;
             let summary = need(args.summary, "summary")?;
@@ -650,6 +711,141 @@ fn call(
         Some(id) => json!(format!("{reply}: {id}")),
         None => json!(reply),
     })
+}
+
+/// Whether the user has sent `agent` a thread on `node`. One it started itself
+/// counts once the user has replied.
+fn sent_a_thread(state: &State, node: &NodeId, agent: &NodeId) -> Result<bool, String> {
+    let failed = |e: rusqlite::Error| e.to_string();
+    for comment in state.store.comments(node).map_err(failed)? {
+        let own = comment.author
+            == Actor::Agent {
+                node: agent.clone(),
+            };
+        let theirs = !own || comment.replies.iter().any(|r| r.author == Actor::User);
+        if theirs
+            && state
+                .store
+                .has_received(&comment.id, agent)
+                .map_err(failed)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How much of the text around a quote on a page is kept.
+const AROUND: usize = 32;
+
+/// Where `quote` is in a note or artifact.
+fn anchor(state: &State, node: &NodeId, quote: String) -> Result<Anchor, String> {
+    let page = match state.replica.node(node).map(|n| &n.kind) {
+        Some(NodeKind::Note) => false,
+        Some(NodeKind::Artifact { mime, .. }) if mime.starts_with("text/") => mime == "text/html",
+        Some(_) => return Err("comments go on notes and artifacts".into()),
+        None => return Err("no such node".into()),
+    };
+    let missing = "the quoted text is not in it";
+    let doc = state.store.note(node).map_err(|e| e.to_string())?;
+    let doc = doc.ok_or(missing)?;
+    if quote.trim().is_empty() {
+        return Err("quote is empty".into());
+    }
+    if !page {
+        let start = doc.markdown.find(&quote).ok_or(missing)?;
+        return Ok(Anchor::Text {
+            revision: doc.revision,
+            start,
+            end: start + quote.len(),
+            quote,
+        });
+    }
+    let text = page_text(&doc.markdown);
+    let quote = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = text.find(&quote).ok_or(missing)?;
+    let before: Vec<char> = text[..start].chars().rev().take(AROUND).collect();
+    Ok(Anchor::Page {
+        revision: doc.revision,
+        prefix: before.into_iter().rev().collect(),
+        suffix: text[start + quote.len()..].chars().take(AROUND).collect(),
+        quote,
+    })
+}
+
+/// Roughly what a reader sees of a page: without tags, scripts and styles, and
+/// with runs of space as one.
+fn page_text(html: &str) -> String {
+    const BLOCKS: [&str; 12] = [
+        "p", "div", "li", "br", "tr", "td", "th", "h1", "h2", "h3", "h4", "pre",
+    ];
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        rest = &rest[open..];
+        let name: String = rest[1..]
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if BLOCKS.contains(&name.as_str()) {
+            text.push(' ');
+        }
+        let skipped = match name.as_str() {
+            "script" | "style" if !rest.starts_with("</") => {
+                let end = format!("</{name}");
+                let found = rest.to_ascii_lowercase().find(&end);
+                found.unwrap_or(rest.len())
+            }
+            _ => 0,
+        };
+        rest = &rest[skipped..];
+        rest = rest.find('>').map_or("", |at| &rest[at + 1..]);
+    }
+    text.push_str(rest);
+    let text = text
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The threads that are not resolved, as `read_node` gives them.
+fn threads(state: &State, comments: &[Comment]) -> Vec<Value> {
+    let name = |by: &Actor| match by {
+        Actor::Agent { node } => {
+            let title = state.replica.node(node).map_or("", |n| n.title.as_str());
+            format!("agent \"{title}\" ({node})")
+        }
+        Actor::User => "user".into(),
+        Actor::System => "system".into(),
+    };
+    let open = comments.iter().filter(|c| !c.resolved);
+    open.map(|c| {
+        let replies: Vec<_> = c
+            .replies
+            .iter()
+            .map(|r| json!({"by": name(&r.author), "text": r.text}))
+            .collect();
+        let mut thread = json!({
+            "comment": c.id,
+            "quote": c.anchor.quote(),
+            "by": name(&c.author),
+            "text": c.text,
+            "replies": replies,
+            "state": c.state(),
+        });
+        if matches!(c.anchor, Anchor::Line { .. }) {
+            thread["line"] = json!(commands::place(&c.anchor));
+        }
+        thread
+    })
+    .collect()
 }
 
 fn mime_of_path(path: &str) -> &'static str {
@@ -779,6 +975,7 @@ fn read_node(inner: &Inner, state: &mut State, id: &NodeId) -> Result<Value, Err
         "note": detail.note,
         "recent_messages": messages.into_iter().rev().collect::<Vec<_>>(),
         "widget": widget,
+        "comments": threads(state, &detail.comments),
     }))
 }
 
