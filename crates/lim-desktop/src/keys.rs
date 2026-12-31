@@ -130,6 +130,7 @@ actions! {
     Resolve "resolve" ["v"] [Note, Review] "Resolve or reopen comment";
     NextComment "next_comment" ["}"] [Note, Review] "Next comment";
     PrevComment "previous_comment" ["{"] [Note, Review] "Previous comment";
+    SendDrafts "send_drafts" ["S"] [Note] "Send the draft comments";
     ShowResolved "show_resolved" ["z"] [Note] "Show or hide resolved comments";
 
     Tab1 "behaviour" ["1"] [Review] "Behaviour tab";

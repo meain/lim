@@ -1303,6 +1303,9 @@ impl App {
         if self.view.editing.is_some() && self.editor.focus_handle(cx).is_focused(window) {
             return self.write_key(key, window, cx);
         }
+        if !typing && self.bar_key(key, window, cx) {
+            return true;
+        }
         if name == "z"
             && !typing
             && (m.platform || m.control)

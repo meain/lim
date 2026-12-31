@@ -5,7 +5,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use lim_proto::{Comment, ThreadState};
+use lim_proto::{Comment, NodeId, ThreadState};
 
 use super::{App, replica};
 use crate::view_state::comments::{self, Recipient};
@@ -256,13 +256,131 @@ impl App {
             )
     }
 
+    /// Under the header while comments wait to be sent.
+    pub(super) fn drafts_bar(
+        &self,
+        node: &NodeId,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = self.palette;
+        let replica = replica!(self);
+        let picker = self.view.bar_picker(replica, node);
+        let none = picker.to == Recipient::Nobody;
+        let name = match none {
+            true => "pick an agent".to_string(),
+            false => comments::name_of(replica, &picker.to),
+        };
+        let id = node.clone();
+        let chip = self.recipient_chip(&name, cx, move |this, cx| {
+            let replica = replica!(this);
+            let mut picker = this.view.bar_picker(replica, &id);
+            picker.open = !picker.open;
+            this.view.bar = Some((id.clone(), picker));
+            cx.notify();
+        });
+        let list = picker.open.then(|| {
+            let choices = self.view.bar_choices(replica, node);
+            let id = node.clone();
+            self.recipient_list(&choices, &picker.to, cx, move |this, to, cx| {
+                let picker = comments::Picker { to, open: false };
+                this.view.bar = Some((id.clone(), picker));
+                cx.notify();
+            })
+        });
+        let send = {
+            let node = node.clone();
+            div()
+                .id("send-drafts")
+                .flex_none()
+                .px(px(10.))
+                .rounded(px(4.))
+                .bg(p.accent)
+                .text_color(p.on)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child("Send")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let effects = this.view.send_drafts(replica!(this), node.clone());
+                    this.run(effects, window, cx);
+                }))
+                .test_support()
+                .debug_selector(|| "send-drafts".into())
+        };
+        let count = match count {
+            1 => "1 draft".to_string(),
+            n => format!("{n} drafts"),
+        };
+        div()
+            .id("drafts")
+            .flex_none()
+            .px(px(16.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(p.edge)
+            .bg(p.needbg)
+            .text_size(px(12.5))
+            .line_height(px(20.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_color(p.need).child(count))
+                    .child(div().flex_1())
+                    .when(!none, |d| d.child(send))
+                    .child(chip),
+            )
+            .children(list.map(|list| div().max_w(px(360.)).ml_auto().child(list)))
+            .test_support()
+            .debug_selector(|| "drafts".into())
+    }
+
+    /// The keys of the list of recipients for drafts, while it is open.
+    pub(super) fn bar_key(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(node) = self.view.bar_open().cloned() else {
+            return false;
+        };
+        let replica = replica!(self);
+        let mut picker = self.view.bar_picker(replica, &node);
+        let down = match key.key.as_str() {
+            "tab" => !key.modifiers.shift,
+            "down" | "j" => true,
+            "up" | "k" => false,
+            "enter" => {
+                let effects = self.view.send_drafts(replica, node);
+                self.run(effects, window, cx);
+                return true;
+            }
+            name => {
+                picker.open = false;
+                self.view.bar = Some((node, picker));
+                cx.notify();
+                // Anything else closes the list and then means what it does.
+                return name == "escape";
+            }
+        };
+        let choices = self.view.bar_choices(replica, &node);
+        picker.step(&choices, down);
+        let at = choices.iter().position(|c| c.to == picker.to);
+        self.pick_scroll.scroll_to_item(at.unwrap_or(0));
+        self.view.bar = Some((node, picker));
+        cx.notify();
+        true
+    }
+
     /// Who it is for; a click lists the others.
-    fn recipient_chip(
+    fn recipient_chip<F: Fn(&mut Self, &mut Context<Self>) + 'static>(
         &self,
         name: &str,
         cx: &mut Context<Self>,
-        toggle: fn(&mut Self, &mut Context<Self>),
-    ) -> impl IntoElement + use<> {
+        toggle: F,
+    ) -> impl IntoElement + use<F> {
         let p = self.palette;
         div()
             .id("to")
@@ -301,7 +419,7 @@ impl App {
         choices: &[comments::Choice],
         chosen: &Recipient,
         cx: &mut Context<Self>,
-        pick: fn(&mut Self, Recipient, &mut Context<Self>),
+        pick: impl Fn(&mut Self, Recipient, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
         let p = self.palette;
         let rows = choices.iter().enumerate().map(|(i, choice)| {
@@ -342,9 +460,12 @@ impl App {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    pick(this, to.clone(), cx);
+                .on_click(cx.listener({
+                    let pick = pick.clone();
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        pick(this, to.clone(), cx);
+                    }
                 }))
         });
         let mut agents: Vec<_> = rows.collect();

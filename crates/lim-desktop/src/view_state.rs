@@ -255,6 +255,9 @@ pub struct ViewState {
     pub opened: bool,
     /// Cursor in the inbox followed by the visible tree rows.
     pub cur: usize,
+    /// The recipient picked for the drafts of a note, and whether the others
+    /// are listed.
+    pub bar: Option<(NodeId, comments::Picker)>,
     /// The thread picked among those beside one unit of a note.
     pub thread: Option<CommentId>,
     pub closed: HashSet<NodeId>,
@@ -2171,6 +2174,7 @@ impl ViewState {
                     st.resolved = !st.resolved;
                 }
             }
+            SendDrafts => return self.ask_about_drafts(replica),
             NextComment | PrevComment if ctx == Ctx::Note => {
                 self.step_thread(replica, act == NextComment);
             }

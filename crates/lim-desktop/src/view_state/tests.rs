@@ -1,4 +1,4 @@
-use super::comments::Recipient;
+use super::comments::{self, Recipient};
 use super::*;
 use crate::fixture::{Fixture, LONG_CHAT};
 
@@ -537,6 +537,30 @@ fn threads_on_one_paragraph_are_answered_and_resolved_apart() {
     assert_eq!(at(&s).as_deref(), Some("and per user?"));
     s.press("v");
     assert_eq!(resolved(&s), [false, false]);
+}
+
+#[test]
+fn drafts_go_to_an_agent_in_one_prompt() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    for text in ["one", "two"] {
+        s.press("j c");
+        s.view.picker().unwrap().to = Recipient::Nobody;
+        let effects = s.view.add_comment(text, false, &s.replica);
+        s.run(effects);
+    }
+    s.press("S");
+    assert_eq!(s.view.bar_open(), Some(&"plan".into()));
+    let effects = s.view.send_drafts(&s.replica, "plan".into());
+    let Some(Effect::Send { command, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    assert!(matches!(
+        &**command,
+        Command::SendComments { comments, .. } if comments.len() == 2
+    ));
+    s.run(effects);
+    assert!(comments::drafts(&s.replica, &"plan".into()).is_empty());
 }
 
 #[test]

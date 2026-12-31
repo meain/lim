@@ -1,7 +1,7 @@
 //! Who a comment goes to, and what is being typed about one.
 
 use lim_core::Replica;
-use lim_proto::{AgentStatus, Command, Comment, CommentId, NodeId};
+use lim_proto::{AgentStatus, Anchor, Command, Comment, CommentId, NodeId, ThreadState};
 
 use super::{Effect, ViewState, Writing, create, send};
 use crate::margin::Margin;
@@ -146,13 +146,18 @@ pub fn name_of(replica: &Replica, to: &Recipient) -> String {
 pub enum Hand {
     Comment {
         node: NodeId,
-        anchor: lim_proto::Anchor,
+        anchor: Anchor,
         text: String,
     },
     Reply {
         node: NodeId,
         comment: CommentId,
         text: String,
+    },
+    /// Drafts to be sent.
+    Send {
+        node: NodeId,
+        comments: Vec<CommentId>,
     },
 }
 
@@ -176,8 +181,31 @@ impl Hand {
                 text,
                 to: Some(to),
             },
+            Self::Send { node, comments } => Command::SendComments { node, comments, to },
         }
     }
+}
+
+/// The comments of a note that are still to be sent.
+pub fn drafts<'a>(replica: &'a Replica, node: &NodeId) -> Vec<&'a Comment> {
+    let all = replica.content(node).map_or(&[][..], |c| c.comments());
+    all.iter()
+        .filter(|c| matches!(c.anchor, Anchor::Text { .. }))
+        .filter(|c| c.state() == ThreadState::Draft)
+        .collect()
+}
+
+/// Who the drafts of a note go to unless another is picked: whoever one of them
+/// was last meant for, then as for a new comment, then an agent nearby.
+fn drafts_to(replica: &Replica, node: &NodeId) -> Option<NodeId> {
+    let there = |to: &NodeId| replica.node(to).is_some() && !replica.is_archived(to);
+    let drafts = drafts(replica, node);
+    let mut meant = drafts.iter().rev().filter_map(|c| c.to.as_ref());
+    meant
+        .find(|to| there(to))
+        .cloned()
+        .or_else(|| replica.default_recipient(node))
+        .or_else(|| nearby(replica, node).into_iter().next())
 }
 
 fn thread<'a>(replica: &'a Replica, node: &NodeId, id: &CommentId) -> Option<&'a Comment> {
@@ -228,6 +256,8 @@ impl ViewState {
             }
             Recipient::Nobody => {
                 let command = match hand {
+                    // Drafts are saved as they are.
+                    Hand::Send { .. } => return Vec::new(),
                     Hand::Comment { node, anchor, text } => Command::AddComment {
                         node,
                         anchor,
@@ -253,7 +283,9 @@ impl ViewState {
     /// Asks what agent to start, which is then given `hand`.
     fn start_for(&mut self, hand: Hand, replica: &Replica) -> Vec<Effect> {
         let parent = match &hand {
-            Hand::Comment { node, .. } | Hand::Reply { node, .. } => node.clone(),
+            Hand::Comment { node, .. } | Hand::Reply { node, .. } | Hand::Send { node, .. } => {
+                node.clone()
+            }
         };
         let flow = AgentFlow {
             parent: Some(parent),
@@ -303,7 +335,64 @@ impl ViewState {
                 });
                 vec![Effect::RestoreComment(text)]
             }
+            // They are drafts still.
+            Hand::Send { .. } => Vec::new(),
         }
+    }
+
+    /// The recipient of the drafts of a note. `Nobody` is that none is picked.
+    pub fn bar_picker(&self, replica: &Replica, node: &NodeId) -> Picker {
+        match &self.bar {
+            Some((of, picker)) if of == node => picker.clone(),
+            _ => Picker::new(drafts_to(replica, node)),
+        }
+    }
+
+    pub fn bar_choices(&self, replica: &Replica, node: &NodeId) -> Vec<Choice> {
+        choices(replica, node, drafts_to(replica, node).as_ref(), false)
+    }
+
+    /// The note whose list of recipients for drafts has the keyboard.
+    pub fn bar_open(&self) -> Option<&NodeId> {
+        let (node, picker) = self.bar.as_ref()?;
+        let here = self.active().is_some_and(|col| col.node == *node);
+        (picker.open && here).then_some(node)
+    }
+
+    /// Lists who the drafts of a note can go to.
+    pub(super) fn ask_about_drafts(&mut self, replica: &Replica) -> Vec<Effect> {
+        let Some(node) = self.active().map(|col| col.node.clone()) else {
+            return Vec::new();
+        };
+        if drafts(replica, &node).is_empty() {
+            return Self::toast("No drafts here");
+        }
+        let mut picker = self.bar_picker(replica, &node);
+        if picker.to == Recipient::Nobody {
+            picker.step(&self.bar_choices(replica, &node), true);
+        }
+        picker.open = true;
+        self.bar = Some((node, picker));
+        Vec::new()
+    }
+
+    /// Sends all the drafts of a note in one prompt.
+    pub fn send_drafts(&mut self, replica: &Replica, node: NodeId) -> Vec<Effect> {
+        let to = self.bar_picker(replica, &node).to;
+        let comments: Vec<CommentId> = drafts(replica, &node)
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        if comments.is_empty() {
+            return Self::toast("No drafts here");
+        }
+        if to == Recipient::Nobody {
+            let picker = Picker { to, open: true };
+            self.bar = Some((node, picker));
+            return Vec::new();
+        }
+        self.bar = None;
+        self.say(Hand::Send { node, comments }, to, replica)
     }
 
     /// Opens the reply box of a thread.

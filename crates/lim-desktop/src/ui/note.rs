@@ -14,7 +14,7 @@ use super::threads::Card;
 use super::{App, replica};
 use crate::keys::Ctx;
 use crate::margin::{Margin, unit_of};
-use crate::view_state::{Col, Writing};
+use crate::view_state::{Col, Writing, comments};
 
 impl App {
     pub(super) fn who(&self, author: &Actor) -> String {
@@ -229,7 +229,8 @@ impl App {
                     .child(self.resolved_line(col, count, shown, cx)),
             );
         }
-        container
+        let waiting = comments::drafts(replica!(self), &id).len();
+        let body = container
             .text_size(px(14.))
             .line_height(px(22.))
             .font_family(self.read_font())
@@ -259,7 +260,17 @@ impl App {
                 } else {
                     words.child("Loading...")
                 })
-            })
+            });
+        if waiting == 0 {
+            return body.into_any_element();
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.drafts_bar(&id, waiting, cx))
+            .child(body)
             .into_any_element()
     }
 
