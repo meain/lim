@@ -9,6 +9,7 @@ use lim_core::Replica;
 use lim_core::units;
 use lim_proto::*;
 
+pub mod comments;
 pub mod diff;
 pub mod find;
 pub mod jobs;
@@ -138,7 +139,11 @@ impl Default for ColState {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Writing {
     /// On a unit of a note, found by its text as the note changes.
-    Block { node: NodeId, anchor: Anchor },
+    Block {
+        node: NodeId,
+        anchor: Anchor,
+        to: comments::Picker,
+    },
     Line {
         node: NodeId,
         /// The line the field is shown under.
@@ -162,6 +167,13 @@ pub enum Effect {
     ScrollEnd(bool),
     FocusInput,
     FocusComment,
+    /// The comment field again, with what was in it.
+    RestoreComment(String),
+    /// A new agent, which is given `then` once it is there.
+    Start {
+        command: Box<Command>,
+        then: Box<comments::Hand>,
+    },
     /// The search field of the tree, emptied.
     FocusFind,
     /// The overlay changed kind: reset its field to its query.
@@ -956,9 +968,12 @@ impl ViewState {
     /// shut.
     pub fn close_overlay(&mut self) -> Vec<Effect> {
         let flow = self.overlay.take().and_then(|o| o.kind.flow().cloned());
-        match flow.filter(|f| f.chip) {
-            Some(flow) => self.message_again(flow),
-            None => Vec::new(),
+        match flow {
+            Some(flow) if flow.chip => self.message_again(flow),
+            Some(AgentFlow {
+                hand: Some(hand), ..
+            }) => self.take_back(*hand),
+            _ => Vec::new(),
         }
     }
 
@@ -2204,9 +2219,11 @@ impl ViewState {
                     end: unit.range.end,
                     quote: note.markdown[unit.range.clone()].into(),
                 };
+                let to = comments::Picker::new(replica.default_recipient(&col.node));
                 self.writing = Some(Writing::Block {
                     node: col.node,
                     anchor,
+                    to,
                 });
             }
             ColumnKind::Review => {
@@ -2278,23 +2295,6 @@ impl ViewState {
         Overlay::new(Kind::FindFile(col.node), "Find a file").items(items)
     }
 
-    /// The agent a comment on `note` is sent to: the first under it, else the
-    /// one it is in, else the first beside it.
-    pub fn comment_target(replica: &Replica, note: &NodeId) -> Option<NodeId> {
-        let agent = |parent| {
-            replica
-                .children(parent)
-                .iter()
-                .find(|id| replica.node(id).is_some_and(|n| n.agent().is_some()))
-        };
-        let parent = replica.node(note).and_then(|n| n.parent.as_ref());
-        let above = parent.filter(|p| replica.node(p).is_some_and(|n| n.agent().is_some()));
-        agent(Some(note))
-            .or(above)
-            .or_else(|| agent(parent))
-            .cloned()
-    }
-
     /// Text entered in the comment field. `now` sends a line comment to its
     /// agent at once, whichever way the field was opened.
     pub fn add_comment(&mut self, text: &str, now: bool, replica: &Replica) -> Vec<Effect> {
@@ -2306,21 +2306,13 @@ impl ViewState {
             return Vec::new();
         }
         match writing {
-            Writing::Block { node, anchor } => {
-                let to = Self::comment_target(replica, &node);
-                let said = match &to {
-                    Some(a) => format!("Sent to {}", Self::title_of(replica, Some(a))),
-                    None => "Saved: there is no agent here to send it to".into(),
+            Writing::Block { node, anchor, to } => {
+                let hand = comments::Hand::Comment {
+                    node,
+                    anchor,
+                    text: text.into(),
                 };
-                vec![
-                    send(Command::AddComment {
-                        anchor,
-                        node,
-                        text: text.into(),
-                        to,
-                    }),
-                    Effect::Toast(said),
-                ]
+                self.say(hand, to.to, replica)
             }
             // Line comments go out with the verdict, unless asked now.
             Writing::Line {

@@ -1,3 +1,4 @@
+use super::comments::Recipient;
 use super::*;
 use crate::fixture::{Fixture, LONG_CHAT};
 
@@ -307,10 +308,7 @@ fn agents_hold_nodes_made_or_moved_by_hand() {
         s.replica.node(&"a2".into()).unwrap().parent,
         Some("a1".into())
     );
-    assert_eq!(
-        ViewState::comment_target(&s.replica, &note),
-        Some("a1".into())
-    );
+    assert_eq!(s.replica.default_recipient(&note), Some("a1".into()));
 
     // So does dropping a row on one.
     let effects = s
@@ -443,7 +441,7 @@ fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
     let mut s = Sim::new();
     s.view.act = Some(1);
     s.press("j j c");
-    let Some(Writing::Block { node, anchor }) = &s.view.writing else {
+    let Some(Writing::Block { node, anchor, .. }) = &s.view.writing else {
         panic!("{:?}", s.view.writing);
     };
     assert_eq!(*node, "plan".into());
@@ -456,6 +454,41 @@ fn comment_on_a_paragraph_goes_to_the_agent_beside_it() {
     s.press("v");
     let comments = s.replica.content(&"plan".into()).unwrap().comments();
     assert!(comments.iter().any(|c| c.resolved));
+}
+
+#[test]
+fn the_recipient_is_picked_in_the_box() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.press("j j c");
+    let choices = s.view.box_choices(&s.replica);
+    let first = s.view.picker().unwrap().to.clone();
+    assert_eq!(choices[0].to, first);
+    assert_eq!(choices.last().unwrap().to, Recipient::Nobody);
+    s.view.picker().unwrap().step(&choices, false);
+    assert_eq!(s.view.picker().unwrap().to, Recipient::Nobody);
+    let effects = s.view.add_comment("later", false, &s.replica);
+    let Some(Effect::Send { command, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    assert!(matches!(**command, Command::AddComment { to: None, .. }));
+}
+
+#[test]
+fn a_new_agent_is_given_the_comment_and_giving_up_keeps_it() {
+    let mut s = Sim::new();
+    s.view.act = Some(1);
+    s.press("j j c");
+    s.view.picker().unwrap().to = Recipient::New;
+    let effects = s.view.add_comment("why?", false, &s.replica);
+    s.run(effects);
+    assert!(s.view.overlay.is_some());
+    let effects = s.view.close_overlay();
+    assert!(
+        matches!(&effects[..], [Effect::RestoreComment(text)] if text == "why?"),
+        "{effects:?}"
+    );
+    assert!(matches!(s.view.writing, Some(Writing::Block { .. })));
 }
 
 #[test]

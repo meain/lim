@@ -18,6 +18,7 @@ mod sidebar;
 mod slash;
 mod syntax;
 mod terminal;
+mod threads;
 mod widget;
 mod writing;
 
@@ -53,6 +54,7 @@ use crate::project;
 use crate::scroll::{self, AxisLock, Notches};
 use crate::selection::Selection;
 use crate::theme::{self, Palette};
+use crate::view_state::comments::Hand;
 use crate::view_state::{Changed, Col, ColumnKind, Effect, View, ViewState, Writing, column_kind};
 
 const WHICH_KEY_DELAY: Duration = Duration::from_millis(300);
@@ -98,6 +100,9 @@ pub struct App {
     snapping: Task<()>,
     /// The notes being written in or not saved yet.
     notes: writing::Pages,
+    /// The list of recipients.
+    pick_scroll: ScrollHandle,
+    hand_on_done: HashMap<CommandId, Hand>,
     watch: Watch,
     tray: Option<lim_tray::Tray>,
     tray_status: lim_tray::Status,
@@ -293,6 +298,8 @@ impl App {
             restore: true,
             snapping: Task::ready(()),
             notes: writing::Pages::default(),
+            pick_scroll: ScrollHandle::new(),
+            hand_on_done: HashMap::new(),
             watch: Watch::default(),
             tray: None,
             tray_status: Default::default(),
@@ -354,6 +361,36 @@ impl App {
         let effects = self.view.add_comment(&text, now, replica!(self));
         window.focus(&self.focus, cx);
         self.run(effects, window, cx);
+    }
+
+    fn focus_comment(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment.update(cx, |i, cx| {
+            i.set_value(text.to_owned(), window, cx);
+            i.focus(window, cx)
+        });
+    }
+
+    /// Starts an agent, to be given `then` when it is there.
+    fn start_for(
+        &mut self,
+        command: Command,
+        then: Hand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.connected {
+            self.show_toast("Not connected: nothing was sent", true, cx);
+            let effects = self.view.take_back(then);
+            return self.run(effects, window, cx);
+        }
+        let Some(id) = self.backend.send(command) else {
+            return;
+        };
+        self.hand_on_done.insert(id, then);
+        if matches!(self.backend, Backend::Demo(_)) {
+            self.poll(window, cx);
+            self.tick_demo(window, cx);
+        }
     }
 
     /// Connects, or loads the fixture.
@@ -601,6 +638,18 @@ impl App {
                     if self.save_done(&command, true, window, cx) {
                         continue;
                     }
+                    if let Some(hand) = self.hand_on_done.remove(&command)
+                        && let Some(id) = &created
+                    {
+                        let agent = replica!(self).node(id).map(|n| n.title.clone());
+                        let said = agent.filter(|t| !t.is_empty());
+                        let said = said.unwrap_or_else(|| "the new agent".into());
+                        effects.push(Effect::Send {
+                            command: Box::new(hand.command(id.clone())),
+                            open: false,
+                        });
+                        effects.push(Effect::Toast(format!("Sent to {said}")));
+                    }
                     if self.open_on_done.remove(&command)
                         && let Some(id) = created
                     {
@@ -616,6 +665,9 @@ impl App {
                 }
                 Update::Failed { command, error } => {
                     self.open_on_done.remove(&command);
+                    if let Some(hand) = self.hand_on_done.remove(&command) {
+                        effects.extend(self.view.take_back(hand));
+                    }
                     // One that met another change is merged and sent again.
                     if self.save_done(&command, false, window, cx)
                         && error.code == ErrorCode::Conflict
@@ -933,12 +985,9 @@ impl App {
                         input.update(cx, |i, cx| i.focus(window, cx));
                     }
                 }
-                Effect::FocusComment => {
-                    self.comment.update(cx, |i, cx| {
-                        i.set_value("", window, cx);
-                        i.focus(window, cx)
-                    });
-                }
+                Effect::FocusComment => self.focus_comment("", window, cx),
+                Effect::RestoreComment(text) => self.focus_comment(&text, window, cx),
+                Effect::Start { command, then } => self.start_for(*command, *then, window, cx),
                 Effect::Overlay => self.show_overlay(window, cx),
                 Effect::FocusFind => self.find.update(cx, |i, cx| {
                     i.set_value("", window, cx);
@@ -1254,6 +1303,9 @@ impl App {
             && self.notes.all.contains_key(&col.node)
         {
             self.replay(&col.node, !m.shift, window, cx);
+            return true;
+        }
+        if typing && self.comment.focus_handle(cx).is_focused(window) && self.picker_key(key, cx) {
             return true;
         }
         if name == "escape" && typing {

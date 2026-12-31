@@ -24,6 +24,8 @@ pub struct AgentFlow {
     pub schedule: Option<(String, String)>,
     /// The schedule being changed. Each step is then the last.
     pub edit: Option<ScheduleId>,
+    /// What the agent is being started for.
+    pub hand: Option<Box<crate::view_state::comments::Hand>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

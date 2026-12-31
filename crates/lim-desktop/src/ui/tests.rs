@@ -1054,6 +1054,27 @@ fn a_checkbox_is_ticked_with_the_mouse(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_recipient_is_picked_with_tab_or_the_pointer(cx: &mut TestAppContext) {
+    use crate::view_state::comments::Recipient;
+    let (view, cx) = open_three(cx);
+    let to = |cx: &mut VisualTestContext| {
+        view.update(cx, |app, _| {
+            app.view.picker().map(|p| (p.to.clone(), p.open))
+        })
+    };
+    keys(cx, "l l c");
+    let first = to(cx).unwrap();
+    keys(cx, "tab");
+    let next = to(cx).unwrap();
+    assert!(next.0 != first.0 && next.1, "{next:?}");
+    keys(cx, "escape");
+    assert_eq!(to(cx), Some((next.0, false)));
+    click(cx, "to");
+    click(cx, "to-nobody");
+    assert_eq!(to(cx), Some((Recipient::Nobody, false)));
+}
+
+#[gpui_kit::test]
 fn headers_and_paragraphs_have_menus(cx: &mut TestAppContext) {
     let (view, cx) = open_three(cx);
     right_click(cx, "para-1");

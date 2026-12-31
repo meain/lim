@@ -5,7 +5,7 @@ use lim_proto::{
     Command, NewNode, RunOutcome, Schedule, ScheduleId, ScheduleRun, StartAgent, Timestamp,
 };
 
-use super::{Effect, ViewState, create, send, short_path};
+use super::{Effect, ViewState, send, short_path};
 use crate::keys::Act;
 use crate::overlay::{AgentFlow, Choice, Kind, Overlay};
 
@@ -292,23 +292,24 @@ impl ViewState {
     pub(super) fn finish_flow(&mut self, flow: AgentFlow, replica: &Replica) -> Vec<Effect> {
         let prompt = flow.prompt.trim();
         let agent = StartAgent {
-            harness: flow.harness,
-            cwd: flow.cwd,
+            harness: flow.harness.clone(),
+            cwd: flow.cwd.clone(),
             prompt: (!prompt.is_empty()).then(|| prompt.to_owned()),
-            model: flow.model,
-            mode: flow.mode,
-            effort: flow.effort,
+            model: flow.model.clone(),
+            mode: flow.mode.clone(),
+            effort: flow.effort.clone(),
         };
         if let Some(p) = &flow.parent {
             self.closed.remove(p);
         }
-        let Some((title, cron)) = flow.schedule else {
-            return vec![create(Command::AddNode {
-                parent: flow.parent,
+        let Some((title, cron)) = flow.schedule.clone() else {
+            let command = Command::AddNode {
+                parent: flow.parent.clone(),
                 index: None,
                 title: String::new(),
                 node: NewNode::Agent(agent),
-            })];
+            };
+            return Self::start_with(flow, command);
         };
         let old = flow
             .edit

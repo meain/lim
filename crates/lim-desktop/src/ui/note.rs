@@ -2,7 +2,6 @@
 //! the unit being written in (see `writing.rs`). Files and artifacts are shown here too, read only.
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -113,12 +112,11 @@ impl App {
         let rail = margin.as_ref().is_some_and(Margin::has_comments);
         // Found again each time, as the note may change under it.
         let writing = match self.writing() {
-            Some(Writing::Block { node, anchor }) if *node == id => {
+            Some(Writing::Block { node, anchor, .. }) if *node == id => {
                 Some(unit_of(markdown, units, anchor))
             }
             _ => None,
         };
-        let field = |d: Div| d.child(div().py(px(6.)).child(Input::new(&self.comment)));
         let cursor = self.view.state(col).cursor;
         let mut rows = Vec::new();
         for (j, unit) in units.iter().enumerate() {
@@ -151,7 +149,9 @@ impl App {
                     let first = j == 0 || clash.mine.start >= unit.range.start;
                     (last && first).then(|| self.clash(&id, n, &clash.theirs, cx))
                 }))
-                .when(writing == Some(Some(j)), field);
+                .when(writing == Some(Some(j)), |d| {
+                    d.child(div().py(px(6.)).child(self.comment_field(cx)))
+                });
             let side = rail.then(|| {
                 div().flex_none().w(px(180.)).when(!here.is_empty(), |d| {
                     d.pl(px(8.))
@@ -213,7 +213,9 @@ impl App {
                 d.mb(px(16.)).child(self.heading(1).child(name))
             }))
             .children(rows)
-            .when(writing == Some(None), |d| d.child(field(div().flex_none())))
+            .when(writing == Some(None), |d| {
+                d.child(div().flex_none().py(px(6.)).child(self.comment_field(cx)))
+            })
             .when(empty, |d| {
                 let words = div().id("empty").text_color(p.ink3);
                 d.child(if loaded {
