@@ -492,7 +492,7 @@ private fun ColumnScope.Diffs(
                     is ReviewRow.Section -> Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
                         val title = remember(row.group.title) { markdownInline(row.group.title).text.substringBefore('\n') }
                         Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (row.group.why.isNotBlank()) Text(row.group.why, color = p.ink2)
+                        if (row.group.why.isNotBlank()) Markup(row.group.why, style = MaterialTheme.typography.bodyLarge.copy(color = p.ink2))
                         if (row.group.shared.isNotEmpty()) {
                             val others = row.group.shared.mapNotNull { store.node(it)?.title }.joinToString(", ")
                             Text(
